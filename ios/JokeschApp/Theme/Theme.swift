@@ -1,0 +1,70 @@
+import SwiftUI
+
+// Farben und Schrift nach jokesch.de/2026 (CSS-Variablen der Website).
+extension Color {
+    static let jkBackground = Color(hex: 0x0A0A0B)
+    static let jkBackground2 = Color(hex: 0x111114)
+    static let jkSurface = Color.white.opacity(0.04)
+    static let jkSurface2 = Color.white.opacity(0.07)
+    static let jkLine = Color.white.opacity(0.09)
+    static let jkText = Color(hex: 0xF4F5F7)
+    static let jkMuted = Color(hex: 0x8A8F98)
+    static let jkBlue = Color(hex: 0x429CDA)
+
+    init(hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
+}
+
+enum JKFont {
+    static func light(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
+        .custom("Poppins-Light", size: size, relativeTo: style)
+    }
+    static func regular(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
+        .custom("Poppins-Regular", size: size, relativeTo: style)
+    }
+    static func medium(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
+        .custom("Poppins-Medium", size: size, relativeTo: style)
+    }
+    static func semibold(_ size: CGFloat, relativeTo style: Font.TextStyle = .headline) -> Font {
+        .custom("Poppins-SemiBold", size: size, relativeTo: style)
+    }
+    static func heavy(_ size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle) -> Font {
+        .custom("Poppins-ExtraBold", size: size, relativeTo: style)
+    }
+}
+
+/// Karte im Stil der Website: leicht aufgehellte Fläche, feine Linie, Radius 20.
+struct JKCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(16)
+            .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
+    }
+}
+
+struct JKPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(JKFont.medium(15))
+            .foregroundStyle(Color.jkText)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(Color.jkBlue.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
+    }
+}
+
+extension View {
+    func jkCard() -> some View { modifier(JKCard()) }
+
+    /// Dunkler Seitenhintergrund für Listen und Formulare.
+    func jkScreen() -> some View {
+        scrollContentBackground(.hidden)
+            .background(Color.jkBackground.ignoresSafeArea())
+    }
+}
