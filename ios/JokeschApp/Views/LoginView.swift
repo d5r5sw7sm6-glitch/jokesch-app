@@ -40,6 +40,13 @@ struct LoginView: View {
                 }
                 .buttonStyle(JKPrimaryButtonStyle())
                 .disabled(busy)
+                Button("Demo ansehen") { auth.startDemo() }
+                    .font(JKFont.medium(15))
+                    .foregroundStyle(Color.jkText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .overlay(Capsule().stroke(Color.jkLine))
+                    .padding(.top, 10)
             }
             .padding(24)
         }

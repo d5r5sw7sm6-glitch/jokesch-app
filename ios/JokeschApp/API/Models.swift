@@ -70,3 +70,37 @@ struct UserUpdate: Encodable {
     var role: Role?
     var active: Bool?
 }
+
+struct ChatThread: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let projectId: String?
+    var lastMessage: String?
+    var lastDate: Date?
+}
+
+struct ChatMessage: Identifiable, Hashable {
+    let id: String
+    let chatId: String
+    let userId: String
+    let userName: String
+    let body: String
+    let createdAt: Date
+}
+
+struct CalendarEvent: Identifiable, Hashable {
+    let id: String
+    var title: String
+    var start: Date
+    var end: Date
+    var location: String?
+    var projectName: String?
+    var attendees: [String]
+}
+
+struct ProjectPhoto: Identifiable, Hashable {
+    let id: String
+    let data: Data
+    let uploadedBy: String
+    let createdAt: Date
+}

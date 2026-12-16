@@ -5,9 +5,9 @@ struct MainTabView: View {
         TabView {
             ProjectsView()
                 .tabItem { Label("Projekte", systemImage: "folder") }
-            ComingSoonView(title: "Chat", text: "Projekt-Chats und der Firmen-Chat kommen in Phase 3.", icon: "bubble.left.and.bubble.right")
+            ChatListView()
                 .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-            ComingSoonView(title: "Kalender", text: "Der gemeinsame Google-Kalender kommt in Phase 4.", icon: "calendar")
+            CalendarView()
                 .tabItem { Label("Kalender", systemImage: "calendar") }
             MoreView()
                 .tabItem { Label("Mehr", systemImage: "ellipsis.circle") }
@@ -39,6 +39,14 @@ struct MoreView: View {
     var body: some View {
         NavigationStack {
             List {
+                if auth.isDemo {
+                    Section {
+                        Label("Demo-Modus: Beispieldaten, nichts wird gespeichert.", systemImage: "sparkles")
+                            .font(JKFont.light(14))
+                            .foregroundStyle(Color.jkBlue)
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
                 if let user = auth.user {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
@@ -55,7 +63,7 @@ struct MoreView: View {
                     }
                 }
                 Section {
-                    Button("Abmelden", role: .destructive) { auth.signOut() }
+                    Button(auth.isDemo ? "Demo beenden" : "Abmelden", role: .destructive) { auth.signOut() }
                 }
                 .listRowBackground(Color.jkSurface)
             }

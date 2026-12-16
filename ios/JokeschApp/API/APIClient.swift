@@ -22,16 +22,74 @@ final class APIClient {
 
     init(auth: AuthStore) { self.auth = auth }
 
-    func me() async throws -> AppUser { try await send("GET", "me") }
-    func users() async throws -> [AppUser] { try await send("GET", "users") }
-    func updateUser(_ id: String, _ update: UserUpdate) async throws -> AppUser { try await send("PATCH", "users/\(id)", update) }
-    func customers() async throws -> [Customer] { try await send("GET", "customers") }
-    func createCustomer(_ c: NewCustomer) async throws -> Customer { try await send("POST", "customers", c) }
-    func projects() async throws -> [Project] { try await send("GET", "projects") }
-    func project(_ id: String) async throws -> Project { try await send("GET", "projects/\(id)") }
-    func createProject(_ p: NewProject) async throws -> Project { try await send("POST", "projects", p) }
+    private var demo: DemoStore? { auth.isDemo ? DemoStore.shared : nil }
+
+    func me() async throws -> AppUser {
+        if let demo { return demo.me }
+        return try await send("GET", "me")
+    }
+    func users() async throws -> [AppUser] {
+        if let demo { return demo.users }
+        return try await send("GET", "users")
+    }
+    func updateUser(_ id: String, _ update: UserUpdate) async throws -> AppUser {
+        if let demo { return demo.updateUser(id, update) }
+        return try await send("PATCH", "users/\(id)", update)
+    }
+    func customers() async throws -> [Customer] {
+        if let demo { return demo.customers.sorted { $0.name < $1.name } }
+        return try await send("GET", "customers")
+    }
+    func createCustomer(_ c: NewCustomer) async throws -> Customer {
+        if let demo { return demo.createCustomer(c.name) }
+        return try await send("POST", "customers", c)
+    }
+    func projects() async throws -> [Project] {
+        if let demo { return demo.projects }
+        return try await send("GET", "projects")
+    }
+    func createProject(_ p: NewProject) async throws -> Project {
+        if let demo { return demo.createProject(p) }
+        return try await send("POST", "projects", p)
+    }
     func updateMembers(_ projectId: String, _ m: MemberUpdate) async throws -> Project {
-        try await send("PUT", "projects/\(projectId)/members", m)
+        if let demo { return demo.updateMembers(projectId, m) }
+        return try await send("PUT", "projects/\(projectId)/members", m)
+    }
+
+    // MARK: Chat, Kalender, Fotos – im Demo-Modus mit Beispieldaten, auf dem Server folgen sie in Phase 2 bis 4.
+
+    func chats() async throws -> [ChatThread] {
+        if let demo { return demo.visibleChats() }
+        throw APIError.http(501, "Chats folgen in Phase 3.")
+    }
+    func messages(in chatId: String) async throws -> [ChatMessage] {
+        if let demo { return demo.messages.filter { $0.chatId == chatId }.sorted { $0.createdAt < $1.createdAt } }
+        throw APIError.http(501, "Chats folgen in Phase 3.")
+    }
+    func sendMessage(_ body: String, to chatId: String) async throws -> ChatMessage {
+        if let demo { return demo.send(body, to: chatId) }
+        throw APIError.http(501, "Chats folgen in Phase 3.")
+    }
+    func events() async throws -> [CalendarEvent] {
+        if let demo { return demo.events.sorted { $0.start < $1.start } }
+        throw APIError.http(501, "Der Google-Kalender folgt in Phase 4.")
+    }
+    func addEvent(_ e: CalendarEvent) async throws {
+        if let demo { demo.events.append(e); return }
+        throw APIError.http(501, "Der Google-Kalender folgt in Phase 4.")
+    }
+    func photos(in projectId: String) async throws -> [ProjectPhoto] {
+        if let demo { return demo.photos[projectId, default: []] }
+        throw APIError.http(501, "Der Foto-Upload folgt in Phase 2.")
+    }
+    func uploadPhoto(_ data: Data, to projectId: String) async throws -> ProjectPhoto {
+        if let demo {
+            let photo = ProjectPhoto(id: UUID().uuidString, data: data, uploadedBy: demo.me.displayName, createdAt: Date())
+            demo.photos[projectId, default: []].insert(photo, at: 0)
+            return photo
+        }
+        throw APIError.http(501, "Der Foto-Upload folgt in Phase 2.")
     }
 
     private struct ErrorBody: Decodable { let error: String; let detail: String? }

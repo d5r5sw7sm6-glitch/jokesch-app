@@ -8,6 +8,8 @@ final class AuthStore {
 
     private(set) var state: State = .loading
     private(set) var user: AppUser?
+    /// Demo-Modus: Beispieldaten, kein Server, keine Anmeldung.
+    private(set) var isDemo = false
     var errorMessage: String?
 
     private let oidc = OIDCClient()
@@ -34,7 +36,15 @@ final class AuthStore {
         }
     }
 
+    func startDemo() {
+        errorMessage = nil
+        isDemo = true
+        user = DemoStore.shared.me
+        state = .signedIn
+    }
+
     func signOut() {
+        isDemo = false
         tokens = nil
         user = nil
         Keychain.delete(Self.keychainKey)

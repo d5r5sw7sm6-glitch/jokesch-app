@@ -1,0 +1,140 @@
+import Foundation
+
+/// Beispieldaten für den Demo-Modus. Alles bleibt im Speicher und verschwindet beim Beenden der App.
+@MainActor
+final class DemoStore {
+    static let shared = DemoStore()
+
+    var me: AppUser { Self.demoUser }
+    private static let demoUser = AppUser(id: "u-me", opencloudId: "oc-me", username: "demo", displayName: "Du (Demo)",
+                     email: "demo@jokesch.de", role: .admin, active: true)
+
+    var users: [AppUser]
+    var customers: [Customer]
+    var projects: [Project]
+    var chats: [ChatThread]
+    var messages: [ChatMessage]
+    var events: [CalendarEvent]
+    var photos: [String: [ProjectPhoto]] = [:]
+
+    private init() {
+        let team = [
+            ("u-max", "Max Keller", Role.projektleiter),
+            ("u-lena", "Lena Wagner", Role.mitarbeiter),
+            ("u-tim", "Tim Becker", Role.mitarbeiter),
+            ("u-sara", "Sara Yilmaz", Role.mitarbeiter),
+        ]
+        users = [Self.demoUser] + team.map {
+            AppUser(id: $0.0, opencloudId: "oc-\($0.0)", username: $0.0, displayName: $0.1, email: nil, role: $0.2, active: true)
+        }
+
+        let c = [
+            ("c-k", "Haus K"), ("c-b", "Villa B"), ("c-praxis", "Praxis am Rhein"),
+            ("c-s", "Penthouse S"), ("c-obk", "Wohnung OBK"),
+        ]
+        customers = c.map { Customer(id: $0.0, name: $0.1) }
+
+        func project(_ id: String, _ cid: String, _ name: String, _ desc: String, _ members: [String], all: Bool = false) -> Project {
+            Project(id: id, customerId: cid, customerName: c.first { $0.0 == cid }!.1, name: name, description: desc,
+                    status: "aktiv", allMembers: all, opencloudDriveId: "demo-\(id)", opencloudWebUrl: nil,
+                    createdBy: "u-me", memberIds: members, syncError: nil)
+        }
+        projects = [
+            project("p1", "c-k", "Smart Home und Multiroom", "Basalte-Taster in allen Räumen, Multiroom-Audio in 6 Zonen.", ["u-me", "u-max", "u-lena"]),
+            project("p2", "c-b", "Heimkino Untergeschoss", "Dolby-Atmos-Kino 7.2.4 mit Leinwand und Akustikpaneelen.", ["u-me", "u-max", "u-tim"]),
+            project("p3", "c-praxis", "Digital Signage Wartezimmer", "Zwei Screens im Wartezimmer, Inhalte zentral gepflegt.", ["u-me", "u-sara"]),
+            project("p4", "c-s", "Einbaulautsprecher Wohnbereich", "Unsichtbare Lautsprecher in der Decke, WLAN im ganzen Haus.", [], all: true),
+            project("p5", "c-obk", "TV-Lift und Medienmöbel", "Maßgefertigtes Medienmöbel mit TV-Lift.", ["u-me", "u-lena"]),
+        ]
+
+        chats = [ChatThread(id: "chat-global", title: "Firmen-Chat", projectId: nil)]
+            + projects.map { ChatThread(id: "chat-\($0.id)", title: "\($0.customerName) – \($0.name)", projectId: $0.id) }
+
+        let now = Date()
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        func msg(_ chat: String, _ user: String, _ body: String, _ minutesAgo: Double) -> ChatMessage {
+            let name = team.first { $0.0 == user }?.1 ?? "Du (Demo)"
+            return ChatMessage(id: UUID().uuidString, chatId: chat, userId: user, userName: name, body: body, createdAt: ago(minutesAgo))
+        }
+        messages = [
+            msg("chat-global", "u-max", "Moin zusammen! Der Transporter ist ab 8 Uhr beladen.", 300),
+            msg("chat-global", "u-lena", "Danke! Ich nehme die Kabeltrommeln mit.", 290),
+            msg("chat-global", "u-me", "Denkt an die Weihnachtsfeier am Freitag, 18 Uhr.", 60),
+            msg("chat-p1", "u-max", "Die Basalte-Taster sind geliefert, Farbe Champagner.", 180),
+            msg("chat-p1", "u-lena", "Ich habe Fotos vom Verteilerkasten in den Ordner Fotos gelegt.", 120),
+            msg("chat-p1", "u-me", "Super, dann programmieren wir morgen die Szenen.", 30),
+            msg("chat-p2", "u-tim", "Leinwand hängt. Beamer muss noch kalibriert werden.", 240),
+            msg("chat-p2", "u-max", "Kalibrierung mache ich Donnerstag.", 200),
+            msg("chat-p3", "u-sara", "Die Praxis möchte die Öffnungszeiten auf Screen 2.", 500),
+        ]
+
+        let cal = Calendar.current
+        func at(_ dayOffset: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+            let day = cal.date(byAdding: .day, value: dayOffset, to: cal.startOfDay(for: now))!
+            return cal.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
+        }
+        events = [
+            CalendarEvent(id: "e1", title: "Szenen programmieren", start: at(1, 9), end: at(1, 12), location: "Haus K",
+                          projectName: "Smart Home und Multiroom", attendees: ["Du (Demo)", "Lena Wagner"]),
+            CalendarEvent(id: "e2", title: "Beamer kalibrieren", start: at(2, 10), end: at(2, 13), location: "Villa B",
+                          projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
+            CalendarEvent(id: "e3", title: "Beratung Showroom", start: at(0, 15), end: at(0, 16), location: "Showroom Oberkassel",
+                          projectName: nil, attendees: ["Du (Demo)"]),
+            CalendarEvent(id: "e4", title: "Screens montieren", start: at(3, 8), end: at(3, 11), location: "Praxis am Rhein",
+                          projectName: "Digital Signage Wartezimmer", attendees: ["Sara Yilmaz", "Tim Becker"]),
+            CalendarEvent(id: "e5", title: "Weihnachtsfeier", start: at(2, 18), end: at(2, 23), location: "Büro",
+                          projectName: nil, attendees: ["Alle"]),
+        ]
+        refreshChatPreviews()
+    }
+
+    func visibleChats() -> [ChatThread] {
+        chats.sorted { ($0.lastDate ?? .distantPast) > ($1.lastDate ?? .distantPast) }
+    }
+
+    func send(_ body: String, to chatId: String) -> ChatMessage {
+        let m = ChatMessage(id: UUID().uuidString, chatId: chatId, userId: me.id, userName: me.displayName, body: body, createdAt: Date())
+        messages.append(m)
+        refreshChatPreviews()
+        return m
+    }
+
+    func createCustomer(_ name: String) -> Customer {
+        let c = Customer(id: UUID().uuidString, name: name)
+        customers.append(c)
+        return c
+    }
+
+    func createProject(_ p: NewProject) -> Project {
+        let customer = customers.first { $0.id == p.customerId }
+        let project = Project(id: UUID().uuidString, customerId: p.customerId, customerName: customer?.name ?? "", name: p.name,
+                              description: p.description, status: "aktiv", allMembers: p.allMembers,
+                              opencloudDriveId: "demo", opencloudWebUrl: nil, createdBy: me.id,
+                              memberIds: Array(Set(p.memberIds + [me.id])), syncError: nil)
+        projects.insert(project, at: 0)
+        chats.append(ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)", projectId: project.id))
+        return project
+    }
+
+    func updateMembers(_ id: String, _ m: MemberUpdate) -> Project {
+        let i = projects.firstIndex { $0.id == id }!
+        projects[i].allMembers = m.allMembers
+        projects[i].memberIds = Array(Set(m.memberIds + [me.id]))
+        return projects[i]
+    }
+
+    func updateUser(_ id: String, _ u: UserUpdate) -> AppUser {
+        let i = users.firstIndex { $0.id == id }!
+        if let r = u.role { users[i].role = r }
+        if let a = u.active { users[i].active = a }
+        return users[i]
+    }
+
+    private func refreshChatPreviews() {
+        for i in chats.indices {
+            let last = messages.filter { $0.chatId == chats[i].id }.max { $0.createdAt < $1.createdAt }
+            chats[i].lastMessage = last.map { "\($0.userName.components(separatedBy: " ").first ?? ""): \($0.body)" }
+            chats[i].lastDate = last?.createdAt
+        }
+    }
+}

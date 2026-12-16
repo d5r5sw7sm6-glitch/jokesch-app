@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct ProjectDetailView: View {
@@ -6,6 +7,10 @@ struct ProjectDetailView: View {
     @State var project: Project
     @State private var users: [AppUser] = []
     @State private var editMembers = false
+    @State private var photos: [ProjectPhoto] = []
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var uploading = false
+    @State private var photoError: String?
 
     private var members: [AppUser] {
         project.allMembers ? users.filter(\.active) : users.filter { project.memberIds.contains($0.id) }
@@ -30,12 +35,44 @@ struct ProjectDetailView: View {
             }
             .listRowBackground(Color.clear)
 
-            Section("Dateien") {
+            Section {
+                NavigationLink {
+                    ChatView(chat: ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)",
+                                              projectId: project.id))
+                } label: {
+                    Label("Projekt-Chat", systemImage: "bubble.left.and.bubble.right")
+                }
                 if let s = project.opencloudWebUrl, let url = URL(string: s) {
                     Link(destination: url) { Label("Ordner in OpenCloud öffnen", systemImage: "folder") }
                 }
-                Label("Fotos aufnehmen und hochladen (Phase 2)", systemImage: "camera")
-                    .foregroundStyle(Color.jkMuted)
+            }
+            .listRowBackground(Color.jkSurface)
+
+            Section {
+                PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                    Label(uploading ? "Wird hochgeladen …" : "Fotos hinzufügen", systemImage: "camera")
+                }
+                .disabled(uploading)
+                if let photoError {
+                    Text(photoError).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                }
+                if !photos.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)], spacing: 6) {
+                        ForEach(photos) { photo in
+                            if let image = UIImage(data: photo.data) {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(minWidth: 0, maxWidth: .infinity)
+                                    .frame(height: 96)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            } header: {
+                Text("Fotos (Ordner „Fotos“ in OpenCloud)")
             }
             .listRowBackground(Color.jkSurface)
 
@@ -57,10 +94,35 @@ struct ProjectDetailView: View {
         .font(JKFont.regular(16))
         .jkScreen()
         .navigationBarTitleDisplayMode(.inline)
-        .task { users = (try? await api.users()) ?? [] }
+        .task {
+            users = (try? await api.users()) ?? []
+            do { photos = try await api.photos(in: project.id) } catch { photoError = error.localizedDescription }
+        }
+        .onChange(of: pickerItems) {
+            let items = pickerItems
+            guard !items.isEmpty else { return }
+            pickerItems = []
+            Task { await upload(items) }
+        }
         .sheet(isPresented: $editMembers) {
             MemberPickerSheet(users: users, allMembers: project.allMembers, selected: Set(project.memberIds)) { all, ids in
                 project = try await api.updateMembers(project.id, MemberUpdate(allMembers: all, memberIds: Array(ids)))
+            }
+        }
+    }
+}
+
+extension ProjectDetailView {
+    fileprivate func upload(_ items: [PhotosPickerItem]) async {
+        uploading = true
+        defer { uploading = false }
+        for item in items {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { continue }
+                photos.insert(try await api.uploadPhoto(data, to: project.id), at: 0)
+                photoError = nil
+            } catch {
+                photoError = error.localizedDescription
             }
         }
     }
