@@ -16,6 +16,7 @@ struct JokeschApp: App {
             RootView()
                 .environment(auth)
                 .environment(api)
+                .environment(\.locale, Locale(identifier: "de_DE"))
                 .preferredColorScheme(.dark)
                 .tint(.jkBlue)
                 .task { await auth.restore() }

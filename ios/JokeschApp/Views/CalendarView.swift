@@ -61,7 +61,7 @@ struct CalendarView: View {
         let cal = Calendar.current
         if cal.isDateInToday(day) { return "Heute" }
         if cal.isDateInTomorrow(day) { return "Morgen" }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "de_DE")))
     }
 }
 
