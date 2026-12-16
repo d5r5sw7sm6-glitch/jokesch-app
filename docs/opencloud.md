@@ -18,11 +18,11 @@ idp:
       name: OpenCloud Web App
       trusted: true
       redirect_uris:
-        - https://cloud.example.de/
-        - https://cloud.example.de/oidc-callback.html
-        - https://cloud.example.de/oidc-silent-redirect.html
+        - https://cloud.damjay.net/
+        - https://cloud.damjay.net/oidc-callback.html
+        - https://cloud.damjay.net/oidc-silent-redirect.html
       origins:
-        - https://cloud.example.de
+        - https://cloud.damjay.net
       application_type: web
     - id: OpenCloudDesktop
       name: OpenCloud Desktop Client
@@ -57,5 +57,5 @@ Admins und Projektleiter der App brauchen deshalb in OpenCloud die Rolle
 
 ## 3. Prüfen
 
-- `https://cloud.example.de/.well-known/openid-configuration` liefert JSON.
+- `https://cloud.damjay.net/.well-known/openid-configuration` liefert JSON.
 - Nach dem ersten Login in der App erscheint der Mitarbeiter unter *Mehr → Mitarbeiter und Rollen*.

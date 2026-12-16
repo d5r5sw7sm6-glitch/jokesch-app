@@ -1,5 +1,5 @@
 // Kopieren nach Config.xcconfig und anpassen.
 // Achtung: In .xcconfig startet "//" einen Kommentar, daher https:/$()/ schreiben.
-OPENCLOUD_URL = https:/$()/cloud.example.de
+OPENCLOUD_URL = https:/$()/cloud.damjay.net
 APP_SERVER_URL = https:/$()/app.example.de
 DEVELOPMENT_TEAM =
