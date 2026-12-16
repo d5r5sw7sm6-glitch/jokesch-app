@@ -2,4 +2,8 @@
 // Achtung: In .xcconfig startet "//" einen Kommentar, daher https:/$()/ schreiben.
 OPENCLOUD_URL = https:/$()/cloud.example.de
 APP_SERVER_URL = https:/$()/app.example.de
+// Anmelde-Client in OpenCloud. Standard: eingebauter iOS-Client von OpenCloud.
+// Eigener Client "JokeschApp" siehe docs/opencloud.md (dann de.jokesch.app:/$()/oauth/callback).
+OIDC_CLIENT_ID = OpenCloudIOS
+OIDC_REDIRECT_URI = oc:/$()/ios.opencloud.eu
 DEVELOPMENT_TEAM =

@@ -1,6 +1,14 @@
 # OpenCloud einrichten
 
-## 1. Anmelde-Client für die App eintragen
+## 1. Anmelde-Client
+
+**Standard: nichts zu tun.** Die App nutzt den eingebauten iOS-Client von OpenCloud
+(`OpenCloudIOS`, Rückleitung `oc://ios.opencloud.eu`), den jede OpenCloud-Installation
+schon kennt. Beim Login zeigt OpenCloud deshalb den Namen der OpenCloud-iOS-App an.
+
+**Optional: eigener Client „JokeschApp“.** Wer im Login den Namen „Jokesch App“ sehen will,
+trägt den folgenden Client ein und stellt in `ios/Config.xcconfig` `OIDC_CLIENT_ID = JokeschApp`
+und `OIDC_REDIRECT_URI = de.jokesch.app:/$()/oauth/callback` ein.
 
 Die App meldet sich über den eingebauten Login von OpenCloud an (OpenID Connect).
 Dafür braucht OpenCloud einen eigenen Client-Eintrag. Er steht im Abschnitt
