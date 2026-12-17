@@ -2,11 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireRole, type AppUser } from "../auth.js";
 import { tx, type Db } from "../db.js";
-import { SpaceRole, type OpenCloud } from "../opencloud.js";
+import { hashPassword, newToken } from "../password.js";
+import { disposition, isImage, StorageError, type Storage } from "../storage.js";
 
 const columns = `p.id, p.customer_id AS "customerId", c.name AS "customerName", p.name, p.description,
-  p.status, p.all_members AS "allMembers", p.opencloud_drive_id AS "opencloudDriveId",
-  p.opencloud_web_url AS "opencloudWebUrl", p.created_by AS "createdBy", p.created_at AS "createdAt",
+  p.status, p.all_members AS "allMembers", p.folder, p.created_by AS "createdBy", p.created_at AS "createdAt",
   COALESCE((SELECT array_agg(m.user_id) FROM project_members m WHERE m.project_id = p.id), '{}') AS "memberIds",
   COALESCE((SELECT json_agg(json_build_object('id', k.id, 'role', k.role, 'name', k.name, 'company', k.company,
       'phone', k.phone, 'email', k.email, 'notes', k.notes) ORDER BY k.created_at)
@@ -43,7 +43,15 @@ function visibleWhere(user: AppUser, param: string) {
         OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ${param}))`;
 }
 
-export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folders: string[]) {
+export interface ProjectRouteOptions {
+  storage: Storage;
+  folders: string[];
+  maxUploadBytes: number;
+  publicUrl?: string;
+}
+
+export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOptions) {
+  const { storage, folders } = opts;
   async function load(user: AppUser, id: string) {
     const r = await db.query(
       `SELECT ${columns} FROM projects p JOIN customers c ON c.id = p.customer_id
@@ -51,7 +59,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
       [id, user.id],
     );
     return r.rows[0] as
-      | { id: string; name: string; allMembers: boolean; opencloudDriveId: string | null; createdBy: string; memberIds: string[] }
+      | { id: string; name: string; allMembers: boolean; folder: string | null; createdBy: string; memberIds: string[] }
       | undefined;
   }
 
@@ -64,33 +72,6 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
     const p = await load(req.user, req.params.id);
     if (!p) reply.code(404).send({ error: "Projekt nicht gefunden" });
     return p;
-  }
-
-  /**
-   * Gleicht die Mitglieder des OpenCloud-Spaces mit dem Projekt ab:
-   * fehlende Mitglieder werden als Bearbeiter eingeladen, entfernte verlieren den Zugriff.
-   * Manager-Rechte (z. B. der Ersteller) bleiben unangetastet.
-   */
-  async function syncSpace(token: string, projectId: string) {
-    const r = await db.query(
-      `SELECT p.opencloud_drive_id AS drive, u.opencloud_id AS oc
-       FROM projects p
-       LEFT JOIN users u ON u.active AND (p.all_members OR u.id IN
-         (SELECT user_id FROM project_members WHERE project_id = p.id))
-       WHERE p.id = $1`,
-      [projectId],
-    );
-    const drive: string | null = r.rows[0]?.drive ?? null;
-    if (!drive) return;
-    const wanted = new Set(r.rows.map((x) => x.oc).filter(Boolean) as string[]);
-    const perms = await oc.listSpacePermissions(token, drive);
-    const has = new Set(perms.map((p) => p.userId));
-    await oc.inviteToSpace(token, drive, [...wanted].filter((id) => !has.has(id)), SpaceRole.editor);
-    for (const p of perms) {
-      if (p.userId && !wanted.has(p.userId) && !p.roles.includes(SpaceRole.manager)) {
-        await oc.removeSpacePermission(token, drive, p.id);
-      }
-    }
   }
 
   app.get("/projects", async (req) => {
@@ -126,15 +107,15 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
     const customer = (await db.query("SELECT name FROM customers WHERE id = $1", [b.customerId])).rows[0];
     if (!customer) return reply.code(400).send({ error: "Kunde nicht gefunden" });
 
-    // 1. Space in OpenCloud anlegen (der Ersteller wird dort automatisch Manager)
-    const space = await oc.createProjectSpace(req.token, `${customer.name} – ${b.name}`, b.description ?? undefined);
+    // 1. Ordner "<Kunde>/<Projekt>" mit Unterordnern auf dem Server anlegen
+    const folder = await storage.createProjectFolder(customer.name, b.name, folders);
 
     // 2. Projekt, Mitglieder und Projekt-Chat speichern
     const projectId = await tx(db, async (c) => {
       const p = await c.query(
-        `INSERT INTO projects (customer_id, name, description, all_members, opencloud_drive_id, opencloud_web_url, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [b.customerId, b.name, b.description ?? null, b.allMembers, space.id, space.webUrl, req.user.id],
+        `INSERT INTO projects (customer_id, name, description, all_members, folder, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [b.customerId, b.name, b.description ?? null, b.allMembers, folder, req.user.id],
       );
       const id: string = p.rows[0].id;
       const members = [...new Set([...b.memberIds, req.user.id])];
@@ -146,17 +127,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
       await insertContacts(c, id, b.contacts);
       return id;
     });
-
-    // 3. Ordnerstruktur und Freigaben in OpenCloud. Fehler hier lassen das Projekt bestehen.
-    let syncError: string | undefined;
-    try {
-      for (const f of folders) await oc.createFolder(req.token, space.id, f);
-      await syncSpace(req.token, projectId);
-    } catch (e) {
-      syncError = (e as Error).message;
-      req.log.error({ err: e, projectId }, "OpenCloud-Abgleich fehlgeschlagen");
-    }
-    return reply.code(201).send({ ...(await load(req.user, projectId)), ...(syncError ? { syncError } : {}) });
+    return reply.code(201).send(await load(req.user, projectId));
   });
 
   const membersBody = z.object({
@@ -177,14 +148,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
         [p.id, [...new Set([...b.memberIds, p.createdBy])]],
       );
     });
-    let syncError: string | undefined;
-    try {
-      await syncSpace(req.token, p.id);
-    } catch (e) {
-      syncError = (e as Error).message;
-      req.log.error({ err: e, projectId: p.id }, "OpenCloud-Abgleich fehlgeschlagen");
-    }
-    return { ...(await load(req.user, p.id)), ...(syncError ? { syncError } : {}) };
+    return load(req.user, p.id);
   });
 
   /** Beteiligte (Architekt, Handwerker) des Projekts ersetzen. */
@@ -199,23 +163,116 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
     return load(req.user, p.id);
   });
 
-  const shareBody = z.object({
-    folder: z.string().min(1).default("Kunde"),
-    password: z.string().min(8),
-    expiresAt: z.string().datetime().optional(),
+  // ---------- Dateien ----------
+
+  async function projectFolder(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
+    const p = await load(req.user, req.params.id);
+    if (!p) {
+      reply.code(404).send({ error: "Projekt nicht gefunden" });
+      return undefined;
+    }
+    if (!p.folder) {
+      reply.code(409).send({ error: "Projekt hat keinen Ordner" });
+      return undefined;
+    }
+    return p.folder;
+  }
+
+  type FileReq = { Params: { id: string }; Querystring: { path?: string } };
+
+  /** Inhalt eines Ordners im Projekt, z. B. ?path=Fotos */
+  app.get<FileReq>("/projects/:id/files", async (req, reply) => {
+    const folder = await projectFolder(req, reply);
+    if (!folder) return;
+    return storage.list(folder, req.query.path);
   });
 
-  /** Kunden-Freigabe: Link mit Passwort auf einen Ordner des Projekts. */
+  /** Datei herunterladen bzw. anzeigen: ?path=Fotos/bild.jpg */
+  app.get<FileReq>("/projects/:id/files/content", async (req, reply) => {
+    const folder = await projectFolder(req, reply);
+    if (!folder) return;
+    const f = await storage.open(folder, req.query.path ?? "");
+    return reply
+      .header("content-type", f.type)
+      .header("content-length", f.size)
+      .header("content-disposition", disposition(f.name, isImage(f.name)))
+      .send(f.stream);
+  });
+
+  /** Datei hochladen: Rohdaten als application/octet-stream, Ziel in ?path=Fotos/bild.jpg */
+  app.put<FileReq>("/projects/:id/files", { bodyLimit: opts.maxUploadBytes }, async (req, reply) => {
+    const folder = await projectFolder(req, reply);
+    if (!folder) return;
+    if (!req.body || typeof (req.body as { pipe?: unknown }).pipe !== "function") {
+      return reply.code(415).send({ error: "Bitte als application/octet-stream senden" });
+    }
+    const entry = await storage.save(folder, req.query.path ?? "", req.body as import("node:stream").Readable, opts.maxUploadBytes);
+    return reply.code(201).send(entry);
+  });
+
+  /** Neuen Unterordner anlegen: { path: "Fotos/Tag 1" } */
+  app.post<{ Params: { id: string } }>("/projects/:id/folders", async (req, reply) => {
+    const folder = await projectFolder(req, reply);
+    if (!folder) return;
+    const b = z.object({ path: z.string().min(1) }).parse(req.body);
+    await storage.createFolder(folder, b.path);
+    return reply.code(201).send({ ok: true });
+  });
+
+  /** Datei oder Ordner löschen: nur Projektleiter und Admins. */
+  app.delete<FileReq>("/projects/:id/files", { preHandler: requireRole("admin", "projektleiter") }, async (req, reply) => {
+    const folder = await projectFolder(req, reply);
+    if (!folder) return;
+    await storage.remove(folder, req.query.path ?? "");
+    return { ok: true };
+  });
+
+  // ---------- Kunden-Freigaben ----------
+
+  const shareBody = z.object({
+    folder: z.string().min(1).default("Kunde"),
+    password: z.string().min(6).max(200).optional(),
+    expiresInDays: z.number().int().min(1).max(365).optional(),
+  });
+
+  const shareColumns = `id, token, folder, expires_at AS "expiresAt", created_at AS "createdAt",
+    (password_hash IS NOT NULL) AS "hasPassword"`;
+
+  function shareUrl(req: FastifyRequest, token: string) {
+    const base = opts.publicUrl ?? `${req.protocol}://${req.headers.host}`;
+    return `${base}/s/${token}`;
+  }
+
+  /** Kunden-Freigabe: Link (optional mit Passwort und Ablaufdatum) auf einen Ordner des Projekts. */
   app.post<{ Params: { id: string } }>("/projects/:id/shares", async (req, reply) => {
     const p = await loadManaged(req, reply);
     if (!p) return;
-    if (!p.opencloudDriveId) return reply.code(409).send({ error: "Projekt hat keinen OpenCloud-Ordner" });
-    const b = shareBody.parse(req.body);
-    const link = await oc.createFolderLink(req.token, p.opencloudDriveId, b.folder, {
-      password: b.password,
-      expiresAt: b.expiresAt,
-      displayName: `Kunde – ${p.name}`,
-    });
-    return reply.code(201).send(link);
+    if (!p.folder) return reply.code(409).send({ error: "Projekt hat keinen Ordner" });
+    const b = shareBody.parse(req.body ?? {});
+    const folder = (await storage.list(p.folder, b.folder).then(() => b.folder));
+    const token = newToken(18);
+    const r = await db.query(
+      `INSERT INTO shares (token, project_id, folder, password_hash, expires_at, created_by)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5::int IS NULL THEN NULL ELSE now() + make_interval(days => $5::int) END, $6)
+       RETURNING ${shareColumns}`,
+      [token, p.id, folder, b.password ? await hashPassword(b.password) : null, b.expiresInDays ?? null, req.user.id],
+    );
+    return reply.code(201).send({ ...r.rows[0], url: shareUrl(req, token) });
+  });
+
+  app.get<{ Params: { id: string } }>("/projects/:id/shares", async (req, reply) => {
+    const p = await loadManaged(req, reply);
+    if (!p) return;
+    const r = await db.query(`SELECT ${shareColumns} FROM shares WHERE project_id = $1 ORDER BY created_at DESC`, [p.id]);
+    return r.rows.map((s) => ({ ...s, url: shareUrl(req, s.token) }));
+  });
+
+  app.delete<{ Params: { id: string; shareId: string } }>("/projects/:id/shares/:shareId", async (req, reply) => {
+    const p = await loadManaged(req, reply);
+    if (!p) return;
+    await db.query("DELETE FROM shares WHERE id = $1 AND project_id = $2", [req.params.shareId, p.id]);
+    return { ok: true };
   });
 }
+
+export { StorageError };

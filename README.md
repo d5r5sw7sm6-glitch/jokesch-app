@@ -1,52 +1,64 @@
 # Jokesch Firmen-App
 
-Interne App für das Jokesch-Team: Kunden und Projekte mit eigenem OpenCloud-Ordner,
-Foto- und Datei-Upload vom iPhone, Chat pro Projekt, Firmen-Chat, gemeinsamer
-Google-Kalender und Benutzerverwaltung. Design nach [jokesch.de/2026](https://jokesch.de/2026).
+Interne App für das Jokesch-Team: Kunden und Projekte mit eigenem Projektordner auf dem
+Unraid-Server, Foto- und Datei-Upload vom iPhone/iPad, Kunden-Links, Chat pro Projekt,
+Firmen-Chat, gemeinsamer Google-Kalender und Benutzerverwaltung. Läuft komplett auf Unraid,
+ohne OpenCloud. Design nach [jokesch.de/2026](https://jokesch.de/2026).
 
 Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.ai/artifact/2fiexkeVqCkeHuykNcofos)
 
 | Ordner | Inhalt |
 | --- | --- |
 | `server/` | App-Server (Node.js 22, TypeScript, Fastify, PostgreSQL) |
-| `ios/` | iPhone-App (SwiftUI, iOS 17), Projekt wird mit XcodeGen erzeugt |
-| `docs/` | Einrichtung von OpenCloud und Unraid |
+| `ios/` | App für iPhone und iPad (SwiftUI, iOS 17), Projekt wird mit XcodeGen erzeugt |
+| `docs/` | Einrichtung auf Unraid |
 | `web/` | Web-Version fürs Büro (folgt in Phase 5) |
 
-## Stand (Phase 1 und Teile von Phase 2)
+## Stand
 
-- Anmeldung mit dem OpenCloud-Konto (OpenID Connect mit PKCE), Token im Schlüsselbund
-- Mitarbeiter werden beim ersten Login angelegt; Admins vergeben Rollen (Admin, Projektleiter, Mitarbeiter) und sperren Konten
-- Kunden und Projekte; jedes Projekt bekommt automatisch einen OpenCloud-Space mit Unterordnern (`Fotos`, `Dokumente`, `Pläne`, `Kunde`)
-- Projektmitglieder (einzeln oder „alle Mitarbeiter“) werden als Bearbeiter in den Space eingetragen und wieder entfernt
-- Kunden-Freigabe: Link mit Passwort auf einen Projektordner (Server-Endpunkt, App-Oberfläche folgt)
-- Datenbank-Tabellen für Chats sind angelegt (Chat-Funktion folgt in Phase 3)
+- Eigene Anmeldung mit Benutzername und Passwort (scrypt), Sitzungen 90 Tage, Bremse gegen Passwort-Raten
+- Admins legen Konten an, vergeben Rollen (Admin, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
+- Kunden und Projekte; jedes Projekt bekommt automatisch einen Ordner `Kunde/Projekt` mit Unterordnern (`Fotos`, `Dokumente`, `Pläne`, `Kunde`) auf der Unraid-Freigabe
+- Dateien hochladen, ansehen, herunterladen, löschen (Projektleiter/Admin)
+- Kunden-Links auf einen Projektordner, optional mit Passwort und Ablaufdatum, öffentliche Seite unter `/s/<token>`
+- Mitglieder legt nur der Admin fest
+- Chat, Kalender und Standort laufen in der App vorerst im Demo-Modus (Server-Teil folgt)
 
 ## Server lokal starten
 
 ```bash
 cd server
 npm install
-export DATABASE_URL=postgres://localhost/jokesch OPENCLOUD_URL=https://cloud.example.de ADMIN_USERNAMES=admin
+export DATABASE_URL=postgres://localhost/jokesch STORAGE_DIR=/tmp/projekte ADMIN_USERNAME=admin ADMIN_PASSWORD=start-passwort
 npm run dev            # startet auf Port 8080, spielt Migrationen automatisch ein
 TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 ```
 
-### API (alle Pfade unter `/api`, Header `Authorization: Bearer <OpenCloud-Token>`)
+### API (Pfade unter `/api`, Header `Authorization: Bearer <Token aus /auth/login>`)
 
 | Methode | Pfad | Wer |
 | --- | --- | --- |
+| POST | `/auth/login` (`username`, `password`) → `token`, `user` | öffentlich |
+| POST | `/auth/logout`, `/me/password` (`current`, `new`) | alle |
 | GET | `/me`, `/users` | alle |
-| PATCH | `/users/:id` (`role`, `active`) | Admin |
+| POST | `/users` (`username`, `displayName`, `role`, `password`) | Admin |
+| PATCH | `/users/:id` (`role`, `active`, `displayName`, `email`) | Admin |
+| POST | `/users/:id/password` (`password`) | Admin |
 | GET | `/customers` | alle (Mitarbeiter nur Kunden ihrer Projekte) |
 | POST / PATCH | `/customers`, `/customers/:id` | Admin, Projektleiter |
 | GET | `/projects`, `/projects/:id` | sichtbare Projekte |
 | POST | `/projects` | Admin, Projektleiter |
-| PUT | `/projects/:id/members` | Admin, Projektleiter |
+| PUT | `/projects/:id/members` | Admin |
 | PUT | `/projects/:id/contacts` (Architekt, Handwerker) | Admin, Projektleiter |
-| POST | `/projects/:id/shares` (`folder`, `password`, `expiresAt`) | Admin, Projektleiter |
+| GET | `/projects/:id/files?path=Fotos` | Projektmitglieder |
+| GET | `/projects/:id/files/content?path=Fotos/a.jpg` | Projektmitglieder |
+| PUT | `/projects/:id/files?path=Fotos/a.jpg` (Rohdaten, `application/octet-stream`) | Projektmitglieder |
+| POST | `/projects/:id/folders` (`path`) | Projektmitglieder |
+| DELETE | `/projects/:id/files?path=…` | Admin, Projektleiter |
+| GET / POST | `/projects/:id/shares` (`folder`, `password`, `expiresInDays`) | Admin, Projektleiter |
+| DELETE | `/projects/:id/shares/:shareId` | Admin, Projektleiter |
 
-## iPhone-App bauen
+## App bauen (iPhone und iPad)
 
 ```bash
 brew install xcodegen
@@ -56,7 +68,7 @@ xcodegen
 open JokeschApp.xcodeproj
 ```
 
-Vorher muss der OIDC-Client `JokeschApp` in OpenCloud eingetragen sein, siehe [docs/opencloud.md](docs/opencloud.md).
+In `Config.xcconfig` steht unter `APP_SERVER_URL` die Adresse des App-Servers.
 
 ## Auf Unraid betreiben
 

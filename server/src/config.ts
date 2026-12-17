@@ -3,18 +3,24 @@ import { z } from "zod";
 const schema = z.object({
   PORT: z.coerce.number().default(8080),
   DATABASE_URL: z.string().min(1),
-  /** Öffentliche Basis-Adresse der OpenCloud, z. B. https://cloud.jokesch.de */
-  OPENCLOUD_URL: z.string().url().transform((u) => u.replace(/\/+$/, "")),
-  /** Kommagetrennte OpenCloud-Benutzernamen, die beim ersten Login Admin werden */
-  ADMIN_USERNAMES: z
+  /** Speicherort der Projektordner im Container (auf Unraid z. B. /mnt/user/Projekte gemountet) */
+  STORAGE_DIR: z.string().default("/data/projekte"),
+  /** Öffentliche Adresse des App-Servers für Kunden-Links, z. B. https://app.jokesch.de */
+  PUBLIC_URL: z
     .string()
-    .default("")
-    .transform((s) => s.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
-  /** Unterordner, die in jedem neuen Projekt-Space angelegt werden */
+    .url()
+    .optional()
+    .transform((u) => u?.replace(/\/+$/, "")),
+  /** Erster Admin: wird beim Start angelegt, wenn es den Benutzer noch nicht gibt */
+  ADMIN_USERNAME: z.string().trim().optional(),
+  ADMIN_PASSWORD: z.string().optional(),
+  /** Unterordner, die in jedem neuen Projekt angelegt werden */
   PROJECT_FOLDERS: z
     .string()
     .default("Fotos,Dokumente,Pläne,Kunde")
     .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean)),
+  /** Maximale Dateigröße beim Hochladen in MB */
+  MAX_UPLOAD_MB: z.coerce.number().default(500),
 });
 
 export type Config = z.infer<typeof schema>;

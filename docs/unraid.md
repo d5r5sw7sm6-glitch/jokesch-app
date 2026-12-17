@@ -1,17 +1,43 @@
-# Betrieb auf Unraid
+# Betrieb auf Unraid (getestet für Unraid 7.4)
 
-Der App-Server läuft als zwei Container (Server + PostgreSQL) neben OpenCloud.
+Der App-Server läuft eigenständig, ohne OpenCloud: eigene Konten, Projektordner auf einer
+Unraid-Freigabe und Kunden-Links. Er braucht eine PostgreSQL-Datenbank, entweder als eigenen
+Container (Standard) oder eure vorhandene (siehe unten).
 
-1. Plugin **Docker Compose Manager** installieren (Community Applications).
-2. Dieses Repository nach `/mnt/user/appdata/jokesch-app/src` klonen.
-3. `.env.example` nach `.env` kopieren und ausfüllen (`OPENCLOUD_URL`, `ADMIN_USERNAMES`, `POSTGRES_PASSWORD`).
-4. Im Compose Manager einen Stack auf diesen Ordner anlegen und starten.
+## Einrichtung
+
+1. **Freigabe für Projektordner anlegen:** In Unraid unter *Shares* eine Freigabe `Projekte`
+   anlegen (SMB-Export nach Bedarf, z. B. *Private* mit Lese-/Schreibrecht für die Büro-Konten).
+   Hier legt die App für jedes Projekt `Kunde/Projekt/Fotos|Dokumente|Pläne|Kunde` an.
+   Im Büro ist sie dann als Netzlaufwerk `\\<unraid>\Projekte` erreichbar.
+2. Plugin **Docker Compose Manager** installieren (Apps / Community Applications).
+3. Dieses Repository nach `/mnt/user/appdata/jokesch-app/src` legen.
+4. `.env.example` nach `.env` kopieren und ausfüllen: `ADMIN_USERNAME`, `ADMIN_PASSWORD`,
+   `PROJECTS_DIR`, `PUBLIC_URL` und `POSTGRES_PASSWORD` bzw. `DATABASE_URL`.
+5. Im Compose Manager einen Stack auf diesen Ordner anlegen und starten.
    Alternativ per Terminal: `docker compose up -d --build`.
-5. Den Server (Standard: Port 8090) über euren Reverse Proxy unter einer eigenen
-   Adresse mit HTTPS erreichbar machen, z. B. `https://app.jokesch.de`.
-   Diese Adresse kommt in `ios/Config.xcconfig` als `APP_SERVER_URL`.
+6. Den Server (Standard: Port 8090) über euren Reverse Proxy mit HTTPS erreichbar machen,
+   z. B. `https://app.jokesch.de`. Diese Adresse kommt in `ios/Config.xcconfig` als
+   `APP_SERVER_URL` und in `.env` als `PUBLIC_URL` (für Kunden-Links).
+7. In der App mit dem Admin anmelden, unter *Mehr → Passwort ändern* ein eigenes Passwort setzen
+   und unter *Mehr → Mitarbeiter und Rollen* die Konten der Mitarbeiter anlegen.
+   Danach `ADMIN_PASSWORD` in `.env` wieder leeren.
 
-Daten liegen in `/mnt/user/appdata/jokesch-app/postgres`. Diesen Ordner ins Backup aufnehmen.
+Der Container läuft als `nobody:users` (99:100) und legt Dateien mit offenen Rechten an, wie es
+Unraid für Freigaben erwartet. So können Mitarbeiter dieselben Dateien auch im Büro bearbeiten.
+
+## Sicherung
+
+- **Projektordner:** die Freigabe `Projekte` in euer normales Unraid-Backup aufnehmen.
+- **Datenbank:** bei eigenem Container den Ordner `/mnt/user/appdata/jokesch-app/postgres`
+  (am besten per `pg_dump`, z. B. nächtlich), bei vorhandener PostgreSQL deren Backup.
+
+## Kunden-Links
+
+In der App unter *Projekt → Kunden-Link* einen Link auf einen Ordner (Standard: `Kunde`)
+erstellen, optional mit Passwort und Ablaufdatum. Der Kunde sieht unter `PUBLIC_URL/s/…` eine
+Seite im Jokesch-Design mit allen Dateien des Ordners zum Ansehen und Herunterladen.
+Links lassen sich in der App jederzeit zurückziehen.
 
 ## Vorhandene PostgreSQL nutzen
 

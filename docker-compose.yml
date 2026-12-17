@@ -1,5 +1,5 @@
-# Jokesch App-Server für Unraid (Docker Compose Manager oder per Kommandozeile).
-# Läuft neben der bestehenden OpenCloud. Werte kommen aus .env (siehe .env.example).
+# Jokesch App-Server für Unraid (Compose Manager oder Kommandozeile), mit eigener Datenbank.
+# Läuft eigenständig, ohne OpenCloud. Werte kommen aus .env (siehe .env.example).
 services:
   db:
     image: postgres:16-alpine
@@ -14,11 +14,18 @@ services:
   server:
     build: ./server
     restart: unless-stopped
-    depends_on: [db]
+    # Unraid-Standard nobody:users, damit die Dateien auch über die SMB-Freigabe bearbeitbar sind
+    user: "99:100"
     environment:
       DATABASE_URL: postgres://jokesch:${POSTGRES_PASSWORD}@db:5432/jokesch
-      OPENCLOUD_URL: ${OPENCLOUD_URL:?OPENCLOUD_URL fehlt}
-      ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
+      STORAGE_DIR: /data/projekte
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PROJECT_FOLDERS: ${PROJECT_FOLDERS:-Fotos,Dokumente,Pläne,Kunde}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-500}
+    volumes:
+      - ${PROJECTS_DIR:-/mnt/user/Projekte}:/data/projekte
     ports:
       - "${SERVER_PORT:-8090}:8080"
+    depends_on: [db]

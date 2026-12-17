@@ -1,22 +1,31 @@
 import Fastify from "fastify";
 import { ZodError } from "zod";
-import { createAuth } from "./auth.js";
+import { authRoutes, createAuth } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
-import { OpenCloudError, type OpenCloud } from "./opencloud.js";
 import { customerRoutes } from "./routes/customers.js";
 import { projectRoutes } from "./routes/projects.js";
+import { publicShareRoutes } from "./routes/shares-public.js";
 import { userRoutes } from "./routes/users.js";
+import { StorageError, type Storage } from "./storage.js";
 
-export function buildApp(opts: { db: Db; oc: OpenCloud; config: Pick<Config, "ADMIN_USERNAMES" | "PROJECT_FOLDERS">; logger?: boolean }) {
-  const app = Fastify({ logger: opts.logger ?? false });
+export function buildApp(opts: {
+  db: Db;
+  storage: Storage;
+  config: Pick<Config, "PROJECT_FOLDERS" | "MAX_UPLOAD_MB" | "PUBLIC_URL">;
+  logger?: boolean;
+}) {
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true });
+  const maxUploadBytes = opts.config.MAX_UPLOAD_MB * 1024 * 1024;
+
+  // Datei-Uploads kommen als Rohdaten und werden direkt auf die Platte gestreamt
+  app.addContentTypeParser("application/octet-stream", (_req, payload, done) => done(null, payload));
 
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof ZodError) return reply.code(400).send({ error: "Ungültige Eingabe", details: err.issues });
-    if (err instanceof OpenCloudError) {
-      req.log.error(err);
-      return reply.code(502).send({ error: "OpenCloud hat die Anfrage abgelehnt", detail: err.message });
+    if (err instanceof ZodError) {
+      return reply.code(400).send({ error: err.issues[0]?.message ?? "Ungültige Eingabe", details: err.issues });
     }
+    if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
     if ((err as { code?: string }).code === "22P02") return reply.code(404).send({ error: "Nicht gefunden" });
     req.log.error(err);
     const status = (err as { statusCode?: number }).statusCode ?? 500;
@@ -25,11 +34,21 @@ export function buildApp(opts: { db: Db; oc: OpenCloud; config: Pick<Config, "AD
 
   app.get("/health", async () => ({ ok: true }));
 
+  publicShareRoutes(app, opts.db, opts.storage);
+
   app.register(async (api) => {
-    api.addHook("preHandler", createAuth(opts.db, opts.oc, opts.config.ADMIN_USERNAMES));
-    userRoutes(api, opts.db);
-    customerRoutes(api, opts.db);
-    projectRoutes(api, opts.db, opts.oc, opts.config.PROJECT_FOLDERS);
+    authRoutes(api, opts.db);
+    api.register(async (secured) => {
+      secured.addHook("preHandler", createAuth(opts.db));
+      userRoutes(secured, opts.db);
+      customerRoutes(secured, opts.db);
+      projectRoutes(secured, opts.db, {
+        storage: opts.storage,
+        folders: opts.config.PROJECT_FOLDERS,
+        maxUploadBytes,
+        publicUrl: opts.config.PUBLIC_URL,
+      });
+    });
   }, { prefix: "/api" });
 
   return app;

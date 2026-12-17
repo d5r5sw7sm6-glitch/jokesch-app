@@ -1,101 +1,204 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
+import { ensureAdmin } from "../src/auth.js";
 import { createDb } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
-import { FakeOpenCloud } from "./fake-opencloud.js";
+import { Storage } from "../src/storage.js";
 
 const url = process.env.TEST_DATABASE_URL;
 const db = createDb(url ?? "postgres://invalid");
-let oc: FakeOpenCloud;
 let app: ReturnType<typeof buildApp>;
+let root: string;
+const tokens: Record<string, string> = {};
 
-const call = (token: string, method: string, path: string, payload?: unknown) =>
-  app.inject({ method: method as "GET", url: `/api${path}`, headers: { authorization: `Bearer ${token}` }, payload: payload as object });
+const call = (user: string, method: string, path: string, payload?: unknown) =>
+  app.inject({
+    method: method as "GET",
+    url: `/api${path}`,
+    headers: { authorization: `Bearer ${tokens[user] ?? user}` },
+    payload: payload as object,
+  });
+
+const login = (username: string, password: string) =>
+  app.inject({ method: "POST", url: "/api/auth/login", payload: { username, password } });
 
 describe.skipIf(!url)("API", () => {
   beforeEach(async () => {
     await db.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
     await migrate(db);
-    oc = new FakeOpenCloud();
-    for (const u of ["chef", "pl", "max", "eva"]) oc.addUser(u);
-    app = buildApp({ db, oc, config: { ADMIN_USERNAMES: ["chef"], PROJECT_FOLDERS: ["Fotos", "Kunde"] } });
-    // alle einmal anmelden, Rollen setzen
-    for (const u of ["chef", "pl", "max", "eva"]) await call(u, "GET", "/me");
-    const pl = (await call("chef", "GET", "/users")).json().find((u: { username: string }) => u.username === "pl");
-    await call("chef", "PATCH", `/users/${pl.id}`, { role: "projektleiter" });
+    if (root) await rm(root, { recursive: true, force: true });
+    root = await mkdtemp(path.join(tmpdir(), "jokesch-"));
+    app = buildApp({
+      db,
+      storage: new Storage(root),
+      config: { PROJECT_FOLDERS: ["Fotos", "Kunde"], MAX_UPLOAD_MB: 1, PUBLIC_URL: "https://app.example" },
+    });
+    await ensureAdmin(db, "chef", "chef-passwort");
+    tokens.chef = (await login("chef", "chef-passwort")).json().token;
+    const roles: Record<string, string> = { pl: "projektleiter", max: "mitarbeiter", eva: "mitarbeiter" };
+    for (const [u, role] of Object.entries(roles)) {
+      const res = await call("chef", "POST", "/users", { username: u, displayName: u.toUpperCase(), role, password: `${u}-passwort` });
+      expect(res.statusCode).toBe(201);
+      tokens[u] = (await login(u, `${u}-passwort`)).json().token;
+    }
   });
-  afterAll(() => db.end());
+  afterAll(async () => {
+    await db.end();
+    if (root) await rm(root, { recursive: true, force: true });
+  });
 
   const userId = async (username: string) =>
     (await call("chef", "GET", "/users")).json().find((u: { username: string }) => u.username === username).id as string;
 
-  it("lehnt Anfragen ohne gültiges Token ab", async () => {
+  it("meldet mit Benutzername und Passwort an und lehnt Falsches ab", async () => {
     expect((await app.inject({ method: "GET", url: "/api/me" })).statusCode).toBe(401);
     expect((await call("unbekannt", "GET", "/me")).statusCode).toBe(401);
-  });
-
-  it("legt Mitarbeiter beim ersten Login an und macht konfigurierte Admins zu Admins", async () => {
+    expect((await login("max", "falsch")).statusCode).toBe(401);
+    expect((await login("MAX", "max-passwort")).statusCode).toBe(200);
     expect((await call("chef", "GET", "/me")).json().role).toBe("admin");
-    expect((await call("max", "GET", "/me")).json().role).toBe("mitarbeiter");
     expect((await call("pl", "GET", "/me")).json().role).toBe("projektleiter");
+    // Abmelden beendet die Sitzung
+    expect((await call("max", "POST", "/auth/logout")).statusCode).toBe(200);
+    expect((await call("max", "GET", "/me")).statusCode).toBe(401);
   });
 
-  it("erlaubt nur Admins die Benutzerverwaltung", async () => {
+  it("bremst wiederholte Fehlversuche", async () => {
+    for (let i = 0; i < 10; i++) await login("eva", "falsch");
+    expect((await login("eva", "eva-passwort")).statusCode).toBe(429);
+  });
+
+  it("erlaubt nur Admins die Benutzerverwaltung, Sperren beendet Sitzungen", async () => {
     const eva = await userId("eva");
     expect((await call("max", "PATCH", `/users/${eva}`, { role: "admin" })).statusCode).toBe(403);
+    expect((await call("max", "POST", "/users", { username: "x", displayName: "X", password: "12345678" })).statusCode).toBe(403);
+    expect((await call("chef", "POST", "/users", { username: "eva", displayName: "E", password: "12345678" })).statusCode).toBe(409);
+    expect((await call("chef", "POST", "/users", { username: "neu", displayName: "N", password: "kurz" })).statusCode).toBe(400);
     expect((await call("chef", "PATCH", `/users/${eva}`, { active: false })).statusCode).toBe(200);
-    expect((await call("eva", "GET", "/me")).statusCode).toBe(403);
+    expect((await call("eva", "GET", "/me")).statusCode).toBe(401);
+    expect((await login("eva", "eva-passwort")).statusCode).toBe(403);
   });
 
-  it("legt ein Projekt mit OpenCloud-Space, Ordnern und Mitgliedern an", async () => {
+  it("setzt Passwörter: selbst und durch den Admin", async () => {
+    expect((await call("max", "POST", "/me/password", { current: "falsch", new: "neues-passwort" })).statusCode).toBe(400);
+    expect((await call("max", "POST", "/me/password", { current: "max-passwort", new: "neues-passwort" })).statusCode).toBe(200);
+    expect((await login("max", "neues-passwort")).statusCode).toBe(200);
+    const max = await userId("max");
+    expect((await call("pl", "POST", `/users/${max}/password`, { password: "admin-gesetzt" })).statusCode).toBe(403);
+    expect((await call("chef", "POST", `/users/${max}/password`, { password: "admin-gesetzt" })).statusCode).toBe(200);
+    expect((await call("max", "GET", "/me")).statusCode).toBe(401);
+    expect((await login("max", "admin-gesetzt")).statusCode).toBe(200);
+  });
+
+  it("legt ein Projekt mit Ordnern und Mitgliedern an", async () => {
     expect((await call("max", "POST", "/customers", { name: "Familie K" })).statusCode).toBe(403);
     const customer = (await call("pl", "POST", "/customers", { name: "Familie K" })).json();
     const max = await userId("max");
     const res = await call("chef", "POST", "/projects", { customerId: customer.id, name: "Heimkino", memberIds: [max] });
     expect(res.statusCode).toBe(201);
     const p = res.json();
-    expect(p.syncError).toBeUndefined();
-    const space = oc.spaces.get(p.opencloudDriveId)!;
-    expect(space.name).toBe("Familie K – Heimkino");
-    expect(space.folders).toEqual(["Fotos", "Kunde"]);
-    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-chef", "oc-max"]);
+    expect(p.folder).toBe("Familie K/Heimkino");
+    expect((await readdir(path.join(root, "Familie K/Heimkino"))).sort()).toEqual(["Fotos", "Kunde"]);
+    // gleicher Name: eigener Ordner
+    const p2 = (await call("chef", "POST", "/projects", { customerId: customer.id, name: "Heimkino" })).json();
+    expect(p2.folder).toBe("Familie K/Heimkino (2)");
 
     // Sichtbarkeit: max sieht es, eva nicht
     expect((await call("max", "GET", "/projects")).json()).toHaveLength(1);
     expect((await call("eva", "GET", "/projects")).json()).toHaveLength(0);
     expect((await call("eva", "GET", `/projects/${p.id}`)).statusCode).toBe(404);
     expect((await call("eva", "GET", "/customers")).json()).toHaveLength(0);
-    expect((await call("chef", "GET", "/projects")).json()).toHaveLength(1);
   });
 
-  it("gleicht Mitglieder mit OpenCloud ab, auch für 'alle Mitarbeiter'", async () => {
+  it("Mitglieder legt nur der Admin fest", async () => {
     const customer = (await call("pl", "POST", "/customers", { name: "Praxis A" })).json();
     const max = await userId("max");
-    // Projektleiter dürfen keine Mitglieder festlegen: nur der Ersteller wird Mitglied
     const p = (await call("pl", "POST", "/projects", { customerId: customer.id, name: "Signage", memberIds: [max] })).json();
     expect(p.memberIds).toHaveLength(1);
-    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-pl"]);
-
-    expect((await call("max", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] })).statusCode).toBe(403);
     expect((await call("pl", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] })).statusCode).toBe(403);
-
     await call("chef", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] });
-    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-chef", "oc-eva", "oc-max", "oc-pl"]);
     expect((await call("eva", "GET", "/projects")).json()).toHaveLength(1);
-
     await call("chef", "PUT", `/projects/${p.id}/members`, { allMembers: false, memberIds: [max] });
-    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-max", "oc-pl"]);
     expect((await call("max", "GET", "/projects")).json()).toHaveLength(1);
     expect((await call("eva", "GET", "/projects")).json()).toHaveLength(0);
   });
 
-  it("erstellt Kunden-Freigaben mit Passwort", async () => {
+  it("lädt Dateien hoch, listet, liefert aus und löscht", async () => {
+    const customer = (await call("pl", "POST", "/customers", { name: "Villa B" })).json();
+    const max = await userId("max");
+    const p = (await call("chef", "POST", "/projects", { customerId: customer.id, name: "Kino", memberIds: [max] })).json();
+    const put = (user: string, file: string, body: Buffer) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/projects/${p.id}/files?path=${encodeURIComponent(file)}`,
+        headers: { authorization: `Bearer ${tokens[user]}`, "content-type": "application/octet-stream" },
+        payload: body,
+      });
+    const up = await put("max", "Fotos/Leinwand.jpg", Buffer.from("bild"));
+    expect(up.statusCode).toBe(201);
+    expect(up.json()).toMatchObject({ name: "Leinwand.jpg", path: "Fotos/Leinwand.jpg", size: 4 });
+    expect((await put("max", "Fotos/Leinwand.jpg", Buffer.from("x"))).json().name).toBe("Leinwand (2).jpg");
+    expect((await put("max", "../../boese.txt", Buffer.from("x"))).statusCode).toBe(400);
+    expect((await put("max", "Fotos/gross.bin", Buffer.alloc(2 * 1024 * 1024))).statusCode).toBe(413);
+    expect((await put("eva", "Fotos/x.jpg", Buffer.from("x"))).statusCode).toBe(404);
+
+    const list = (await call("max", "GET", `/projects/${p.id}/files?path=Fotos`)).json();
+    expect(list.map((f: { name: string }) => f.name)).toEqual(["Leinwand (2).jpg", "Leinwand.jpg"]);
+    const root1 = (await call("max", "GET", `/projects/${p.id}/files`)).json();
+    expect(root1.map((f: { name: string; isFolder: boolean }) => [f.name, f.isFolder])).toEqual([["Fotos", true], ["Kunde", true]]);
+
+    const dl = await call("max", "GET", `/projects/${p.id}/files/content?path=Fotos/Leinwand.jpg`);
+    expect(dl.statusCode).toBe(200);
+    expect(dl.headers["content-type"]).toBe("image/jpeg");
+    expect(dl.body).toBe("bild");
+
+    expect((await call("max", "DELETE", `/projects/${p.id}/files?path=Fotos/Leinwand.jpg`)).statusCode).toBe(403);
+    expect((await call("chef", "DELETE", `/projects/${p.id}/files?path=Fotos/Leinwand.jpg`)).statusCode).toBe(200);
+    expect((await call("chef", "DELETE", `/projects/${p.id}/files`)).statusCode).toBe(400);
+  });
+
+  it("erstellt Kunden-Freigaben mit Passwort und öffentlicher Seite", async () => {
     const customer = (await call("pl", "POST", "/customers", { name: "Haus M" })).json();
     const p = (await call("pl", "POST", "/projects", { customerId: customer.id, name: "WLAN" })).json();
+    await app.inject({
+      method: "PUT",
+      url: `/api/projects/${p.id}/files?path=${encodeURIComponent("Kunde/Plan.pdf")}`,
+      headers: { authorization: `Bearer ${tokens.pl}`, "content-type": "application/octet-stream" },
+      payload: Buffer.from("pdf"),
+    });
+    expect((await call("max", "POST", `/projects/${p.id}/shares`, {})).statusCode).toBe(403);
     expect((await call("pl", "POST", `/projects/${p.id}/shares`, { password: "kurz" })).statusCode).toBe(400);
-    const res = await call("pl", "POST", `/projects/${p.id}/shares`, { password: "geheim-123" });
-    expect(res.statusCode).toBe(201);
-    expect(oc.links).toEqual([{ driveId: p.opencloudDriveId, folder: "Kunde", password: "geheim-123" }]);
+    expect((await call("pl", "POST", `/projects/${p.id}/shares`, { folder: "Gibtsnicht" })).statusCode).toBe(404);
+
+    // ohne Passwort
+    const open = (await call("pl", "POST", `/projects/${p.id}/shares`, { expiresInDays: 30 })).json();
+    expect(open.url).toBe(`https://app.example/s/${open.token}`);
+    const page = await app.inject({ method: "GET", url: `/s/${open.token}` });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain("Plan.pdf");
+    const file = await app.inject({ method: "GET", url: `/s/${open.token}/datei?path=Plan.pdf` });
+    expect(file.body).toBe("pdf");
+    expect((await app.inject({ method: "GET", url: `/s/${open.token}/datei?path=../Fotos` })).statusCode).toBe(400);
+
+    // mit Passwort
+    const locked = (await call("pl", "POST", `/projects/${p.id}/shares`, { password: "geheim-123" })).json();
+    expect((await app.inject({ method: "GET", url: `/s/${locked.token}` })).body).toContain("Passwort");
+    expect((await app.inject({ method: "GET", url: `/s/${locked.token}/datei?path=Plan.pdf` })).statusCode).toBe(303);
+    const wrong = await app.inject({ method: "POST", url: `/s/${locked.token}`, payload: "password=falsch",
+      headers: { "content-type": "application/x-www-form-urlencoded" } });
+    expect(wrong.statusCode).toBe(401);
+    const ok = await app.inject({ method: "POST", url: `/s/${locked.token}`, payload: "password=geheim-123",
+      headers: { "content-type": "application/x-www-form-urlencoded" } });
+    expect(ok.statusCode).toBe(303);
+    const cookie = String(ok.headers["set-cookie"]).split(";")[0];
+    expect((await app.inject({ method: "GET", url: `/s/${locked.token}`, headers: { cookie } })).body).toContain("Plan.pdf");
+
+    // Liste und Zurückziehen
+    expect((await call("pl", "GET", `/projects/${p.id}/shares`)).json()).toHaveLength(2);
+    await call("pl", "DELETE", `/projects/${p.id}/shares/${open.id}`);
+    expect((await app.inject({ method: "GET", url: `/s/${open.token}` })).statusCode).toBe(404);
   });
 
   it("speichert Kundenadresse und Beteiligte des Projekts", async () => {
