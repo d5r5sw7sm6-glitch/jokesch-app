@@ -125,6 +125,17 @@ final class DemoStore {
         return m
     }
 
+    /// Demo: ein Kollege antwortet, damit man die Markierung für neue Nachrichten sieht.
+    func simulateReply(in chatId: String) {
+        let colleagues = users.filter { $0.id != me.id }
+        guard let who = colleagues.randomElement() else { return }
+        let texts = ["Alles klar, danke! 👍", "Passt, ich kümmere mich drum.", "Gut zu wissen, sehe ich mir gleich an.",
+                     "Super, danke für die Info!", "Okay, ich melde mich später dazu."]
+        messages.append(ChatMessage(id: UUID().uuidString, chatId: chatId, userId: who.id, userName: who.displayName,
+                                    body: texts.randomElement()!, createdAt: Date()))
+        refreshChatPreviews()
+    }
+
     func toggleReaction(_ emoji: String, on messageId: String) -> ChatMessage? {
         guard let i = messages.firstIndex(where: { $0.id == messageId }) else { return nil }
         var names = messages[i].reactions[emoji, default: []]

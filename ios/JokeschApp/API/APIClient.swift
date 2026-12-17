@@ -84,7 +84,16 @@ final class APIClient {
         }
     }
     func sendMessage(_ body: String, attachments: [ChatAttachment] = [], to chatId: String) async throws -> ChatMessage {
-        if let demo { return demo.send(body, attachments: attachments, to: chatId) }
+        if let demo {
+            let sent = demo.send(body, attachments: attachments, to: chatId)
+            // Demo: nach ein paar Sekunden antwortet ein Kollege (erscheint als ungelesen, wenn man den Chat verlassen hat)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                demo.simulateReply(in: chatId)
+                self?.unreadTotal = demo.unreadTotal
+            }
+            return sent
+        }
         throw APIError.http(501, "Chats folgen in Phase 3.")
     }
     func toggleReaction(_ emoji: String, on message: ChatMessage) async throws -> ChatMessage {

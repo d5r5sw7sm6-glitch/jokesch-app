@@ -156,6 +156,15 @@ struct ChatView: View {
             Task { await addPhotos(items) }
         }
         .quickLookPreview($preview)
+        // neue Nachrichten (z. B. Antwort in der Demo) nachladen, solange der Chat offen ist
+        .onChange(of: api.unreadTotal) {
+            Task {
+                if let fresh = try? await api.messages(in: chat.id), fresh.count != messages.count {
+                    messages = fresh
+                    await api.markRead(chat.id)
+                }
+            }
+        }
         .task {
             do { messages = try await api.messages(in: chat.id) } catch { self.error = error.localizedDescription }
             await api.markRead(chat.id)
