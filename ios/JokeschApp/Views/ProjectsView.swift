@@ -49,7 +49,7 @@ struct ProjectsView: View {
             }
             .jkScreen()
             .navigationTitle("Projekte")
-            .jkLogoToolbar()
+            .jkLogoToolbar(inSidebar: true)
             .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             .searchable(text: $search, prompt: "Kunde oder Projekt")
             .refreshable { await load() }

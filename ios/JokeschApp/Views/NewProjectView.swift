@@ -90,7 +90,7 @@ struct NewProjectView: View {
                 } header: {
                     Text("Mitglieder")
                 } footer: {
-                    Text("Mitglieder sehen das Projekt, seinen Chat und den OpenCloud-Ordner.")
+                    Text("Mitglieder sehen das Projekt, seinen Chat und den Projektordner.")
                 }
                 .listRowBackground(Color.jkSurface)
                 }

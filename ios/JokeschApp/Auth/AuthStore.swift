@@ -12,25 +12,27 @@ final class AuthStore {
     private(set) var isDemo = false
     var errorMessage: String?
 
-    private let oidc = OIDCClient()
-    private var tokens: TokenSet?
-    private var refreshTask: Task<TokenSet, Error>?
-    private static let keychainKey = "tokens"
+    private var token: String?
+    private struct Session: Codable { let token: String }
+    private static let keychainKey = "session"
 
     /// Beim Start: gespeicherte Anmeldung laden und prüfen.
     func restore() async {
         guard state == .loading else { return }
-        tokens = Keychain.load(TokenSet.self, for: Self.keychainKey)
-        guard tokens != nil else { state = .signedOut; return }
+        token = Keychain.load(Session.self, for: Self.keychainKey)?.token
+        guard token != nil else { state = .signedOut; return }
         await loadUser()
     }
 
-    func signIn() async {
+    /// Anmeldung mit Benutzername und Passwort am eigenen App-Server.
+    func signIn(username: String, password: String) async {
         errorMessage = nil
         do {
-            store(try await oidc.signIn())
-            await loadUser()
-        } catch OIDCError.cancelled {
+            let result = try await APIClient.login(username: username, password: password)
+            token = result.token
+            Keychain.save(Session(token: result.token), for: Self.keychainKey)
+            user = result.user
+            state = .signedIn
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -44,43 +46,30 @@ final class AuthStore {
     }
 
     func signOut() {
+        if let token, !isDemo {
+            // Sitzung auch auf dem Server beenden (ohne auf die Antwort zu warten)
+            Task { await APIClient.logout(token: token) }
+        }
         isDemo = false
-        tokens = nil
+        token = nil
         user = nil
         Keychain.delete(Self.keychainKey)
         state = .signedOut
     }
 
-    /// Gültiges Access-Token, bei Bedarf automatisch erneuert.
+    /// Sitzungs-Token für Anfragen an den Server.
     func accessToken() async throws -> String {
-        guard let current = tokens else { throw APIError.notSignedIn }
-        guard current.isExpiringSoon else { return current.accessToken }
-        if let refreshTask { return try await refreshTask.value.accessToken }
-        let task = Task { try await oidc.refresh(current) }
-        refreshTask = task
-        defer { refreshTask = nil }
-        do {
-            let fresh = try await task.value
-            store(fresh)
-            return fresh.accessToken
-        } catch {
-            signOut()
-            throw APIError.notSignedIn
-        }
+        guard let token else { throw APIError.notSignedIn }
+        return token
     }
 
     func reloadUser() async { await loadUser() }
-
-    private func store(_ t: TokenSet) {
-        tokens = t
-        Keychain.save(t, for: Self.keychainKey)
-    }
 
     private func loadUser() async {
         do {
             user = try await APIClient(auth: self).me()
             state = .signedIn
-        } catch APIError.notSignedIn, APIError.http(401, _) {
+        } catch APIError.notSignedIn, APIError.http(401, _), APIError.http(403, _) {
             signOut()
         } catch {
             // Server nicht erreichbar: angemeldet bleiben, Fehler anzeigen

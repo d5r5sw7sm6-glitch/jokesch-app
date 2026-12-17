@@ -39,6 +39,8 @@ struct ComingSoonView: View {
 
 struct MoreView: View {
     @Environment(AuthStore.self) private var auth
+    @Environment(APIClient.self) private var api
+    @State private var changePassword = false
 
     var body: some View {
         NavigationStack {
@@ -59,6 +61,12 @@ struct MoreView: View {
                         }
                     }
                     .listRowBackground(Color.jkSurface)
+                    if !auth.isDemo {
+                        Section {
+                            Button { changePassword = true } label: { Label("Passwort ändern", systemImage: "key") }
+                        }
+                        .listRowBackground(Color.jkSurface)
+                    }
                     if user.role == .admin {
                         Section {
                             NavigationLink("Mitarbeiter und Rollen") { TeamView() }
@@ -75,6 +83,13 @@ struct MoreView: View {
             .jkReadableWidth()
             .jkScreen()
             .navigationTitle("Mehr")
+            .sheet(isPresented: $changePassword) {
+                PasswordSheet(title: "Passwort ändern",
+                              hint: "Andere Geräte, auf denen du angemeldet bist, werden abgemeldet.",
+                              askCurrent: true) { current, new in
+                    try await api.changeOwnPassword(current: current, new: new)
+                }
+            }
             .jkLogoToolbar()
         }
     }

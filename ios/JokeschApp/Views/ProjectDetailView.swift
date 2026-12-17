@@ -29,10 +29,6 @@ struct ProjectDetailView: View {
                     }
                 }
                 .padding(.vertical, 6)
-                if let e = project.syncError {
-                    Label("OpenCloud-Abgleich fehlgeschlagen: \(e)", systemImage: "exclamationmark.triangle")
-                        .font(JKFont.light(13)).foregroundStyle(.orange)
-                }
             }
             .listRowBackground(Color.clear)
 
@@ -43,8 +39,17 @@ struct ProjectDetailView: View {
                 } label: {
                     Label("Projekt-Chat", systemImage: "bubble.left.and.bubble.right")
                 }
-                if let s = project.opencloudWebUrl, let url = URL(string: s) {
-                    Link(destination: url) { Label("Ordner in OpenCloud öffnen", systemImage: "folder") }
+                NavigationLink {
+                    FilesView(project: project, path: "")
+                } label: {
+                    Label("Dateien", systemImage: "folder")
+                }
+                if auth.user?.role.canManageProjects == true {
+                    NavigationLink {
+                        SharesView(project: project)
+                    } label: {
+                        Label("Kunden-Links", systemImage: "link")
+                    }
                 }
             }
             .listRowBackground(Color.jkSurface)
@@ -73,7 +78,7 @@ struct ProjectDetailView: View {
                     .padding(.vertical, 6)
                 }
             } header: {
-                Text("Fotos (Ordner „Fotos“ in OpenCloud)")
+                Text("Fotos (Ordner „Fotos“)")
             }
             .listRowBackground(Color.jkSurface)
 

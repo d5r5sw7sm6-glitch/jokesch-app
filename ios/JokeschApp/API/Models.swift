@@ -15,7 +15,6 @@ enum Role: String, Codable, CaseIterable, Identifiable {
 
 struct AppUser: Codable, Identifiable, Hashable {
     let id: String
-    let opencloudId: String
     let username: String
     let displayName: String
     let email: String?
@@ -118,25 +117,22 @@ struct Project: Codable, Identifiable, Hashable {
     var description: String?
     var status: String
     var allMembers: Bool
-    var opencloudDriveId: String?
-    var opencloudWebUrl: String?
+    /// Ordner auf dem Server, z. B. "Familie K/Heimkino"
+    var folder: String?
     var createdBy: String?
     var memberIds: [String]
     var contacts: [ProjectContact] = []
-    var syncError: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, customerId, customerName, name, description, status, allMembers, opencloudDriveId,
-             opencloudWebUrl, createdBy, memberIds, contacts, syncError
+        case id, customerId, customerName, name, description, status, allMembers, folder, createdBy, memberIds, contacts
     }
 
     init(id: String, customerId: String, customerName: String, name: String, description: String?, status: String,
-         allMembers: Bool, opencloudDriveId: String?, opencloudWebUrl: String?, createdBy: String?,
-         memberIds: [String], contacts: [ProjectContact] = [], syncError: String?) {
+         allMembers: Bool, folder: String?, createdBy: String?, memberIds: [String], contacts: [ProjectContact] = []) {
         self.id = id; self.customerId = customerId; self.customerName = customerName; self.name = name
         self.description = description; self.status = status; self.allMembers = allMembers
-        self.opencloudDriveId = opencloudDriveId; self.opencloudWebUrl = opencloudWebUrl; self.createdBy = createdBy
-        self.memberIds = memberIds; self.contacts = contacts; self.syncError = syncError
+        self.folder = folder; self.createdBy = createdBy
+        self.memberIds = memberIds; self.contacts = contacts
     }
 
     init(from decoder: Decoder) throws {
@@ -148,12 +144,10 @@ struct Project: Codable, Identifiable, Hashable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         status = try c.decode(String.self, forKey: .status)
         allMembers = try c.decode(Bool.self, forKey: .allMembers)
-        opencloudDriveId = try c.decodeIfPresent(String.self, forKey: .opencloudDriveId)
-        opencloudWebUrl = try c.decodeIfPresent(String.self, forKey: .opencloudWebUrl)
+        folder = try c.decodeIfPresent(String.self, forKey: .folder)
         createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
         memberIds = try c.decodeIfPresent([String].self, forKey: .memberIds) ?? []
         contacts = try c.decodeIfPresent([ProjectContact].self, forKey: .contacts) ?? []
-        syncError = try c.decodeIfPresent(String.self, forKey: .syncError)
     }
 }
 
@@ -182,6 +176,74 @@ struct MemberUpdate: Encodable {
 struct UserUpdate: Encodable {
     var role: Role?
     var active: Bool?
+}
+
+struct NewUser: Encodable {
+    var username: String
+    var displayName: String
+    var email: String?
+    var role: Role
+    var password: String
+}
+
+struct LoginResult: Decodable {
+    let token: String
+    let user: AppUser
+}
+
+/// Datei oder Ordner im Projektordner auf dem Server.
+struct ProjectFile: Codable, Identifiable, Hashable {
+    let name: String
+    let path: String
+    let isFolder: Bool
+    let size: Int
+    let modifiedAt: String
+    var id: String { path }
+
+    var modified: Date? { ISODate.parse(modifiedAt) }
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
+    var isImage: Bool {
+        ["jpg", "jpeg", "png", "heic", "gif", "webp"].contains((name as NSString).pathExtension.lowercased())
+    }
+    var icon: String {
+        if isFolder { return "folder.fill" }
+        if isImage { return "photo" }
+        switch (name as NSString).pathExtension.lowercased() {
+        case "pdf": return "doc.richtext"
+        case "mp4", "mov": return "film"
+        case "dwg", "dxf": return "pencil.and.ruler"
+        default: return "doc"
+        }
+    }
+}
+
+/// Kunden-Link auf einen Projektordner.
+struct ProjectShare: Codable, Identifiable, Hashable {
+    let id: String
+    let token: String
+    let folder: String
+    let expiresAt: String?
+    let createdAt: String
+    let hasPassword: Bool
+    let url: String
+
+    var expires: Date? { expiresAt.flatMap(ISODate.parse) }
+}
+
+struct NewShare: Encodable {
+    var folder: String
+    var password: String?
+    var expiresInDays: Int?
+}
+
+enum ISODate {
+    static func parse(_ s: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)
+    }
 }
 
 struct ChatThread: Identifiable, Hashable {

@@ -26,7 +26,7 @@ struct ChatListView: View {
             }
             .jkScreen()
             .navigationTitle("Chat")
-            .jkLogoToolbar()
+            .jkLogoToolbar(inSidebar: true)
             .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             // bei jeder Rückkehr in die Übersicht neu laden, damit Markierungen stimmen
             .onAppear { Task { await load() } }

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Observation
 
 enum APIError: LocalizedError {
@@ -13,7 +14,7 @@ enum APIError: LocalizedError {
     }
 }
 
-/// Zugriff auf den Jokesch App-Server. Jede Anfrage trägt das OpenCloud-Token.
+/// Zugriff auf den Jokesch App-Server. Jede Anfrage trägt das Sitzungs-Token.
 @MainActor
 @Observable
 final class APIClient {
@@ -38,6 +39,38 @@ final class APIClient {
         if let demo { return demo.updateUser(id, update) }
         return try await send("PATCH", "users/\(id)", update)
     }
+    func createUser(_ u: NewUser) async throws -> AppUser {
+        if let demo { return demo.createUser(u) }
+        return try await send("POST", "users", u)
+    }
+    func resetPassword(of userId: String, to password: String) async throws {
+        if demo != nil { return }
+        let _: OK = try await send("POST", "users/\(userId)/password", ["password": password])
+    }
+    func changeOwnPassword(current: String, new: String) async throws {
+        if demo != nil { return }
+        let _: OK = try await send("POST", "me/password", ["current": current, "new": new])
+    }
+
+    // MARK: Anmeldung (ohne Sitzungs-Token)
+
+    nonisolated static func login(username: String, password: String) async throws -> LoginResult {
+        var req = URLRequest(url: AppConfig.serverURL.appending(path: "api/auth/login"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(["username": username, "password": password])
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(data, response)
+        return try JSONDecoder().decode(LoginResult.self, from: data)
+    }
+
+    nonisolated static func logout(token: String) async {
+        var req = URLRequest(url: AppConfig.serverURL.appending(path: "api/auth/logout"))
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
     func customers() async throws -> [Customer] {
         if let demo { return demo.customers.sorted { $0.name < $1.name } }
         return try await send("GET", "customers")
@@ -109,40 +142,123 @@ final class APIClient {
         if let demo { demo.events.append(e); return }
         throw APIError.http(501, "Der Google-Kalender folgt in Phase 4.")
     }
+    // MARK: Fotos und Dateien im Projektordner
+
+    /// Die neuesten Fotos aus dem Ordner "Fotos" (max. 60).
     func photos(in projectId: String) async throws -> [ProjectPhoto] {
         if let demo { return demo.photos[projectId, default: []] }
-        throw APIError.http(501, "Der Foto-Upload folgt in Phase 2.")
+        let images = try await files(in: projectId, path: "Fotos")
+            .filter { !$0.isFolder && $0.isImage }
+            .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+            .prefix(60)
+        var result: [ProjectPhoto] = []
+        for f in images {
+            if let data = try? await fileData(in: projectId, path: f.path) {
+                result.append(ProjectPhoto(id: f.path, data: data, uploadedBy: "", createdAt: f.modified ?? Date()))
+            }
+        }
+        return result
     }
+
+    /// Foto in den Ordner "Fotos" hochladen, Name mit Datum und Uhrzeit.
     func uploadPhoto(_ data: Data, to projectId: String) async throws -> ProjectPhoto {
         if let demo {
             let photo = ProjectPhoto(id: UUID().uuidString, data: data, uploadedBy: demo.me.displayName, createdAt: Date())
             demo.photos[projectId, default: []].insert(photo, at: 0)
             return photo
         }
-        throw APIError.http(501, "Der Foto-Upload folgt in Phase 2.")
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let ext = UIImage(data: data) != nil && data.starts(with: [0xFF, 0xD8]) ? "jpg" : "heic"
+        let file = try await upload(data, to: projectId, path: "Fotos/Foto \(f.string(from: Date())).\(ext)")
+        return ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
     }
 
-    private struct ErrorBody: Decodable { let error: String; let detail: String? }
+    func files(in projectId: String, path: String) async throws -> [ProjectFile] {
+        if let demo { return demo.files(projectId, path) }
+        return try await send("GET", "projects/\(projectId)/files", query: ["path": path])
+    }
+
+    func fileData(in projectId: String, path: String) async throws -> Data {
+        if let demo { return demo.fileData[projectId + "|" + path] ?? Data() }
+        return try await raw("GET", "projects/\(projectId)/files/content", query: ["path": path])
+    }
+
+    @discardableResult
+    func upload(_ data: Data, to projectId: String, path: String) async throws -> ProjectFile {
+        if let demo { return demo.saveFile(projectId, path, data) }
+        let body = try await raw("PUT", "projects/\(projectId)/files", query: ["path": path], body: data)
+        return try JSONDecoder().decode(ProjectFile.self, from: body)
+    }
+
+    func createFolder(in projectId: String, path: String) async throws {
+        if let demo { demo.createFolder(projectId, path); return }
+        let _: OK = try await send("POST", "projects/\(projectId)/folders", ["path": path])
+    }
+
+    func deleteFile(in projectId: String, path: String) async throws {
+        if let demo { demo.deleteFile(projectId, path); return }
+        let _: OK = try await send("DELETE", "projects/\(projectId)/files", query: ["path": path])
+    }
+
+    // MARK: Kunden-Links
+
+    func shares(of projectId: String) async throws -> [ProjectShare] {
+        if let demo { return demo.shares[projectId, default: []] }
+        return try await send("GET", "projects/\(projectId)/shares")
+    }
+
+    func createShare(_ s: NewShare, for projectId: String) async throws -> ProjectShare {
+        if let demo { return demo.createShare(s, projectId) }
+        return try await send("POST", "projects/\(projectId)/shares", s)
+    }
+
+    func deleteShare(_ shareId: String, of projectId: String) async throws {
+        if let demo { demo.shares[projectId]?.removeAll { $0.id == shareId }; return }
+        let _: OK = try await send("DELETE", "projects/\(projectId)/shares/\(shareId)")
+    }
+
+    private struct ErrorBody: Decodable { let error: String }
     private struct Empty: Encodable {}
+    private struct OK: Decodable {}
 
-    private func send<T: Decodable>(_ method: String, _ path: String) async throws -> T {
-        try await send(method, path, Optional<Empty>.none)
+    private func send<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:]) async throws -> T {
+        try await send(method, path, Optional<Empty>.none, query: query)
     }
 
-    private func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, _ body: B?) async throws -> T {
-        var req = URLRequest(url: base.appending(path: path))
+    private func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, _ body: B?,
+                                                   query: [String: String] = [:]) async throws -> T {
+        let data = try await raw(method, path, query: query, json: try body.map { try JSONEncoder().encode($0) })
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Anfrage mit Sitzungs-Token; liefert die rohe Antwort (z. B. Dateiinhalt).
+    private func raw(_ method: String, _ path: String, query: [String: String] = [:],
+                     json: Data? = nil, body: Data? = nil) async throws -> Data {
+        var url = base.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) }) }
+        var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("Bearer \(try await auth.accessToken())", forHTTPHeaderField: "Authorization")
-        if let body {
+        if let json {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONEncoder().encode(body)
+            req.httpBody = json
+        } else if let body {
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
         }
         let (data, response) = try await URLSession.shared.data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode == 401 { auth.signOut() }
+        try Self.check(data, response)
+        return data
+    }
+
+    nonisolated private static func check(_ data: Data, _ response: URLResponse) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let msg = (try? JSONDecoder().decode(ErrorBody.self, from: data)).map { $0.error } ?? "Serverfehler (\(status))"
             throw APIError.http(status, msg)
         }
-        return try JSONDecoder().decode(T.self, from: data)
     }
 }

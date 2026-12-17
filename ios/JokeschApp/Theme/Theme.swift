@@ -49,6 +49,23 @@ struct JKCard: ViewModifier {
     }
 }
 
+/// Eingabefeld im Jokesch-Look (dunkle Fläche, Radius wie die Website).
+struct JKInputField: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(JKFont.regular(16))
+            .foregroundStyle(Color.jkText)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.jkLine))
+    }
+}
+
+extension View {
+    func jkInputField() -> some View { modifier(JKInputField()) }
+}
+
 struct JKPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -98,7 +115,20 @@ extension View {
 
 // Kleines Jokesch-Logo oben links in der Navigationsleiste der Hauptseiten
 struct JKLogoToolbar: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// In der schmalen Seitenleiste des iPads fehlt der Platz für Logo, Titel und Knöpfe
+    var inSidebar = false
+
     func body(content: Content) -> some View {
+        // Auf dem iPad (breite Seitenleiste) bleibt der Platz für Titel und Knöpfe
+        if inSidebar && sizeClass == .regular {
+            content
+        } else {
+            withLogo(content)
+        }
+    }
+
+    private func withLogo(_ content: Content) -> some View {
         content.toolbar {
             if #available(iOS 26.0, *) {
                 // ohne Glas-Kreis, sonst wird das Logo in einen runden Knopf gequetscht
@@ -120,5 +150,5 @@ struct JKLogoToolbar: ViewModifier {
 }
 
 extension View {
-    func jkLogoToolbar() -> some View { modifier(JKLogoToolbar()) }
+    func jkLogoToolbar(inSidebar: Bool = false) -> some View { modifier(JKLogoToolbar(inSidebar: inSidebar)) }
 }

@@ -6,7 +6,7 @@ final class DemoStore {
     static let shared = DemoStore()
 
     var me: AppUser { Self.demoUser }
-    private static let demoUser = AppUser(id: "u-me", opencloudId: "oc-me", username: "demo", displayName: "Du (Demo)",
+    private static let demoUser = AppUser(id: "u-me", username: "demo", displayName: "Du (Demo)",
                      email: "demo@jokesch.de", role: .admin, active: true)
 
     var users: [AppUser]
@@ -27,7 +27,7 @@ final class DemoStore {
             ("u-sara", "Sara Yilmaz", Role.mitarbeiter),
         ]
         users = [Self.demoUser] + team.map {
-            AppUser(id: $0.0, opencloudId: "oc-\($0.0)", username: $0.0, displayName: $0.1, email: nil, role: $0.2, active: true)
+            AppUser(id: $0.0, username: $0.0, displayName: $0.1, email: nil, role: $0.2, active: true)
         }
 
         let c = [
@@ -41,8 +41,8 @@ final class DemoStore {
 
         func project(_ id: String, _ cid: String, _ name: String, _ desc: String, _ members: [String], all: Bool = false) -> Project {
             Project(id: id, customerId: cid, customerName: c.first { $0.0 == cid }!.1, name: name, description: desc,
-                    status: "aktiv", allMembers: all, opencloudDriveId: "demo-\(id)", opencloudWebUrl: nil,
-                    createdBy: "u-me", memberIds: members, syncError: nil)
+                    status: "aktiv", allMembers: all, folder: "Demo/\(id)",
+                    createdBy: "u-me", memberIds: members)
         }
         projects = [
             project("p1", "c-k", "Smart Home und Multiroom", "Basalte-Taster in allen Räumen, Multiroom-Audio in 6 Zonen.", ["u-me", "u-max", "u-lena"]),
@@ -125,6 +125,62 @@ final class DemoStore {
         return m
     }
 
+    // MARK: Dateien und Kunden-Links (Demo, nur im Speicher)
+
+    var demoFiles: [String: [ProjectFile]] = [:]
+    var fileData: [String: Data] = [:]
+    var shares: [String: [ProjectShare]] = [:]
+
+    private func key(_ projectId: String, _ path: String) -> String { projectId + "|" + path }
+    private func now() -> String { ISO8601DateFormatter().string(from: Date()) }
+
+    func files(_ projectId: String, _ path: String) -> [ProjectFile] {
+        if path.isEmpty && demoFiles[key(projectId, "")] == nil {
+            demoFiles[key(projectId, "")] = ["Fotos", "Dokumente", "Pläne", "Kunde"].map {
+                ProjectFile(name: $0, path: $0, isFolder: true, size: 0, modifiedAt: now())
+            }
+        }
+        return demoFiles[key(projectId, path), default: []]
+            .sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }
+    }
+
+    func saveFile(_ projectId: String, _ path: String, _ data: Data) -> ProjectFile {
+        let dir = (path as NSString).deletingLastPathComponent
+        let f = ProjectFile(name: (path as NSString).lastPathComponent, path: path, isFolder: false, size: data.count, modifiedAt: now())
+        demoFiles[key(projectId, dir), default: []].removeAll { $0.path == path }
+        demoFiles[key(projectId, dir), default: []].append(f)
+        fileData[key(projectId, path)] = data
+        return f
+    }
+
+    func createFolder(_ projectId: String, _ path: String) {
+        let dir = (path as NSString).deletingLastPathComponent
+        demoFiles[key(projectId, dir), default: []].append(
+            ProjectFile(name: (path as NSString).lastPathComponent, path: path, isFolder: true, size: 0, modifiedAt: now()))
+    }
+
+    func deleteFile(_ projectId: String, _ path: String) {
+        let dir = (path as NSString).deletingLastPathComponent
+        demoFiles[key(projectId, dir)]?.removeAll { $0.path == path }
+        fileData[key(projectId, path)] = nil
+    }
+
+    func createShare(_ s: NewShare, _ projectId: String) -> ProjectShare {
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
+        let expires = s.expiresInDays.map { ISO8601DateFormatter().string(from: Date().addingTimeInterval(Double($0) * 86400)) }
+        let share = ProjectShare(id: UUID().uuidString, token: token, folder: s.folder, expiresAt: expires, createdAt: now(),
+                                 hasPassword: !(s.password ?? "").isEmpty, url: "https://app.jokesch.de/s/\(token)")
+        shares[projectId, default: []].insert(share, at: 0)
+        return share
+    }
+
+    func createUser(_ u: NewUser) -> AppUser {
+        let user = AppUser(id: UUID().uuidString, username: u.username, displayName: u.displayName, email: u.email,
+                           role: u.role, active: true)
+        users.append(user)
+        return user
+    }
+
     /// Demo: ein Kollege antwortet, damit man die Markierung für neue Nachrichten sieht.
     func simulateReply(in chatId: String) {
         let colleagues = users.filter { $0.id != me.id }
@@ -154,8 +210,8 @@ final class DemoStore {
         let customer = customers.first { $0.id == p.customerId }
         let project = Project(id: UUID().uuidString, customerId: p.customerId, customerName: customer?.name ?? "", name: p.name,
                               description: p.description, status: "aktiv", allMembers: p.allMembers,
-                              opencloudDriveId: "demo", opencloudWebUrl: nil, createdBy: me.id,
-                              memberIds: Array(Set(p.memberIds + [me.id])), contacts: p.contacts, syncError: nil)
+                              folder: "Demo/\(p.name)", createdBy: me.id,
+                              memberIds: Array(Set(p.memberIds + [me.id])), contacts: p.contacts)
         projects.insert(project, at: 0)
         lastRead["chat-\(project.id)"] = Date()
         chats.append(ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)", projectId: project.id))

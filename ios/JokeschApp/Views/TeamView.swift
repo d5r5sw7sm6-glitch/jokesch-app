@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Benutzerverwaltung für Admins: Rollen vergeben, Konten sperren.
-/// Neue Mitarbeiter erscheinen hier nach ihrer ersten Anmeldung mit ihrem OpenCloud-Konto.
+/// Benutzerverwaltung für Admins: Konten anlegen, Rollen vergeben, Passwörter zurücksetzen, Konten sperren.
 struct TeamView: View {
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth
     @State private var users: [AppUser] = []
     @State private var error: String?
+    @State private var showNew = false
+    @State private var resetFor: AppUser?
 
     var body: some View {
         List {
@@ -14,8 +15,18 @@ struct TeamView: View {
             ForEach($users) { $u in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(u.displayName).font(JKFont.medium(16))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(u.displayName).font(JKFont.medium(16))
+                            Text(u.username).font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                        }
                         if !u.active { Text("gesperrt").font(JKFont.light(12)).foregroundStyle(.orange) }
+                        Spacer()
+                        Menu {
+                            Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
+                        } label: {
+                            Image(systemName: "ellipsis.circle").foregroundStyle(Color.jkMuted)
+                        }
+                        .accessibilityLabel("Weitere Aktionen für \(u.displayName)")
                     }
                     HStack {
                         Picker("Rolle", selection: Binding(get: { u.role }, set: { r in update(u, UserUpdate(role: r)) })) {
@@ -32,8 +43,23 @@ struct TeamView: View {
             }
         }
         .font(JKFont.regular(16))
+        .jkReadableWidth()
         .jkScreen()
         .navigationTitle("Mitarbeiter")
+        .toolbar {
+            Button { showNew = true } label: { Image(systemName: "person.badge.plus") }
+                .accessibilityLabel("Neues Konto")
+        }
+        .sheet(isPresented: $showNew) {
+            NewUserSheet { created in users.append(created) }
+        }
+        .sheet(item: $resetFor) { u in
+            PasswordSheet(title: "Passwort für \(u.displayName)",
+                          hint: "Teile das neue Passwort dem Mitarbeiter persönlich mit. Bestehende Anmeldungen werden beendet.",
+                          askCurrent: false) { _, new in
+                try await api.resetPassword(of: u.id, to: new)
+            }
+        }
         .task { await load() }
         .refreshable { await load() }
     }
@@ -52,5 +78,159 @@ struct TeamView: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+/// Neues Konto anlegen (nur Admins).
+struct NewUserSheet: View {
+    @Environment(APIClient.self) private var api
+    @Environment(\.dismiss) private var dismiss
+    let onCreated: (AppUser) -> Void
+
+    @State private var displayName = ""
+    @State private var username = ""
+    @State private var email = ""
+    @State private var role: Role = .mitarbeiter
+    @State private var password = ""
+    @State private var error: String?
+    @State private var saving = false
+
+    private var valid: Bool {
+        !displayName.trimmingCharacters(in: .whitespaces).isEmpty && username.count >= 2 && password.count >= 8
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name, z. B. Max Keller", text: $displayName)
+                        .textContentType(.name)
+                        .onChange(of: displayName) { old, new in
+                            // Benutzername automatisch vorschlagen, solange er nicht selbst geändert wurde
+                            if username.isEmpty || username == Self.suggest(old) { username = Self.suggest(new) }
+                        }
+                    TextField("Benutzername", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("E-Mail (optional)", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                    Picker("Rolle", selection: $role) {
+                        ForEach(Role.allCases) { Text($0.title).tag($0) }
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+                Section {
+                    SecureField("Start-Passwort (mind. 8 Zeichen)", text: $password)
+                } footer: {
+                    Text("Teile Benutzername und Passwort dem Mitarbeiter persönlich mit. Er kann das Passwort danach unter „Mehr“ ändern.")
+                }
+                .listRowBackground(Color.jkSurface)
+                if let error { Text(error).foregroundStyle(.red).listRowBackground(Color.clear) }
+            }
+            .font(JKFont.regular(16))
+            .jkScreen()
+            .navigationTitle("Neues Konto")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Anlegen") { Task { await save() } }.disabled(!valid || saving)
+                }
+            }
+        }
+    }
+
+    /// "Max Keller" → "max.keller"
+    static func suggest(_ name: String) -> String {
+        let map: [Character: String] = ["ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"]
+        return name.lowercased()
+            .split(separator: " ")
+            .map { part in part.map { map[$0] ?? String($0) }.joined() }
+            .joined(separator: ".")
+            .filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+            .folding(options: .diacriticInsensitive, locale: .current)
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        do {
+            let created = try await api.createUser(NewUser(
+                username: username.trimmingCharacters(in: .whitespaces),
+                displayName: displayName.trimmingCharacters(in: .whitespaces),
+                email: email.isEmpty ? nil : email, role: role, password: password))
+            onCreated(created)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Passwort setzen: eigenes ändern (mit aktuellem Passwort) oder als Admin neu setzen.
+struct PasswordSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let hint: String
+    let askCurrent: Bool
+    let onSave: (String, String) async throws -> Void
+
+    @State private var current = ""
+    @State private var new = ""
+    @State private var repeated = ""
+    @State private var error: String?
+    @State private var saving = false
+    @State private var done = false
+
+    private var valid: Bool { (!askCurrent || !current.isEmpty) && new.count >= 8 && new == repeated }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if askCurrent { SecureField("Aktuelles Passwort", text: $current).textContentType(.password) }
+                    SecureField("Neues Passwort (mind. 8 Zeichen)", text: $new).textContentType(.newPassword)
+                    SecureField("Neues Passwort wiederholen", text: $repeated).textContentType(.newPassword)
+                } footer: {
+                    Text(hint)
+                }
+                .listRowBackground(Color.jkSurface)
+                if !repeated.isEmpty && new != repeated {
+                    Text("Die Passwörter stimmen nicht überein.").foregroundStyle(.orange).listRowBackground(Color.clear)
+                }
+                if let error { Text(error).foregroundStyle(.red).listRowBackground(Color.clear) }
+                if done {
+                    Label("Passwort gespeichert", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color.jkBlue).listRowBackground(Color.clear)
+                }
+            }
+            .font(JKFont.regular(16))
+            .jkScreen()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(done ? "Fertig" : "Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Sichern") {
+                        saving = true
+                        Task {
+                            do {
+                                try await onSave(current, new)
+                                error = nil
+                                done = true
+                                try? await Task.sleep(for: .seconds(1))
+                                dismiss()
+                            } catch {
+                                self.error = error.localizedDescription
+                            }
+                            saving = false
+                        }
+                    }
+                    .disabled(!valid || saving || done)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

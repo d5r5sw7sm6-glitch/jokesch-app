@@ -44,10 +44,7 @@ targets:
           - Poppins-Medium.ttf
           - Poppins-SemiBold.ttf
           - Poppins-ExtraBold.ttf
-        OpenCloudURL: $(OPENCLOUD_URL)
         AppServerURL: $(APP_SERVER_URL)
-        OIDCClientID: $(OIDC_CLIENT_ID)
-        OIDCRedirectURI: $(OIDC_REDIRECT_URI)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: Fotos direkt beim Kunden aufnehmen und ins Projekt hochladen.
