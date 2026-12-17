@@ -3,6 +3,7 @@ import UIKit
 
 struct NewProjectView: View {
     @Environment(APIClient.self) private var api
+    @Environment(AuthStore.self) private var auth
     @Environment(\.dismiss) private var dismiss
     let onCreated: (Project) -> Void
 
@@ -74,6 +75,8 @@ struct NewProjectView: View {
                 ContactsSection(contacts: $contacts, editing: $editingContact)
                     .listRowBackground(Color.jkSurface)
 
+                // Mitglieder legt nur der Admin fest
+                if auth.user?.role == .admin {
                 Section {
                     Toggle("Alle Mitarbeiter", isOn: $allMembers)
                     if !allMembers {
@@ -90,6 +93,7 @@ struct NewProjectView: View {
                     Text("Mitglieder sehen das Projekt, seinen Chat und den OpenCloud-Ordner.")
                 }
                 .listRowBackground(Color.jkSurface)
+                }
 
                 if let error {
                     Text(error).foregroundStyle(.red).listRowBackground(Color.clear)

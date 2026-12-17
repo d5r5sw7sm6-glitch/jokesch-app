@@ -93,17 +93,18 @@ struct ProjectDetailView: View {
             }
             .listRowBackground(Color.jkSurface)
 
+            // Mitglieder: dezent zugeklappt am Ende, bearbeiten nur für Admins
             Section {
-                ForEach(members) { u in
-                    Text(u.displayName)
-                }
-            } header: {
-                HStack {
-                    Text(project.allMembers ? "Mitglieder: alle Mitarbeiter" : "Mitglieder")
-                    Spacer()
-                    if auth.user?.role.canManageProjects == true {
-                        Button("Bearbeiten") { editMembers = true }.font(JKFont.medium(13))
+                DisclosureGroup {
+                    ForEach(members) { u in
+                        Text(u.displayName).font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                     }
+                    if auth.user?.role == .admin {
+                        Button("Mitglieder bearbeiten") { editMembers = true }.font(JKFont.medium(14))
+                    }
+                } label: {
+                    Text(project.allMembers ? "Mitglieder: alle Mitarbeiter" : "Mitglieder (\(members.count))")
+                        .font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                 }
             }
             .listRowBackground(Color.jkSurface)

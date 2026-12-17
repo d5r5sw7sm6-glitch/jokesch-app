@@ -51,14 +51,14 @@ describe.skipIf(!url)("API", () => {
     expect((await call("max", "POST", "/customers", { name: "Familie K" })).statusCode).toBe(403);
     const customer = (await call("pl", "POST", "/customers", { name: "Familie K" })).json();
     const max = await userId("max");
-    const res = await call("pl", "POST", "/projects", { customerId: customer.id, name: "Heimkino", memberIds: [max] });
+    const res = await call("chef", "POST", "/projects", { customerId: customer.id, name: "Heimkino", memberIds: [max] });
     expect(res.statusCode).toBe(201);
     const p = res.json();
     expect(p.syncError).toBeUndefined();
     const space = oc.spaces.get(p.opencloudDriveId)!;
     expect(space.name).toBe("Familie K – Heimkino");
     expect(space.folders).toEqual(["Fotos", "Kunde"]);
-    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-max", "oc-pl"]);
+    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-chef", "oc-max"]);
 
     // Sichtbarkeit: max sieht es, eva nicht
     expect((await call("max", "GET", "/projects")).json()).toHaveLength(1);
@@ -71,17 +71,22 @@ describe.skipIf(!url)("API", () => {
   it("gleicht Mitglieder mit OpenCloud ab, auch für 'alle Mitarbeiter'", async () => {
     const customer = (await call("pl", "POST", "/customers", { name: "Praxis A" })).json();
     const max = await userId("max");
+    // Projektleiter dürfen keine Mitglieder festlegen: nur der Ersteller wird Mitglied
     const p = (await call("pl", "POST", "/projects", { customerId: customer.id, name: "Signage", memberIds: [max] })).json();
+    expect(p.memberIds).toHaveLength(1);
+    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-pl"]);
 
     expect((await call("max", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] })).statusCode).toBe(403);
+    expect((await call("pl", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] })).statusCode).toBe(403);
 
-    await call("pl", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] });
+    await call("chef", "PUT", `/projects/${p.id}/members`, { allMembers: true, memberIds: [] });
     expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-chef", "oc-eva", "oc-max", "oc-pl"]);
     expect((await call("eva", "GET", "/projects")).json()).toHaveLength(1);
 
-    await call("pl", "PUT", `/projects/${p.id}/members`, { allMembers: false, memberIds: [] });
-    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-pl"]);
-    expect((await call("max", "GET", "/projects")).json()).toHaveLength(0);
+    await call("chef", "PUT", `/projects/${p.id}/members`, { allMembers: false, memberIds: [max] });
+    expect(oc.memberIds(p.opencloudDriveId)).toEqual(["oc-max", "oc-pl"]);
+    expect((await call("max", "GET", "/projects")).json()).toHaveLength(1);
+    expect((await call("eva", "GET", "/projects")).json()).toHaveLength(0);
   });
 
   it("erstellt Kunden-Freigaben mit Passwort", async () => {

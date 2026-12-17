@@ -38,7 +38,7 @@ async function insertContacts(c: { query: Db["query"] }, projectId: string, cont
 /** Projekte, die dieser Mitarbeiter sehen darf. */
 function visibleWhere(user: AppUser, param: string) {
   return user.role === "admin"
-    ? "TRUE"
+    ? `(${param}::uuid IS NOT NULL)`
     : `(p.all_members OR p.created_by = ${param}
         OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ${param}))`;
 }
@@ -97,7 +97,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
     const r = await db.query(
       `SELECT ${columns} FROM projects p JOIN customers c ON c.id = p.customer_id
        WHERE ${visibleWhere(req.user, "$1")} ORDER BY p.created_at DESC`,
-      req.user.role === "admin" ? [] : [req.user.id],
+      [req.user.id],
     );
     return r.rows;
   });
@@ -118,6 +118,11 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
 
   app.post("/projects", { preHandler: requireRole("admin", "projektleiter") }, async (req, reply) => {
     const b = createBody.parse(req.body);
+    // Mitglieder legt nur der Admin fest; bei Projektleitern ist zunächst nur der Ersteller Mitglied
+    if (req.user.role !== "admin") {
+      b.allMembers = false;
+      b.memberIds = [];
+    }
     const customer = (await db.query("SELECT name FROM customers WHERE id = $1", [b.customerId])).rows[0];
     if (!customer) return reply.code(400).send({ error: "Kunde nicht gefunden" });
 
@@ -159,7 +164,8 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
     memberIds: z.array(z.string().uuid()),
   });
 
-  app.put<{ Params: { id: string } }>("/projects/:id/members", async (req, reply) => {
+  /** Mitglieder festlegen: nur Admins. */
+  app.put<{ Params: { id: string } }>("/projects/:id/members", { preHandler: requireRole("admin") }, async (req, reply) => {
     const p = await loadManaged(req, reply);
     if (!p) return;
     const b = membersBody.parse(req.body);
