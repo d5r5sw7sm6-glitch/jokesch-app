@@ -7,29 +7,43 @@ struct ChatListView: View {
     @Environment(APIClient.self) private var api
     @State private var chats: [ChatThread] = []
     @State private var error: String?
+    @State private var selectedId: ChatThread.ID?
 
     var body: some View {
-        NavigationStack {
-            List {
+        // iPad: Chatliste links, Chat rechts. iPhone: normale Navigation.
+        NavigationSplitView {
+            List(selection: $selectedId) {
                 if let error {
                     ContentUnavailableView("Chat", systemImage: "bubble.left.and.bubble.right", description: Text(error))
                         .listRowBackground(Color.clear)
                 }
                 ForEach(chats) { chat in
-                    NavigationLink(value: chat) { ChatRow(chat: chat) }
-                        .listRowBackground(chat.unreadCount > 0 ? Color.jkBlue.opacity(0.10) : Color.jkSurface)
+                    NavigationLink(value: chat.id) { ChatRow(chat: chat) }
+                        // ausgewählt (iPad) kräftiger, ungelesen leicht blau
+                        .listRowBackground(chat.id == selectedId ? Color.jkBlue.opacity(0.30)
+                                           : chat.unreadCount > 0 ? Color.jkBlue.opacity(0.10) : Color.jkSurface)
                 }
             }
             .jkScreen()
             .navigationTitle("Chat")
             .jkLogoToolbar()
-            .navigationDestination(for: ChatThread.self) { ChatView(chat: $0) }
+            .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             // bei jeder Rückkehr in die Übersicht neu laden, damit Markierungen stimmen
             .onAppear { Task { await load() } }
             // auch neu laden, wenn ein Chat als gelesen markiert wurde (z. B. Rückkehr über den Tab)
             .onChange(of: api.unreadTotal) { Task { await load() } }
             .refreshable { await load() }
+        } detail: {
+            if let chat = chats.first(where: { $0.id == selectedId }) {
+                NavigationStack { ChatView(chat: chat) }
+                    .id(chat.id)
+            } else {
+                ContentUnavailableView("Kein Chat ausgewählt", systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("Wähle links einen Chat aus."))
+                    .jkScreen()
+            }
         }
+        .tint(Color.jkBlue)
     }
 
     private func load() async {
@@ -91,7 +105,6 @@ struct ChatRow: View {
             }
         }
         .padding(.vertical, 4)
-        .listRowBackground(unread ? Color.jkBlue.opacity(0.10) : Color.jkSurface)
     }
 }
 

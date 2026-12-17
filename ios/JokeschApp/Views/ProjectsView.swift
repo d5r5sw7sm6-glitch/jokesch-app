@@ -8,6 +8,7 @@ struct ProjectsView: View {
     @State private var error: String?
     @State private var showNew = false
     @State private var loaded = false
+    @State private var selectedId: Project.ID?
 
     private struct CustomerGroup: Identifiable {
         let customer: String
@@ -25,18 +26,19 @@ struct ProjectsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        // iPad: Liste links, Projekt rechts. iPhone: klappt automatisch zu einer normalen Navigation zusammen.
+        NavigationSplitView {
+            List(selection: $selectedId) {
                 if let error {
                     Text(error).foregroundStyle(.red).listRowBackground(Color.clear)
                 }
                 ForEach(grouped) { group in
                     Section(group.customer) {
                         ForEach(group.projects) { p in
-                            NavigationLink(value: p) { ProjectRow(project: p) }
+                            NavigationLink(value: p.id) { ProjectRow(project: p) }
+                                .listRowBackground(p.id == selectedId ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
                         }
                     }
-                    .listRowBackground(Color.jkSurface)
                 }
             }
             .overlay {
@@ -48,7 +50,7 @@ struct ProjectsView: View {
             .jkScreen()
             .navigationTitle("Projekte")
             .jkLogoToolbar()
-            .navigationDestination(for: Project.self) { ProjectDetailView(project: $0) }
+            .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             .searchable(text: $search, prompt: "Kunde oder Projekt")
             .refreshable { await load() }
             .task { if !loaded { await load() } }
@@ -59,9 +61,22 @@ struct ProjectsView: View {
                 }
             }
             .sheet(isPresented: $showNew) {
-                NewProjectView { created in projects.insert(created, at: 0) }
+                NewProjectView { created in
+                    projects.insert(created, at: 0)
+                    selectedId = created.id
+                }
+            }
+        } detail: {
+            if let project = projects.first(where: { $0.id == selectedId }) {
+                NavigationStack { ProjectDetailView(project: project) }
+                    .id(project.id)
+            } else {
+                ContentUnavailableView("Kein Projekt ausgewählt", systemImage: "folder",
+                                       description: Text("Wähle links ein Projekt aus."))
+                    .jkScreen()
             }
         }
+        .tint(Color.jkBlue)
     }
 
     private func load() async {
