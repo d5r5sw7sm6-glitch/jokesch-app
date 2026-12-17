@@ -37,6 +37,7 @@ struct CalendarView: View {
             }
             .jkScreen()
             .navigationTitle("Kalender")
+            .jkLogoToolbar()
             .toolbar {
                 if error == nil {
                     Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Termin")

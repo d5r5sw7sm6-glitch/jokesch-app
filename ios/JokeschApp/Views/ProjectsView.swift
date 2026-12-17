@@ -47,6 +47,7 @@ struct ProjectsView: View {
             }
             .jkScreen()
             .navigationTitle("Projekte")
+            .jkLogoToolbar()
             .navigationDestination(for: Project.self) { ProjectDetailView(project: $0) }
             .searchable(text: $search, prompt: "Kunde oder Projekt")
             .refreshable { await load() }

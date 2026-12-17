@@ -74,6 +74,7 @@ struct MoreView: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .navigationTitle("Mehr")
+            .jkLogoToolbar()
         }
     }
 }

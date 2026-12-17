@@ -22,6 +22,7 @@ struct ChatListView: View {
             }
             .jkScreen()
             .navigationTitle("Chat")
+            .jkLogoToolbar()
             .navigationDestination(for: ChatThread.self) { ChatView(chat: $0) }
             // bei jeder Rückkehr in die Übersicht neu laden, damit Markierungen stimmen
             .onAppear { Task { await load() } }

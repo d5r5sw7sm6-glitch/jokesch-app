@@ -90,3 +90,22 @@ extension View {
             }
     }
 }
+
+// Kleines Jokesch-Logo oben links in der Navigationsleiste der Hauptseiten
+struct JKLogoToolbar: ViewModifier {
+    func body(content: Content) -> some View {
+        content.toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Image("Logo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 22)
+                    .accessibilityLabel("Jokesch")
+            }
+        }
+    }
+}
+
+extension View {
+    func jkLogoToolbar() -> some View { modifier(JKLogoToolbar()) }
+}
