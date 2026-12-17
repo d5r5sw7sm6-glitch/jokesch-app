@@ -76,9 +76,11 @@ struct ContactEditorSheet: View {
 }
 
 /// Liste der Beteiligten bearbeiten (hinzufügen, ändern, löschen).
+/// Das Formular öffnet `.contactEditor(...)` am umgebenden Form: ein Sheet direkt an der Section
+/// schließt sonst das übergeordnete Sheet (z. B. „Neues Projekt“).
 struct ContactsSection: View {
     @Binding var contacts: [ProjectContact]
-    @State private var editing: ProjectContact?
+    @Binding var editing: ProjectContact?
 
     var body: some View {
         Section {
@@ -98,9 +100,19 @@ struct ContactsSection: View {
         } footer: {
             Text("Zum Löschen nach links wischen.")
         }
-        .sheet(item: $editing) { c in
+    }
+}
+
+extension View {
+    /// Formular für einen Beteiligten; gehört an das Form, nicht an die Section.
+    func contactEditor(editing: Binding<ProjectContact?>, contacts: Binding<[ProjectContact]>) -> some View {
+        sheet(item: editing) { c in
             ContactEditorSheet(contact: c) { saved in
-                if let i = contacts.firstIndex(where: { $0.id == saved.id }) { contacts[i] = saved } else { contacts.append(saved) }
+                if let i = contacts.wrappedValue.firstIndex(where: { $0.id == saved.id }) {
+                    contacts.wrappedValue[i] = saved
+                } else {
+                    contacts.wrappedValue.append(saved)
+                }
             }
         }
     }

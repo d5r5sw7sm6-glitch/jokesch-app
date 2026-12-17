@@ -154,6 +154,7 @@ extension ProjectDetailView {
 struct ContactsEditorSheet: View {
     @State var contacts: [ProjectContact]
     let onSave: ([ProjectContact]) async throws -> Void
+    @State private var editing: ProjectContact?
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var saving = false
@@ -161,9 +162,10 @@ struct ContactsEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                ContactsSection(contacts: $contacts).listRowBackground(Color.jkSurface)
+                ContactsSection(contacts: $contacts, editing: $editing).listRowBackground(Color.jkSurface)
                 if let error { Text(error).foregroundStyle(.red).listRowBackground(Color.clear) }
             }
+            .contactEditor(editing: $editing, contacts: $contacts)
             .font(JKFont.regular(16))
             .jkScreen()
             .navigationTitle("Beteiligte")

@@ -17,6 +17,7 @@ struct NewProjectView: View {
     @State private var allMembers = false
     @State private var memberIds = Set<String>()
     @State private var contacts: [ProjectContact] = []
+    @State private var editingContact: ProjectContact?
     @State private var saving = false
     @State private var error: String?
     @FocusState private var focus: Field?
@@ -70,7 +71,7 @@ struct NewProjectView: View {
                 }
                 .listRowBackground(Color.jkSurface)
 
-                ContactsSection(contacts: $contacts)
+                ContactsSection(contacts: $contacts, editing: $editingContact)
                     .listRowBackground(Color.jkSurface)
 
                 Section {
@@ -98,6 +99,7 @@ struct NewProjectView: View {
             .jkScreen()
             // Tastatur: "Fertig" und Scrollen blenden sie aus, damit der untere Teil erreichbar bleibt
             .keyboardDismissable()
+            .contactEditor(editing: $editingContact, contacts: $contacts)
             .navigationTitle("Neues Projekt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

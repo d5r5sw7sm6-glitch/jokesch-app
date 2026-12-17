@@ -217,8 +217,11 @@ struct ChatView: View {
 
     /// Öffnet einen Anhang in der Vorschau (Bilder, PDFs, Office-Dateien).
     private func open(_ a: ChatAttachment) {
-        let url = FileManager.default.temporaryDirectory.appending(path: "\(a.id)-\(a.fileName)")
+        // Eigener Ordner pro Anhang, damit die Vorschau den echten Dateinamen zeigt
+        let dir = FileManager.default.temporaryDirectory.appending(path: a.id)
+        let url = dir.appending(path: a.fileName)
         do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try a.data.write(to: url, options: .atomic)
             preview = url
         } catch {
