@@ -57,7 +57,7 @@ struct ContactEditorSheet: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissable()
             .navigationTitle(contact.role.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -65,10 +65,6 @@ struct ContactEditorSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Übernehmen") { onSave(contact); dismiss() }
                         .disabled(contact.name.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Fertig") { focused = false }
                 }
             }
         }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct NewProjectView: View {
     @Environment(APIClient.self) private var api
@@ -95,18 +96,14 @@ struct NewProjectView: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
-            // Tastatur beim Scrollen wegwischen, damit der untere Teil erreichbar bleibt
-            .scrollDismissesKeyboard(.interactively)
+            // Tastatur: "Fertig" und Scrollen blenden sie aus, damit der untere Teil erreichbar bleibt
+            .keyboardDismissable()
             .navigationTitle("Neues Projekt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Anlegen") { Task { await save() } }.disabled(!canSave)
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Fertig") { focus = nil }
                 }
             }
             .task {
@@ -123,7 +120,7 @@ struct NewProjectView: View {
     }
 
     private func save() async {
-        focus = nil
+        UIApplication.shared.hideKeyboard()
         saving = true
         defer { saving = false }
         do {

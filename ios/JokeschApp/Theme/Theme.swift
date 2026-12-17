@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // Farben und Schrift nach jokesch.de/2026 (CSS-Variablen der Website).
@@ -66,5 +67,26 @@ extension View {
     func jkScreen() -> some View {
         scrollContentBackground(.hidden)
             .background(Color.jkBackground.ignoresSafeArea())
+    }
+}
+
+extension UIApplication {
+    /// Blendet die Tastatur sicher aus, unabhängig davon, welches Feld gerade aktiv ist.
+    @MainActor func hideKeyboard() {
+        sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+extension View {
+    /// Tastatur zuverlässig ausblendbar: "Fertig"-Leiste über der Tastatur und Ausblenden bei jedem Scrollen.
+    func keyboardDismissable() -> some View {
+        scrollDismissesKeyboard(.immediately)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fertig") { UIApplication.shared.hideKeyboard() }
+                        .font(JKFont.medium(16))
+                }
+            }
     }
 }
