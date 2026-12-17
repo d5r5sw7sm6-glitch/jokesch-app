@@ -1,0 +1,14 @@
+# Variante: vorhandene PostgreSQL auf Unraid nutzen (kein eigener Datenbank-Container).
+# Start: docker compose -f docker-compose.external-db.yml up -d --build
+# DATABASE_URL in .env setzen, siehe docs/unraid.md, Abschnitt "Vorhandene PostgreSQL nutzen".
+services:
+  server:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL fehlt}
+      OPENCLOUD_URL: ${OPENCLOUD_URL:?OPENCLOUD_URL fehlt}
+      ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
+      PROJECT_FOLDERS: ${PROJECT_FOLDERS:-Fotos,Dokumente,Pläne,Kunde}
+    ports:
+      - "${SERVER_PORT:-8090}:8080"
