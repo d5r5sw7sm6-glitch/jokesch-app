@@ -67,7 +67,7 @@ final class DemoStore {
         messages = [
             msg("chat-global", "u-max", "Moin zusammen! Der Transporter ist ab 8 Uhr beladen.", 300),
             msg("chat-global", "u-lena", "Danke! Ich nehme die Kabeltrommeln mit.", 290),
-            msg("chat-global", "u-me", "Denkt an die Weihnachtsfeier am Freitag, 18 Uhr.", 60),
+            msg("chat-global", "u-me", "Denkt an die Weihnachtsfeier am Freitag, 18 Uhr. 🎄", 60),
             msg("chat-p1", "u-max", "Die Basalte-Taster sind geliefert, Farbe Champagner.", 180),
             msg("chat-p1", "u-lena", "Ich habe Fotos vom Verteilerkasten in den Ordner Fotos gelegt.", 120),
             msg("chat-p1", "u-me", "Super, dann programmieren wir morgen die Szenen.", 30),
@@ -75,6 +75,9 @@ final class DemoStore {
             msg("chat-p2", "u-max", "Kalibrierung mache ich Donnerstag.", 200),
             msg("chat-p3", "u-sara", "Die Praxis möchte die Öffnungszeiten auf Screen 2.", 500),
         ]
+        if let i = messages.firstIndex(where: { $0.body.contains("Weihnachtsfeier") }) {
+            messages[i].reactions = ["👍": ["Max Keller", "Lena Wagner"], "🎉": ["Tim Becker"]]
+        }
 
         let cal = Calendar.current
         func at(_ dayOffset: Int, _ hour: Int, _ minute: Int = 0) -> Date {
@@ -100,11 +103,20 @@ final class DemoStore {
         chats.sorted { ($0.lastDate ?? .distantPast) > ($1.lastDate ?? .distantPast) }
     }
 
-    func send(_ body: String, to chatId: String) -> ChatMessage {
-        let m = ChatMessage(id: UUID().uuidString, chatId: chatId, userId: me.id, userName: me.displayName, body: body, createdAt: Date())
+    func send(_ body: String, attachments: [ChatAttachment], to chatId: String) -> ChatMessage {
+        let m = ChatMessage(id: UUID().uuidString, chatId: chatId, userId: me.id, userName: me.displayName, body: body,
+                            createdAt: Date(), attachments: attachments)
         messages.append(m)
         refreshChatPreviews()
         return m
+    }
+
+    func toggleReaction(_ emoji: String, on messageId: String) -> ChatMessage? {
+        guard let i = messages.firstIndex(where: { $0.id == messageId }) else { return nil }
+        var names = messages[i].reactions[emoji, default: []]
+        if let j = names.firstIndex(of: me.displayName) { names.remove(at: j) } else { names.append(me.displayName) }
+        messages[i].reactions[emoji] = names.isEmpty ? nil : names
+        return messages[i]
     }
 
     func createCustomer(_ n: NewCustomer) -> Customer {
@@ -147,7 +159,10 @@ final class DemoStore {
     private func refreshChatPreviews() {
         for i in chats.indices {
             let last = messages.filter { $0.chatId == chats[i].id }.max { $0.createdAt < $1.createdAt }
-            chats[i].lastMessage = last.map { "\($0.userName.components(separatedBy: " ").first ?? ""): \($0.body)" }
+            chats[i].lastMessage = last.map { m in
+                let text = m.body.isEmpty ? (m.attachments.first?.kind == .image ? "📷 Foto" : "📎 Datei") : m.body
+                return "\(m.userName.components(separatedBy: " ").first ?? ""): \(text)"
+            }
             chats[i].lastDate = last?.createdAt
         }
     }

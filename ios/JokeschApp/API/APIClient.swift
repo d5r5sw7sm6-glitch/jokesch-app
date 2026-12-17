@@ -72,8 +72,12 @@ final class APIClient {
         if let demo { return demo.messages.filter { $0.chatId == chatId }.sorted { $0.createdAt < $1.createdAt } }
         throw APIError.http(501, "Chats folgen in Phase 3.")
     }
-    func sendMessage(_ body: String, to chatId: String) async throws -> ChatMessage {
-        if let demo { return demo.send(body, to: chatId) }
+    func sendMessage(_ body: String, attachments: [ChatAttachment] = [], to chatId: String) async throws -> ChatMessage {
+        if let demo { return demo.send(body, attachments: attachments, to: chatId) }
+        throw APIError.http(501, "Chats folgen in Phase 3.")
+    }
+    func toggleReaction(_ emoji: String, on message: ChatMessage) async throws -> ChatMessage {
+        if let demo { return demo.toggleReaction(emoji, on: message.id) ?? message }
         throw APIError.http(501, "Chats folgen in Phase 3.")
     }
     func events() async throws -> [CalendarEvent] {

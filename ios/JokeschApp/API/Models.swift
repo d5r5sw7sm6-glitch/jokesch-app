@@ -192,6 +192,17 @@ struct ChatThread: Identifiable, Hashable {
     var lastDate: Date?
 }
 
+/// Anhang einer Chat-Nachricht: Foto oder Datei.
+struct ChatAttachment: Identifiable, Hashable {
+    enum Kind: Hashable { case image, file }
+    let id: String
+    let kind: Kind
+    let fileName: String
+    let data: Data
+
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file) }
+}
+
 struct ChatMessage: Identifiable, Hashable {
     let id: String
     let chatId: String
@@ -199,6 +210,9 @@ struct ChatMessage: Identifiable, Hashable {
     let userName: String
     let body: String
     let createdAt: Date
+    var attachments: [ChatAttachment] = []
+    /// Emoji-Reaktionen: Emoji → Namen der Personen
+    var reactions: [String: [String]] = [:]
 }
 
 struct CalendarEvent: Identifiable, Hashable {

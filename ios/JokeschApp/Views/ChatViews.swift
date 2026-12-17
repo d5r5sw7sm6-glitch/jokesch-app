@@ -1,4 +1,7 @@
+import PhotosUI
+import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatListView: View {
     @Environment(APIClient.self) private var api
@@ -61,18 +64,39 @@ struct ChatView: View {
     let chat: ChatThread
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
+    @State private var pending: [ChatAttachment] = []
     @State private var error: String?
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showPhotoPicker = false
+    @State private var showFileImporter = false
+    @State private var showEmojis = false
+    @State private var preview: URL?
+    @FocusState private var inputFocused: Bool
+
+    static let quickEmojis = ["👍", "❤️", "😂", "🎉", "👏", "🙏", "✅", "🔧", "📸", "🏠", "⚡️", "🎄"]
+
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pending.isEmpty
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(messages) { m in
-                        MessageBubble(message: m, isMine: m.userId == auth.user?.id).id(m.id)
+                        MessageBubble(
+                            message: m,
+                            isMine: m.userId == auth.user?.id,
+                            myName: auth.user?.displayName ?? "",
+                            onReact: { emoji in Task { await react(emoji, m) } },
+                            onOpen: open
+                        )
+                        .id(m.id)
                     }
                 }
                 .padding(16)
             }
+            .scrollDismissesKeyboard(.immediately)
             .background(Color.jkBackground.ignoresSafeArea())
             .onChange(of: messages.count) {
                 if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
@@ -81,43 +105,144 @@ struct ChatView: View {
                 if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 4) {
-                if let error { Text(error).font(JKFont.light(12)).foregroundStyle(.red) }
-                HStack(spacing: 10) {
-                    TextField("Nachricht", text: $draft, axis: .vertical)
-                        .font(JKFont.regular(15))
-                        .lineLimit(1...4)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
-                    Button { Task { await send() } } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Color.jkText)
-                            .frame(width: 40, height: 40)
-                            .background(Color.jkBlue, in: Circle())
-                    }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("Senden")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.jkBackground2)
-        }
+        .safeAreaInset(edge: .bottom) { composer }
         .navigationTitle(chat.title)
         .navigationBarTitleDisplayMode(.inline)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 10, matching: .images)
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            addFiles(result)
+        }
+        .onChange(of: photoItems) {
+            let items = photoItems
+            guard !items.isEmpty else { return }
+            photoItems = []
+            Task { await addPhotos(items) }
+        }
+        .quickLookPreview($preview)
         .task {
             do { messages = try await api.messages(in: chat.id) } catch { self.error = error.localizedDescription }
         }
     }
 
+    private var composer: some View {
+        VStack(spacing: 6) {
+            if let error { Text(error).font(JKFont.light(12)).foregroundStyle(.red) }
+            if !pending.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pending) { a in
+                            AttachmentChip(attachment: a) { pending.removeAll { $0.id == a.id } }
+                        }
+                    }
+                }
+            }
+            if showEmojis {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Self.quickEmojis, id: \.self) { e in
+                            Button(e) { draft += e }
+                                .font(.system(size: 26))
+                                .frame(width: 40, height: 40)
+                        }
+                    }
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                Menu {
+                    Button { showPhotoPicker = true } label: { Label("Foto aus Mediathek", systemImage: "photo.on.rectangle") }
+                    Button { showFileImporter = true } label: { Label("Datei", systemImage: "doc") }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.jkText)
+                        .frame(width: 40, height: 40)
+                        .background(Color.jkSurface2, in: Circle())
+                }
+                .accessibilityLabel("Foto oder Datei anhängen")
+                HStack(alignment: .bottom, spacing: 4) {
+                    TextField("Nachricht", text: $draft, axis: .vertical)
+                        .font(JKFont.regular(15))
+                        .lineLimit(1...5)
+                        .focused($inputFocused)
+                        .padding(.vertical, 10)
+                    Button { withAnimation { showEmojis.toggle() } } label: {
+                        Image(systemName: showEmojis ? "face.smiling.inverse" : "face.smiling")
+                            .font(.system(size: 20))
+                            .foregroundStyle(showEmojis ? Color.jkBlue : Color.jkMuted)
+                            .frame(width: 32, height: 40)
+                    }
+                    .accessibilityLabel("Emojis")
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 4)
+                .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
+                Button { Task { await send() } } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color.jkText)
+                        .frame(width: 40, height: 40)
+                        .background(canSend ? Color.jkBlue : Color.jkSurface2, in: Circle())
+                }
+                .disabled(!canSend)
+                .accessibilityLabel("Senden")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.jkBackground2)
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.8) ?? data
+            pending.append(ChatAttachment(id: UUID().uuidString, kind: .image,
+                                          fileName: "Foto-\(pending.count + 1).jpg", data: jpeg))
+        }
+    }
+
+    private func addFiles(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let e):
+            error = e.localizedDescription
+        case .success(let urls):
+            for url in urls {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url) else { continue }
+                let isImage = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+                pending.append(ChatAttachment(id: UUID().uuidString, kind: isImage ? .image : .file,
+                                              fileName: url.lastPathComponent, data: data))
+            }
+        }
+    }
+
+    /// Öffnet einen Anhang in der Vorschau (Bilder, PDFs, Office-Dateien).
+    private func open(_ a: ChatAttachment) {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(a.id)-\(a.fileName)")
+        do {
+            try a.data.write(to: url, options: .atomic)
+            preview = url
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func react(_ emoji: String, _ m: ChatMessage) async {
+        do {
+            let updated = try await api.toggleReaction(emoji, on: m)
+            if let i = messages.firstIndex(where: { $0.id == m.id }) { messages[i] = updated }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard canSend else { return }
         do {
-            messages.append(try await api.sendMessage(text, to: chat.id))
+            messages.append(try await api.sendMessage(text, attachments: pending, to: chat.id))
             draft = ""
+            pending = []
+            showEmojis = false
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -125,24 +250,115 @@ struct ChatView: View {
     }
 }
 
+/// Vorschau eines noch nicht gesendeten Anhangs mit Entfernen-Knopf.
+struct AttachmentChip: View {
+    let attachment: ChatAttachment
+    let onRemove: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if attachment.kind == .image, let image = UIImage(data: attachment.data) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "doc.fill").font(.system(size: 22)).foregroundStyle(Color.jkBlue)
+                        Text(attachment.fileName).font(JKFont.light(10)).lineLimit(2).multilineTextAlignment(.center)
+                    }
+                    .padding(6)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .background(Color.jkSurface2)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 18))
+                    .foregroundStyle(Color.jkText, Color.black.opacity(0.6))
+            }
+            .offset(x: 6, y: -6)
+            .accessibilityLabel("Anhang entfernen")
+        }
+        .padding(.top, 6)
+        .padding(.trailing, 6)
+    }
+}
+
 struct MessageBubble: View {
     let message: ChatMessage
     let isMine: Bool
+    let myName: String
+    let onReact: (String) -> Void
+    let onOpen: (ChatAttachment) -> Void
+
+    private var images: [ChatAttachment] { message.attachments.filter { $0.kind == .image } }
+    private var files: [ChatAttachment] { message.attachments.filter { $0.kind == .file } }
 
     var body: some View {
         HStack {
             if isMine { Spacer(minLength: 48) }
             VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
-                if !isMine {
-                    Text(message.userName).font(JKFont.medium(12)).foregroundStyle(Color.jkBlue)
+                VStack(alignment: isMine ? .trailing : .leading, spacing: 6) {
+                    if !isMine {
+                        Text(message.userName).font(JKFont.medium(12)).foregroundStyle(Color.jkBlue)
+                    }
+                    ForEach(images) { a in
+                        if let image = UIImage(data: a.data) {
+                            Button { onOpen(a) } label: {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(maxWidth: 220, maxHeight: 220)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                            }
+                            .accessibilityLabel("Foto öffnen")
+                        }
+                    }
+                    ForEach(files) { a in
+                        Button { onOpen(a) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "doc.fill").font(.system(size: 22))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(a.fileName).font(JKFont.medium(14)).lineLimit(1)
+                                    Text(a.sizeText).font(JKFont.light(11)).opacity(0.7)
+                                }
+                            }
+                            .foregroundStyle(Color.jkText)
+                            .padding(10)
+                            .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                    if !message.body.isEmpty {
+                        Text(message.body).font(JKFont.regular(15)).foregroundStyle(Color.jkText)
+                    }
+                    Text(message.createdAt, format: .dateTime.hour().minute())
+                        .font(JKFont.light(11)).foregroundStyle(isMine ? Color.jkText.opacity(0.7) : Color.jkMuted)
                 }
-                Text(message.body).font(JKFont.regular(15)).foregroundStyle(Color.jkText)
-                Text(message.createdAt, format: .dateTime.hour().minute())
-                    .font(JKFont.light(11)).foregroundStyle(isMine ? Color.jkText.opacity(0.7) : Color.jkMuted)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(isMine ? Color.jkBlue : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
+                .contextMenu {
+                    ControlGroup {
+                        ForEach(["👍", "❤️", "😂", "🎉", "🙏"], id: \.self) { e in
+                            Button(e) { onReact(e) }
+                        }
+                    }
+                    if !message.body.isEmpty {
+                        Button { UIPasteboard.general.string = message.body } label: { Label("Text kopieren", systemImage: "doc.on.doc") }
+                    }
+                }
+                if !message.reactions.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(message.reactions.keys.sorted(), id: \.self) { e in
+                            let names = message.reactions[e] ?? []
+                            Button { onReact(e) } label: {
+                                Text("\(e) \(names.count)").font(JKFont.regular(12))
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(names.contains(myName) ? Color.jkBlue.opacity(0.35) : Color.jkSurface2, in: Capsule())
+                                    .foregroundStyle(Color.jkText)
+                            }
+                            .accessibilityLabel("\(e) von \(names.joined(separator: ", "))")
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(isMine ? Color.jkBlue : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
             if !isMine { Spacer(minLength: 48) }
         }
     }
