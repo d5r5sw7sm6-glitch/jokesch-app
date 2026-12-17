@@ -9,6 +9,7 @@ struct SharesView: View {
     @State private var error: String?
     @State private var showNew = false
     @State private var copied: String?
+    @State private var revoking: ProjectShare?
 
     var body: some View {
         List {
@@ -49,7 +50,7 @@ struct SharesView: View {
                 .padding(.vertical, 4)
                 .listRowBackground(Color.jkSurface)
                 .swipeActions {
-                    Button("Zurückziehen", role: .destructive) { Task { await delete(s) } }
+                    Button("Zurückziehen", role: .destructive) { revoking = s }
                 }
             }
         }
@@ -66,6 +67,15 @@ struct SharesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Kunden-Link")
+        }
+        .confirmationDialog("Link zurückziehen?", isPresented: Binding(
+            get: { revoking != nil }, set: { if !$0 { revoking = nil } }
+        ), titleVisibility: .visible) {
+            Button("Zurückziehen", role: .destructive) {
+                if let s = revoking { Task { await delete(s) } }
+            }
+        } message: {
+            Text("Der Kunde kann den Ordner über diesen Link danach nicht mehr öffnen.")
         }
         .sheet(isPresented: $showNew) {
             NewShareSheet(project: project) { share in shares.insert(share, at: 0) }
@@ -129,7 +139,7 @@ struct NewShareSheet: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
-            .navigationTitle("Neuer Kunden-Link")
+            .navigationTitle("Neuer Link")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }

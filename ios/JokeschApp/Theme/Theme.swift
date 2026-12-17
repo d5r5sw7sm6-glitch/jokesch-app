@@ -121,7 +121,8 @@ struct JKLogoToolbar: ViewModifier {
 
     func body(content: Content) -> some View {
         // Auf dem iPad (breite Seitenleiste) bleibt der Platz für Titel und Knöpfe
-        if inSidebar && sizeClass == .regular {
+        // Die Seitenspalte selbst meldet .compact, daher zusätzlich aufs iPad prüfen
+        if inSidebar && (sizeClass == .regular || UIDevice.current.userInterfaceIdiom == .pad) {
             content
         } else {
             withLogo(content)

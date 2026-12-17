@@ -54,8 +54,8 @@ struct TeamView: View {
             NewUserSheet { created in users.append(created) }
         }
         .sheet(item: $resetFor) { u in
-            PasswordSheet(title: "Passwort für \(u.displayName)",
-                          hint: "Teile das neue Passwort dem Mitarbeiter persönlich mit. Bestehende Anmeldungen werden beendet.",
+            PasswordSheet(title: "Neues Passwort",
+                          hint: "Für \(u.displayName). Teile das neue Passwort dem Mitarbeiter persönlich mit. Bestehende Anmeldungen werden beendet.",
                           askCurrent: false) { _, new in
                 try await api.resetPassword(of: u.id, to: new)
             }
