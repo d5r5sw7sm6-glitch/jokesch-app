@@ -4,7 +4,7 @@ import { requireRole } from "../auth.js";
 import type { Db } from "../db.js";
 
 const cols = (t = "") => `${t}id, ${t}name, ${t}contact_name AS "contactName", ${t}email, ${t}phone,
-  ${t}address, ${t}notes, ${t}hiw_id AS "hiwId", ${t}created_at AS "createdAt"`;
+  ${t}address, ${t}zip, ${t}city, ${t}notes, ${t}hiw_id AS "hiwId", ${t}created_at AS "createdAt"`;
 const columns = cols();
 
 const body = z.object({
@@ -13,6 +13,8 @@ const body = z.object({
   email: z.string().trim().email().nullish().or(z.literal("")),
   phone: z.string().trim().max(50).nullish(),
   address: z.string().trim().max(500).nullish(),
+  zip: z.string().trim().max(10).nullish(),
+  city: z.string().trim().max(100).nullish(),
   notes: z.string().max(5000).nullish(),
 });
 
@@ -37,9 +39,10 @@ export function customerRoutes(app: FastifyInstance, db: Db) {
   app.post("/customers", manage, async (req, reply) => {
     const b = body.parse(req.body);
     const r = await db.query(
-      `INSERT INTO customers (name, contact_name, email, phone, address, notes)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${columns}`,
-      [b.name, b.contactName ?? null, b.email || null, b.phone ?? null, b.address ?? null, b.notes ?? null],
+      `INSERT INTO customers (name, contact_name, email, phone, address, zip, city, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${columns}`,
+      [b.name, b.contactName ?? null, b.email || null, b.phone || null, b.address || null, b.zip || null,
+       b.city || null, b.notes ?? null],
     );
     return reply.code(201).send(r.rows[0]);
   });
@@ -49,9 +52,10 @@ export function customerRoutes(app: FastifyInstance, db: Db) {
     const r = await db.query(
       `UPDATE customers SET name = COALESCE($2, name), contact_name = COALESCE($3, contact_name),
          email = COALESCE($4, email), phone = COALESCE($5, phone), address = COALESCE($6, address),
-         notes = COALESCE($7, notes)
+         notes = COALESCE($7, notes), zip = COALESCE($8, zip), city = COALESCE($9, city)
        WHERE id = $1 RETURNING ${columns}`,
-      [req.params.id, b.name ?? null, b.contactName ?? null, b.email ?? null, b.phone ?? null, b.address ?? null, b.notes ?? null],
+      [req.params.id, b.name ?? null, b.contactName ?? null, b.email ?? null, b.phone ?? null, b.address ?? null,
+       b.notes ?? null, b.zip ?? null, b.city ?? null],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Kunde nicht gefunden" });
     return r.rows[0];

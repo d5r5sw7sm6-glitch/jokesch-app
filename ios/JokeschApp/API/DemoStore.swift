@@ -29,10 +29,13 @@ final class DemoStore {
         }
 
         let c = [
-            ("c-k", "Haus K"), ("c-b", "Villa B"), ("c-praxis", "Praxis am Rhein"),
-            ("c-s", "Penthouse S"), ("c-obk", "Wohnung OBK"),
+            ("c-k", "Haus K", "Kaiser-Wilhelm-Ring 12", "40545"), ("c-b", "Villa B", "Luegallee 80", "40545"),
+            ("c-praxis", "Praxis am Rhein", "Rheinallee 3", "40549"),
+            ("c-s", "Penthouse S", "Belsenplatz 4", "40545"), ("c-obk", "Wohnung OBK", "Dominikanerstraße 9", "40545"),
         ]
-        customers = c.map { Customer(id: $0.0, name: $0.1) }
+        customers = c.map {
+            Customer(id: $0.0, name: $0.1, phone: "0211 123 45 67", address: $0.2, zip: $0.3, city: "Düsseldorf")
+        }
 
         func project(_ id: String, _ cid: String, _ name: String, _ desc: String, _ members: [String], all: Bool = false) -> Project {
             Project(id: id, customerId: cid, customerName: c.first { $0.0 == cid }!.1, name: name, description: desc,
@@ -46,6 +49,11 @@ final class DemoStore {
             project("p4", "c-s", "Einbaulautsprecher Wohnbereich", "Unsichtbare Lautsprecher in der Decke, WLAN im ganzen Haus.", [], all: true),
             project("p5", "c-obk", "TV-Lift und Medienmöbel", "Maßgefertigtes Medienmöbel mit TV-Lift.", ["u-me", "u-lena"]),
         ]
+        projects[1].contacts = [
+            ProjectContact(role: .architekt, name: "Anna Lomann", company: "lomann interior designs", phone: "0211 555 10 20"),
+            ProjectContact(role: .elektriker, name: "Jens Schmitz", company: "Elektro Schmitz", phone: "0211 555 30 40"),
+        ]
+        projects[0].contacts = [ProjectContact(role: .bauleitung, name: "Peter Hoff", company: "RIVV Immobilien")]
 
         chats = [ChatThread(id: "chat-global", title: "Firmen-Chat", projectId: nil)]
             + projects.map { ChatThread(id: "chat-\($0.id)", title: "\($0.customerName) – \($0.name)", projectId: $0.id) }
@@ -99,8 +107,8 @@ final class DemoStore {
         return m
     }
 
-    func createCustomer(_ name: String) -> Customer {
-        let c = Customer(id: UUID().uuidString, name: name)
+    func createCustomer(_ n: NewCustomer) -> Customer {
+        let c = Customer(id: UUID().uuidString, name: n.name, phone: n.phone, address: n.address, zip: n.zip, city: n.city)
         customers.append(c)
         return c
     }
@@ -110,7 +118,7 @@ final class DemoStore {
         let project = Project(id: UUID().uuidString, customerId: p.customerId, customerName: customer?.name ?? "", name: p.name,
                               description: p.description, status: "aktiv", allMembers: p.allMembers,
                               opencloudDriveId: "demo", opencloudWebUrl: nil, createdBy: me.id,
-                              memberIds: Array(Set(p.memberIds + [me.id])), syncError: nil)
+                              memberIds: Array(Set(p.memberIds + [me.id])), contacts: p.contacts, syncError: nil)
         projects.insert(project, at: 0)
         chats.append(ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)", projectId: project.id))
         return project
@@ -120,6 +128,12 @@ final class DemoStore {
         let i = projects.firstIndex { $0.id == id }!
         projects[i].allMembers = m.allMembers
         projects[i].memberIds = Array(Set(m.memberIds + [me.id]))
+        return projects[i]
+    }
+
+    func updateContacts(_ id: String, _ contacts: [ProjectContact]) -> Project {
+        let i = projects.firstIndex { $0.id == id }!
+        projects[i].contacts = contacts
         return projects[i]
     }
 

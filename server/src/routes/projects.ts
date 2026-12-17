@@ -7,7 +7,33 @@ import { SpaceRole, type OpenCloud } from "../opencloud.js";
 const columns = `p.id, p.customer_id AS "customerId", c.name AS "customerName", p.name, p.description,
   p.status, p.all_members AS "allMembers", p.opencloud_drive_id AS "opencloudDriveId",
   p.opencloud_web_url AS "opencloudWebUrl", p.created_by AS "createdBy", p.created_at AS "createdAt",
-  COALESCE((SELECT array_agg(m.user_id) FROM project_members m WHERE m.project_id = p.id), '{}') AS "memberIds"`;
+  COALESCE((SELECT array_agg(m.user_id) FROM project_members m WHERE m.project_id = p.id), '{}') AS "memberIds",
+  COALESCE((SELECT json_agg(json_build_object('id', k.id, 'role', k.role, 'name', k.name, 'company', k.company,
+      'phone', k.phone, 'email', k.email, 'notes', k.notes) ORDER BY k.created_at)
+    FROM project_contacts k WHERE k.project_id = p.id), '[]') AS "contacts"`;
+
+const contactRoles = ["architekt", "bauleitung", "elektriker", "schreiner", "trockenbauer", "maler",
+  "installateur", "innenarchitekt", "sonstige"] as const;
+
+const contactBody = z.object({
+  role: z.enum(contactRoles),
+  name: z.string().trim().min(1).max(200),
+  company: z.string().trim().max(200).nullish(),
+  phone: z.string().trim().max(50).nullish(),
+  email: z.string().trim().email().nullish().or(z.literal("")),
+  notes: z.string().max(2000).nullish(),
+});
+type ContactInput = z.infer<typeof contactBody>;
+
+async function insertContacts(c: { query: Db["query"] }, projectId: string, contacts: ContactInput[]) {
+  for (const k of contacts) {
+    await c.query(
+      `INSERT INTO project_contacts (project_id, role, name, company, phone, email, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [projectId, k.role, k.name, k.company || null, k.phone || null, k.email || null, k.notes || null],
+    );
+  }
+}
 
 /** Projekte, die dieser Mitarbeiter sehen darf. */
 function visibleWhere(user: AppUser, param: string) {
@@ -87,6 +113,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
     description: z.string().max(5000).nullish(),
     allMembers: z.boolean().default(false),
     memberIds: z.array(z.string().uuid()).default([]),
+    contacts: z.array(contactBody).max(50).default([]),
   });
 
   app.post("/projects", { preHandler: requireRole("admin", "projektleiter") }, async (req, reply) => {
@@ -111,6 +138,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
         [id, members],
       );
       await c.query(`INSERT INTO chats (kind, project_id) VALUES ('project', $1)`, [id]);
+      await insertContacts(c, id, b.contacts);
       return id;
     });
 
@@ -151,6 +179,18 @@ export function projectRoutes(app: FastifyInstance, db: Db, oc: OpenCloud, folde
       req.log.error({ err: e, projectId: p.id }, "OpenCloud-Abgleich fehlgeschlagen");
     }
     return { ...(await load(req.user, p.id)), ...(syncError ? { syncError } : {}) };
+  });
+
+  /** Beteiligte (Architekt, Handwerker) des Projekts ersetzen. */
+  app.put<{ Params: { id: string } }>("/projects/:id/contacts", async (req, reply) => {
+    const p = await loadManaged(req, reply);
+    if (!p) return;
+    const contacts = z.array(contactBody).max(50).parse(req.body);
+    await tx(db, async (c) => {
+      await c.query("DELETE FROM project_contacts WHERE project_id = $1", [p.id]);
+      await insertContacts(c, p.id, contacts);
+    });
+    return load(req.user, p.id);
   });
 
   const shareBody = z.object({

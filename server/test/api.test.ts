@@ -93,6 +93,34 @@ describe.skipIf(!url)("API", () => {
     expect(oc.links).toEqual([{ driveId: p.opencloudDriveId, folder: "Kunde", password: "geheim-123" }]);
   });
 
+  it("speichert Kundenadresse und Beteiligte des Projekts", async () => {
+    const customer = (
+      await call("pl", "POST", "/customers", {
+        name: "Haus R", address: "Rheinallee 1", zip: "40545", city: "Düsseldorf", phone: "0211 123456",
+      })
+    ).json();
+    expect(customer).toMatchObject({ address: "Rheinallee 1", zip: "40545", city: "Düsseldorf", phone: "0211 123456" });
+
+    const p = (
+      await call("pl", "POST", "/projects", {
+        customerId: customer.id,
+        name: "Neubau",
+        contacts: [{ role: "architekt", name: "Anna Lomann", company: "lomann interior", phone: "0211 999" }],
+      })
+    ).json();
+    expect(p.contacts).toMatchObject([{ role: "architekt", name: "Anna Lomann", company: "lomann interior" }]);
+
+    expect((await call("pl", "PUT", `/projects/${p.id}/contacts`, [{ role: "zauberer", name: "X" }])).statusCode).toBe(400);
+    const updated = (
+      await call("pl", "PUT", `/projects/${p.id}/contacts`, [
+        { role: "architekt", name: "Anna Lomann" },
+        { role: "elektriker", name: "Elektro Schmitz", phone: "0211 555" },
+      ])
+    ).json();
+    expect(updated.contacts.map((k: { role: string }) => k.role)).toEqual(["architekt", "elektriker"]);
+    expect((await call("max", "PUT", `/projects/${p.id}/contacts`, [])).statusCode).toBe(403);
+  });
+
   it("legt pro Projekt einen Chat an", async () => {
     const customer = (await call("pl", "POST", "/customers", { name: "Villa B" })).json();
     await call("pl", "POST", "/projects", { customerId: customer.id, name: "Smarthome" });

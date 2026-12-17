@@ -43,6 +43,7 @@ TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 | GET | `/projects`, `/projects/:id` | sichtbare Projekte |
 | POST | `/projects` | Admin, Projektleiter |
 | PUT | `/projects/:id/members` | Admin, Projektleiter |
+| PUT | `/projects/:id/contacts` (Architekt, Handwerker) | Admin, Projektleiter |
 | POST | `/projects/:id/shares` (`folder`, `password`, `expiresAt`) | Admin, Projektleiter |
 
 ## iPhone-App bauen

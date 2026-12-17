@@ -41,7 +41,7 @@ final class APIClient {
         return try await send("GET", "customers")
     }
     func createCustomer(_ c: NewCustomer) async throws -> Customer {
-        if let demo { return demo.createCustomer(c.name) }
+        if let demo { return demo.createCustomer(c) }
         return try await send("POST", "customers", c)
     }
     func projects() async throws -> [Project] {
@@ -55,6 +55,11 @@ final class APIClient {
     func updateMembers(_ projectId: String, _ m: MemberUpdate) async throws -> Project {
         if let demo { return demo.updateMembers(projectId, m) }
         return try await send("PUT", "projects/\(projectId)/members", m)
+    }
+
+    func updateContacts(_ projectId: String, _ contacts: [ProjectContact]) async throws -> Project {
+        if let demo { return demo.updateContacts(projectId, contacts) }
+        return try await send("PUT", "projects/\(projectId)/contacts", contacts)
     }
 
     // MARK: Chat, Kalender, Fotos – im Demo-Modus mit Beispieldaten, auf dem Server folgen sie in Phase 2 bis 4.

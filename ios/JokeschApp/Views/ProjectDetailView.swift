@@ -7,6 +7,7 @@ struct ProjectDetailView: View {
     @State var project: Project
     @State private var users: [AppUser] = []
     @State private var editMembers = false
+    @State private var editContacts = false
     @State private var photos: [ProjectPhoto] = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var uploading = false
@@ -77,6 +78,22 @@ struct ProjectDetailView: View {
             .listRowBackground(Color.jkSurface)
 
             Section {
+                if project.contacts.isEmpty {
+                    Text("Noch keine Beteiligten eingetragen").foregroundStyle(Color.jkMuted)
+                }
+                ForEach(project.contacts) { ContactRow(contact: $0) }
+            } header: {
+                HStack {
+                    Text("Architekt und Handwerker")
+                    Spacer()
+                    if auth.user?.role.canManageProjects == true {
+                        Button("Bearbeiten") { editContacts = true }.font(JKFont.medium(13))
+                    }
+                }
+            }
+            .listRowBackground(Color.jkSurface)
+
+            Section {
                 ForEach(members) { u in
                     Text(u.displayName)
                 }
@@ -97,6 +114,11 @@ struct ProjectDetailView: View {
         .task {
             users = (try? await api.users()) ?? []
             do { photos = try await api.photos(in: project.id) } catch { photoError = error.localizedDescription }
+        }
+        .sheet(isPresented: $editContacts) {
+            ContactsEditorSheet(contacts: project.contacts) { list in
+                project = try await api.updateContacts(project.id, list)
+            }
         }
         .onChange(of: pickerItems) {
             let items = pickerItems
@@ -123,6 +145,41 @@ extension ProjectDetailView {
                 photoError = nil
             } catch {
                 photoError = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Beteiligte eines bestehenden Projekts bearbeiten.
+struct ContactsEditorSheet: View {
+    @State var contacts: [ProjectContact]
+    let onSave: ([ProjectContact]) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var error: String?
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                ContactsSection(contacts: $contacts).listRowBackground(Color.jkSurface)
+                if let error { Text(error).foregroundStyle(.red).listRowBackground(Color.clear) }
+            }
+            .font(JKFont.regular(16))
+            .jkScreen()
+            .navigationTitle("Beteiligte")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Sichern") {
+                        saving = true
+                        Task {
+                            do { try await onSave(contacts); dismiss() } catch { self.error = error.localizedDescription }
+                            saving = false
+                        }
+                    }
+                    .disabled(saving)
+                }
             }
         }
     }
