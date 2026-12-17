@@ -25,6 +25,8 @@ struct ChatListView: View {
             .navigationDestination(for: ChatThread.self) { ChatView(chat: $0) }
             // bei jeder Rückkehr in die Übersicht neu laden, damit Markierungen stimmen
             .onAppear { Task { await load() } }
+            // auch neu laden, wenn ein Chat als gelesen markiert wurde (z. B. Rückkehr über den Tab)
+            .onChange(of: api.unreadTotal) { Task { await load() } }
             .refreshable { await load() }
         }
     }

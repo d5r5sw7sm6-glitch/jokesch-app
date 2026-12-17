@@ -6,6 +6,15 @@ struct JokeschApp: App {
     @State private var api: APIClient
 
     init() {
+        // Zähler am Chat-Tab in Jokesch-Blau statt System-Rot
+        let appearance = UITabBarAppearance()
+        appearance.configureWithDefaultBackground()
+        for item in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            item.normal.badgeBackgroundColor = UIColor(Color.jkBlue)
+        }
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+
         let auth = AuthStore()
         _auth = State(initialValue: auth)
         _api = State(initialValue: APIClient(auth: auth))

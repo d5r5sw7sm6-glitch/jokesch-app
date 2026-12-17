@@ -70,6 +70,7 @@ final class DemoStore {
             msg("chat-global", "u-max", "Moin zusammen! Der Transporter ist ab 8 Uhr beladen.", 300),
             msg("chat-global", "u-lena", "Danke! Ich nehme die Kabeltrommeln mit.", 290),
             msg("chat-global", "u-me", "Denkt an die Weihnachtsfeier am Freitag, 18 Uhr. 🎄", 60),
+            msg("chat-global", "u-tim", "Bin dabei! Soll ich Getränke mitbringen?", 15),
             msg("chat-p1", "u-max", "Die Basalte-Taster sind geliefert, Farbe Champagner.", 180),
             msg("chat-p1", "u-lena", "Ich habe Fotos vom Verteilerkasten in den Ordner Fotos gelegt.", 120),
             msg("chat-p1", "u-me", "Super, dann programmieren wir morgen die Szenen.", 30),
@@ -79,7 +80,7 @@ final class DemoStore {
         ]
         // Ausgangslage der Demo: Firmen-Chat und Heimkino-Chat haben ungelesene Nachrichten
         for chat in chats { lastRead[chat.id] = now }
-        lastRead["chat-global"] = ago(400)
+        lastRead["chat-global"] = ago(70)
         lastRead["chat-p2"] = ago(220)
         if let i = messages.firstIndex(where: { $0.body.contains("Weihnachtsfeier") }) {
             messages[i].reactions = ["👍": ["Max Keller", "Lena Wagner"], "🎉": ["Tim Becker"]]
