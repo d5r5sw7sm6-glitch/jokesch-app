@@ -33,7 +33,15 @@ struct ChatListView: View {
     }
 
     private func load() async {
-        do { chats = try await api.chats(); error = nil } catch { self.error = error.localizedDescription }
+        do { chats = Self.sorted(try await api.chats()); error = nil } catch { self.error = error.localizedDescription }
+    }
+
+    /// Firmen-Chat immer oben, darunter die Chats mit der neuesten Nachricht zuerst.
+    static func sorted(_ list: [ChatThread]) -> [ChatThread] {
+        list.sorted { a, b in
+            if (a.projectId == nil) != (b.projectId == nil) { return a.projectId == nil }
+            return (a.lastDate ?? .distantPast) > (b.lastDate ?? .distantPast)
+        }
     }
 }
 
