@@ -72,6 +72,7 @@ struct MoreView: View {
                 .listRowBackground(Color.jkSurface)
             }
             .font(JKFont.regular(16))
+            .jkReadableWidth()
             .jkScreen()
             .navigationTitle("Mehr")
             .jkLogoToolbar()

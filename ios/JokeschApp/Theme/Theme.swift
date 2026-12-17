@@ -64,6 +64,11 @@ extension View {
     func jkCard() -> some View { modifier(JKCard()) }
 
     /// Dunkler Seitenhintergrund für Listen und Formulare.
+    /// Begrenzte, mittige Lesebreite auf dem iPad (auf dem iPhone ohne Wirkung)
+    func jkReadableWidth() -> some View {
+        frame(maxWidth: 760).frame(maxWidth: .infinity)
+    }
+
     func jkScreen() -> some View {
         scrollContentBackground(.hidden)
             .background(Color.jkBackground.ignoresSafeArea())

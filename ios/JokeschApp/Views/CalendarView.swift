@@ -35,6 +35,7 @@ struct CalendarView: View {
                     .listRowBackground(Color.jkSurface)
                 }
             }
+            .jkReadableWidth()
             .jkScreen()
             .navigationTitle("Kalender")
             .jkLogoToolbar()
