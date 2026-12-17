@@ -190,6 +190,8 @@ struct ChatThread: Identifiable, Hashable {
     let projectId: String?
     var lastMessage: String?
     var lastDate: Date?
+    /// Anzahl ungelesener Nachrichten anderer Personen
+    var unreadCount: Int = 0
 }
 
 /// Anhang einer Chat-Nachricht: Foto oder Datei.

@@ -1,17 +1,21 @@
 import SwiftUI
 
 struct MainTabView: View {
+    @Environment(APIClient.self) private var api
+
     var body: some View {
         TabView {
             ProjectsView()
                 .tabItem { Label("Projekte", systemImage: "folder") }
             ChatListView()
                 .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+                .badge(api.unreadTotal)
             CalendarView()
                 .tabItem { Label("Kalender", systemImage: "calendar") }
             MoreView()
                 .tabItem { Label("Mehr", systemImage: "ellipsis.circle") }
         }
+        .task { _ = try? await api.chats() }
     }
 }
 

@@ -18,6 +18,8 @@ enum APIError: LocalizedError {
 @Observable
 final class APIClient {
     @ObservationIgnored private let auth: AuthStore
+    /// Summe ungelesener Chat-Nachrichten, für die Markierung am Chat-Tab
+    private(set) var unreadTotal = 0
     @ObservationIgnored private let base = AppConfig.serverURL.appending(path: "api")
 
     init(auth: AuthStore) { self.auth = auth }
@@ -65,12 +67,21 @@ final class APIClient {
     // MARK: Chat, Kalender, Fotos – im Demo-Modus mit Beispieldaten, auf dem Server folgen sie in Phase 2 bis 4.
 
     func chats() async throws -> [ChatThread] {
-        if let demo { return demo.visibleChats() }
+        if let demo {
+            unreadTotal = demo.unreadTotal
+            return demo.visibleChats()
+        }
         throw APIError.http(501, "Chats folgen in Phase 3.")
     }
     func messages(in chatId: String) async throws -> [ChatMessage] {
         if let demo { return demo.messages.filter { $0.chatId == chatId }.sorted { $0.createdAt < $1.createdAt } }
         throw APIError.http(501, "Chats folgen in Phase 3.")
+    }
+    func markRead(_ chatId: String) async {
+        if let demo {
+            demo.markRead(chatId)
+            unreadTotal = demo.unreadTotal
+        }
     }
     func sendMessage(_ body: String, attachments: [ChatAttachment] = [], to chatId: String) async throws -> ChatMessage {
         if let demo { return demo.send(body, attachments: attachments, to: chatId) }

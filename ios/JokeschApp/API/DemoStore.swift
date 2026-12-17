@@ -16,6 +16,8 @@ final class DemoStore {
     var messages: [ChatMessage]
     var events: [CalendarEvent]
     var photos: [String: [ProjectPhoto]] = [:]
+    /// Zeitpunkt, bis zu dem ein Chat gelesen wurde
+    var lastRead: [String: Date] = [:]
 
     private init() {
         let team = [
@@ -75,6 +77,10 @@ final class DemoStore {
             msg("chat-p2", "u-max", "Kalibrierung mache ich Donnerstag.", 200),
             msg("chat-p3", "u-sara", "Die Praxis möchte die Öffnungszeiten auf Screen 2.", 500),
         ]
+        // Ausgangslage der Demo: Firmen-Chat und Heimkino-Chat haben ungelesene Nachrichten
+        for chat in chats { lastRead[chat.id] = now }
+        lastRead["chat-global"] = ago(400)
+        lastRead["chat-p2"] = ago(220)
         if let i = messages.firstIndex(where: { $0.body.contains("Weihnachtsfeier") }) {
             messages[i].reactions = ["👍": ["Max Keller", "Lena Wagner"], "🎉": ["Tim Becker"]]
         }
@@ -102,6 +108,13 @@ final class DemoStore {
     func visibleChats() -> [ChatThread] {
         chats.sorted { ($0.lastDate ?? .distantPast) > ($1.lastDate ?? .distantPast) }
     }
+
+    func markRead(_ chatId: String) {
+        lastRead[chatId] = Date()
+        refreshChatPreviews()
+    }
+
+    var unreadTotal: Int { chats.reduce(0) { $0 + $1.unreadCount } }
 
     func send(_ body: String, attachments: [ChatAttachment], to chatId: String) -> ChatMessage {
         let m = ChatMessage(id: UUID().uuidString, chatId: chatId, userId: me.id, userName: me.displayName, body: body,
@@ -132,6 +145,7 @@ final class DemoStore {
                               opencloudDriveId: "demo", opencloudWebUrl: nil, createdBy: me.id,
                               memberIds: Array(Set(p.memberIds + [me.id])), contacts: p.contacts, syncError: nil)
         projects.insert(project, at: 0)
+        lastRead["chat-\(project.id)"] = Date()
         chats.append(ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)", projectId: project.id))
         return project
     }
@@ -164,6 +178,10 @@ final class DemoStore {
                 return "\(m.userName.components(separatedBy: " ").first ?? ""): \(text)"
             }
             chats[i].lastDate = last?.createdAt
+            let readUntil = lastRead[chats[i].id] ?? .distantPast
+            chats[i].unreadCount = messages.filter {
+                $0.chatId == chats[i].id && $0.userId != me.id && $0.createdAt > readUntil
+            }.count
         }
     }
 }

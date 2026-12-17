@@ -17,13 +17,14 @@ struct ChatListView: View {
                 }
                 ForEach(chats) { chat in
                     NavigationLink(value: chat) { ChatRow(chat: chat) }
-                        .listRowBackground(Color.jkSurface)
+                        .listRowBackground(chat.unreadCount > 0 ? Color.jkBlue.opacity(0.10) : Color.jkSurface)
                 }
             }
             .jkScreen()
             .navigationTitle("Chat")
             .navigationDestination(for: ChatThread.self) { ChatView(chat: $0) }
-            .task { await load() }
+            // bei jeder Rückkehr in die Übersicht neu laden, damit Markierungen stimmen
+            .onAppear { Task { await load() } }
             .refreshable { await load() }
         }
     }
@@ -35,26 +36,51 @@ struct ChatListView: View {
 
 struct ChatRow: View {
     let chat: ChatThread
+    private var unread: Bool { chat.unreadCount > 0 }
 
     var body: some View {
         HStack(spacing: 12) {
+            // Blauer Streifen links: ungelesen
+            RoundedRectangle(cornerRadius: 2)
+                .fill(unread ? Color.jkBlue : .clear)
+                .frame(width: 4, height: 40)
             Image(systemName: chat.projectId == nil ? "person.3.fill" : "folder.fill")
-                .foregroundStyle(Color.jkBlue)
+                .foregroundStyle(unread ? Color.jkText : Color.jkBlue)
                 .frame(width: 40, height: 40)
-                .background(Color.jkBlue.opacity(0.15), in: Circle())
+                .background(unread ? Color.jkBlue : Color.jkBlue.opacity(0.15), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(chat.title).font(JKFont.medium(15)).lineLimit(1)
+                    Text(chat.title)
+                        .font(unread ? JKFont.semibold(15) : JKFont.medium(15))
+                        .foregroundStyle(Color.jkText)
+                        .lineLimit(1)
                     Spacer()
                     if let d = chat.lastDate {
-                        Text(d, format: .relative(presentation: .named)).font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                        Text(d, format: .relative(presentation: .named))
+                            .font(unread ? JKFont.medium(12) : JKFont.light(12))
+                            .foregroundStyle(unread ? Color.jkBlue : Color.jkMuted)
                     }
                 }
-                Text(chat.lastMessage ?? "Noch keine Nachrichten")
-                    .font(JKFont.light(13)).foregroundStyle(Color.jkMuted).lineLimit(2)
+                HStack(alignment: .top) {
+                    Text(chat.lastMessage ?? "Noch keine Nachrichten")
+                        .font(unread ? JKFont.regular(13) : JKFont.light(13))
+                        .foregroundStyle(unread ? Color.jkText : Color.jkMuted)
+                        .lineLimit(2)
+                    Spacer()
+                    if unread {
+                        Text("\(chat.unreadCount)")
+                            .font(JKFont.semibold(12))
+                            .foregroundStyle(Color.jkText)
+                            .padding(.horizontal, 7)
+                            .frame(minWidth: 22, minHeight: 22)
+                            .background(Color.jkBlue, in: Capsule())
+                            .accessibilityLabel("\(chat.unreadCount) ungelesen")
+                    }
+                }
             }
         }
         .padding(.vertical, 4)
+        .listRowBackground(unread ? Color.jkBlue.opacity(0.10) : Color.jkSurface)
     }
 }
 
@@ -121,6 +147,7 @@ struct ChatView: View {
         .quickLookPreview($preview)
         .task {
             do { messages = try await api.messages(in: chat.id) } catch { self.error = error.localizedDescription }
+            await api.markRead(chat.id)
         }
     }
 
