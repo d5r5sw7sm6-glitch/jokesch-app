@@ -95,14 +95,22 @@ extension View {
 struct JKLogoToolbar: ViewModifier {
     func body(content: Content) -> some View {
         content.toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Image("Logo")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(height: 22)
-                    .accessibilityLabel("Jokesch")
+            if #available(iOS 26.0, *) {
+                // ohne Glas-Kreis, sonst wird das Logo in einen runden Knopf gequetscht
+                ToolbarItem(placement: .topBarLeading) { logo }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .topBarLeading) { logo }
             }
         }
+    }
+
+    private var logo: some View {
+        Image("Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 140, height: 22, alignment: .leading)
+            .accessibilityLabel("Jokesch")
     }
 }
 
