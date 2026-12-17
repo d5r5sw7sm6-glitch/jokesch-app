@@ -215,6 +215,23 @@ struct ChatMessage: Identifiable, Hashable {
     var attachments: [ChatAttachment] = []
     /// Emoji-Reaktionen: Emoji → Namen der Personen
     var reactions: [String: [String]] = [:]
+    /// Geteilter Standort (optional)
+    var location: ChatLocation? = nil
+}
+
+/// Ein im Chat geteilter Standort.
+struct ChatLocation: Hashable {
+    let latitude: Double
+    let longitude: Double
+    var address: String?
+
+    /// Link zu Apple Karten (öffnet die App, dort ist auch die Route möglich)
+    var mapsURL: URL? {
+        var c = URLComponents(string: "https://maps.apple.com/")!
+        c.queryItems = [URLQueryItem(name: "ll", value: "\(latitude),\(longitude)"),
+                        URLQueryItem(name: "q", value: address ?? "Geteilter Standort")]
+        return c.url
+    }
 }
 
 struct CalendarEvent: Identifiable, Hashable {

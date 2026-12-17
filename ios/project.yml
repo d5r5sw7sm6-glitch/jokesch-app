@@ -47,3 +47,4 @@ targets:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: Fotos direkt beim Kunden aufnehmen und ins Projekt hochladen.
         NSPhotoLibraryUsageDescription: Fotos aus der Mediathek ins Projekt hochladen.
+        NSLocationWhenInUseUsageDescription: Damit du deinen Standort im Chat teilen kannst.

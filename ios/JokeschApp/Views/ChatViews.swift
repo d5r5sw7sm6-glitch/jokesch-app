@@ -107,6 +107,7 @@ struct ChatView: View {
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
     @State private var showEmojis = false
+    @State private var showLocation = false
     @State private var preview: URL?
     @FocusState private var inputFocused: Bool
 
@@ -156,6 +157,11 @@ struct ChatView: View {
             Task { await addPhotos(items) }
         }
         .quickLookPreview($preview)
+        .sheet(isPresented: $showLocation) {
+            LocationShareSheet { location in
+                messages.append(try await api.sendMessage("", location: location, to: chat.id))
+            }
+        }
         // neue Nachrichten (z. B. Antwort in der Demo) nachladen, solange der Chat offen ist
         .onChange(of: api.unreadTotal) {
             Task {
@@ -198,13 +204,14 @@ struct ChatView: View {
                 Menu {
                     Button { showPhotoPicker = true } label: { Label("Foto aus Mediathek", systemImage: "photo.on.rectangle") }
                     Button { showFileImporter = true } label: { Label("Datei", systemImage: "doc") }
+                    Button { showLocation = true } label: { Label("Standort teilen", systemImage: "location.fill") }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Color.jkText)
                         .frame(width: 40, height: 40)
                         .background(Color.jkSurface2, in: Circle())
                 }
-                .accessibilityLabel("Foto oder Datei anhängen")
+                .accessibilityLabel("Foto, Datei oder Standort anhängen")
                 HStack(alignment: .bottom, spacing: 4) {
                     TextField("Nachricht", text: $draft, axis: .vertical)
                         .font(JKFont.regular(15))
@@ -374,6 +381,9 @@ struct MessageBubble: View {
                             .padding(10)
                             .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
                         }
+                    }
+                    if let location = message.location {
+                        LocationBubbleContent(location: location)
                     }
                     if !message.body.isEmpty {
                         Text(message.body).font(JKFont.regular(15)).foregroundStyle(Color.jkText)

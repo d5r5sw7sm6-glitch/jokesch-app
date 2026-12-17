@@ -117,9 +117,9 @@ final class DemoStore {
 
     var unreadTotal: Int { chats.reduce(0) { $0 + $1.unreadCount } }
 
-    func send(_ body: String, attachments: [ChatAttachment], to chatId: String) -> ChatMessage {
+    func send(_ body: String, attachments: [ChatAttachment], location: ChatLocation? = nil, to chatId: String) -> ChatMessage {
         let m = ChatMessage(id: UUID().uuidString, chatId: chatId, userId: me.id, userName: me.displayName, body: body,
-                            createdAt: Date(), attachments: attachments)
+                            createdAt: Date(), attachments: attachments, location: location)
         messages.append(m)
         refreshChatPreviews()
         return m
@@ -186,7 +186,9 @@ final class DemoStore {
         for i in chats.indices {
             let last = messages.filter { $0.chatId == chats[i].id }.max { $0.createdAt < $1.createdAt }
             chats[i].lastMessage = last.map { m in
-                let text = m.body.isEmpty ? (m.attachments.first?.kind == .image ? "📷 Foto" : "📎 Datei") : m.body
+                let text = !m.body.isEmpty ? m.body
+                    : m.location != nil ? "📍 Standort"
+                    : m.attachments.first?.kind == .image ? "📷 Foto" : "📎 Datei"
                 return "\(m.userName.components(separatedBy: " ").first ?? ""): \(text)"
             }
             chats[i].lastDate = last?.createdAt

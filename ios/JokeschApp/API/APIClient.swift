@@ -83,9 +83,10 @@ final class APIClient {
             unreadTotal = demo.unreadTotal
         }
     }
-    func sendMessage(_ body: String, attachments: [ChatAttachment] = [], to chatId: String) async throws -> ChatMessage {
+    func sendMessage(_ body: String, attachments: [ChatAttachment] = [], location: ChatLocation? = nil,
+                     to chatId: String) async throws -> ChatMessage {
         if let demo {
-            let sent = demo.send(body, attachments: attachments, to: chatId)
+            let sent = demo.send(body, attachments: attachments, location: location, to: chatId)
             // Demo: nach ein paar Sekunden antwortet ein Kollege (erscheint als ungelesen, wenn man den Chat verlassen hat)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
