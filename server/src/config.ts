@@ -5,7 +5,7 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   /** Speicherort der Projektordner im Container (auf Unraid z. B. /mnt/user/Projekte gemountet) */
   STORAGE_DIR: z.string().default("/data/projekte"),
-  /** Öffentliche Adresse des App-Servers für Kunden-Links, z. B. https://app.jokesch.de */
+  /** Öffentliche Adresse des App-Servers für Kunden-Links, z. B. https://app.jokesch.net */
   PUBLIC_URL: z
     .preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().url().optional())
     .transform((u) => u?.replace(/\/+$/, "")),
