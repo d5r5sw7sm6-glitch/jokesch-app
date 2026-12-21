@@ -24,6 +24,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Mitglieder legt nur der Admin fest
 - Gemeinsamer Google-Kalender (derselbe wie der HIW-Sync): Termine ansehen, anlegen, ändern, löschen, siehe [docs/google-kalender.md](docs/google-kalender.md)
 - Chat (Firmen-Chat und Projekt-Chats, Fotos, Dateien, Reaktionen, Standort) läuft über den Server; Push-Benachrichtigungen folgen
+- Überstunden und Freizeit: Stundenkonto, Spracheingabe, Freigabe (App, E-Mail, Browser), Übersicht und Excel, siehe [docs/ueberstunden.md](docs/ueberstunden.md)
 
 ## Server lokal starten
 
@@ -43,7 +44,7 @@ TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 | POST | `/auth/logout`, `/me/password` (`current`, `new`) | alle |
 | GET | `/me`, `/users` | alle |
 | POST | `/users` (`username`, `displayName`, `role`, `password`) | Admin |
-| PATCH | `/users/:id` (`role`, `active`, `displayName`, `email`) | Admin |
+| PATCH | `/users/:id` (`role`, `active`, `displayName`, `email`, Rechte für Überstunden) | Admin |
 | POST | `/users/:id/password` (`password`) | Admin |
 | GET | `/customers` | alle (Mitarbeiter nur Kunden ihrer Projekte) |
 | POST / PATCH | `/customers`, `/customers/:id` | Admin, Projektleiter |
@@ -63,6 +64,7 @@ TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 | POST | `/chats/:id/attachments?name=a.jpg` (Rohdaten), danach mit der Nachricht senden | Chat-Mitglieder |
 | GET | `/chats/:id/attachments/:attachmentId` | Chat-Mitglieder |
 | POST | `/chats/:id/messages/:messageId/reactions` (`emoji`, an/aus), `/chats/:id/read` | Chat-Mitglieder |
+| | `/overtime…` | siehe [docs/ueberstunden.md](docs/ueberstunden.md) |
 
 ## App bauen (iPhone und iPad)
 

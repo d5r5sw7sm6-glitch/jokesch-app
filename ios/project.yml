@@ -48,4 +48,6 @@ targets:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: Fotos direkt beim Kunden aufnehmen und ins Projekt hochladen.
         NSPhotoLibraryUsageDescription: Fotos aus der Mediathek ins Projekt hochladen.
+        NSMicrophoneUsageDescription: Damit du Überstunden einsprechen kannst.
+        NSSpeechRecognitionUsageDescription: Damit aus deiner Sprache ein Überstunden-Eintrag wird.
         NSLocationWhenInUseUsageDescription: Damit du deinen Standort im Chat teilen kannst.

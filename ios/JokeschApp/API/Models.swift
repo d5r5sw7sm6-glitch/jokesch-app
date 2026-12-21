@@ -17,9 +17,14 @@ struct AppUser: Codable, Identifiable, Hashable {
     let id: String
     let username: String
     let displayName: String
-    let email: String?
+    var email: String?
     var role: Role
     var active: Bool
+    // Rechte für Überstunden; nil bei älterem Server. Admins dürfen immer alles.
+    var canViewOvertime: Bool?
+    var canApproveOvertime: Bool?
+    var canBookTimeOff: Bool?
+    var notifyOvertime: Bool?
 }
 
 struct Customer: Codable, Identifiable, Hashable {
@@ -176,6 +181,11 @@ struct MemberUpdate: Encodable {
 struct UserUpdate: Encodable {
     var role: Role?
     var active: Bool?
+    var email: String?
+    var canViewOvertime: Bool?
+    var canApproveOvertime: Bool?
+    var canBookTimeOff: Bool?
+    var notifyOvertime: Bool?
 }
 
 struct NewUser: Encodable {

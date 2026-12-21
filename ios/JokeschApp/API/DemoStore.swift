@@ -242,6 +242,11 @@ final class DemoStore {
         let i = users.firstIndex { $0.id == id }!
         if let r = u.role { users[i].role = r }
         if let a = u.active { users[i].active = a }
+        if let e = u.email { users[i].email = e.isEmpty ? nil : e }
+        if let v = u.canViewOvertime { users[i].canViewOvertime = v }
+        if let v = u.canApproveOvertime { users[i].canApproveOvertime = v }
+        if let v = u.canBookTimeOff { users[i].canBookTimeOff = v }
+        if let v = u.notifyOvertime { users[i].notifyOvertime = v }
         return users[i]
     }
 
@@ -285,6 +290,101 @@ final class DemoStore {
             events[i] = updated
         }
         return updated
+    }
+
+    // MARK: Überstunden (erfunden, gleiche Regeln wie auf dem Server)
+
+    lazy var overtimeEntries: [OvertimeEntry] = {
+        func entry(_ user: String, _ kind: OvertimeKind, _ dayOffset: Int, _ minutes: Int, _ status: OvertimeStatus,
+                   customer: String? = nil, nr: Int? = nil, note: String? = nil, by: String? = nil, reason: String? = nil) -> OvertimeEntry {
+            let day = Calendar.current.date(byAdding: .day, value: dayOffset, to: Date()) ?? Date()
+            return OvertimeEntry(id: UUID().uuidString, userId: user, userName: userName(user), kind: kind, date: ISODate.day(day),
+                                 minutes: minutes, customerName: customer, hiwKundnr: nr, note: note, status: status,
+                                 createdById: by ?? user, createdByName: userName(by ?? user),
+                                 decidedByName: status == .offen ? nil : userName("u-max"), rejectReason: reason, version: 1)
+        }
+        return [
+            entry("u-me", .anfangsstand, -30, 720, .freigegeben, by: "u-max"),
+            entry("u-me", .freizeit, -6, 240, .freigegeben, by: "u-max"),
+            entry("u-me", .ueberstunden, -5, 240, .abgelehnt, reason: "Bitte Kunde ergänzen"),
+            entry("u-me", .ueberstunden, -3, 90, .freigegeben, customer: "Musterbau GmbH", nr: 11502, note: "Netzwerkschrank verkabelt"),
+            entry("u-me", .ueberstunden, -1, 150, .offen, customer: "Familie Beispiel", nr: 10234, note: "TV-Lift montiert"),
+            entry("u-tim", .anfangsstand, -30, 990, .freigegeben, by: "u-max"),
+            entry("u-tim", .ueberstunden, -1, 60, .offen),
+            entry("u-lena", .anfangsstand, -30, 480, .freigegeben, by: "u-max"),
+            entry("u-lena", .freizeit, 2, 240, .offen, note: "Ab Mittag frei"),
+            entry("u-sara", .anfangsstand, -30, 300, .freigegeben, by: "u-max"),
+            entry("u-sara", .ueberstunden, -4, 45, .freigegeben, customer: "Erika Mustermann", nr: 10871, note: "Fernbedienung erklärt"),
+        ]
+    }()
+
+    private func userName(_ id: String) -> String { users.first { $0.id == id }?.displayName ?? "" }
+
+    var overtimePending: OvertimePending {
+        OvertimePending(canView: true, canApprove: true, canBook: true, count: overtimeEntries.filter { $0.status == .offen }.count)
+    }
+
+    var overtimeRequests: OvertimeRequests {
+        OvertimeRequests(open: overtimeEntries.filter { $0.status == .offen }.sorted { $0.date < $1.date },
+                         decided: overtimeEntries.filter { $0.status != .offen && !$0.isBooking }.sorted { $0.date > $1.date })
+    }
+
+    private func account(_ userId: String) -> OvertimeAccount {
+        let mine = overtimeEntries.filter { $0.userId == userId }
+        func open(_ kind: OvertimeKind) -> Int { mine.filter { $0.status == .offen && $0.kind == kind }.reduce(0) { $0 + $1.minutes } }
+        return OvertimeAccount(userId: userId, userName: userName(userId),
+                               balance: mine.filter { $0.status == .freigegeben }.reduce(0) { $0 + $1.signedMinutes },
+                               openOvertime: open(.ueberstunden), openTimeOff: open(.freizeit))
+    }
+
+    var overtimeAccounts: [OvertimeAccount] { users.map { account($0.id) }.sorted { $0.balance > $1.balance } }
+
+    func overtime(of userId: String) -> OvertimeOverview {
+        OvertimeOverview(account: account(userId), entries: overtimeEntries.filter { $0.userId == userId }.sorted { $0.date > $1.date })
+    }
+
+    private func requireBalance(_ userId: String, _ minutes: Int) throws {
+        let balance = account(userId).balance
+        if minutes > balance {
+            throw APIError.http(409, "So viel ist nicht auf dem Stundenkonto. Aktueller Stand: \(OvertimeText.duration(balance))")
+        }
+    }
+
+    func saveOvertime(_ input: OvertimeInput, id: String?) throws {
+        if input.kind == .freizeit { try requireBalance(me.id, input.minutes) }
+        let old = id.flatMap { id in overtimeEntries.first { $0.id == id } }
+        overtimeEntries.removeAll { $0.id == old?.id }
+        overtimeEntries.append(OvertimeEntry(id: old?.id ?? UUID().uuidString, userId: me.id, userName: me.displayName, kind: input.kind,
+                                             date: input.date, minutes: input.minutes, customerName: input.customerName,
+                                             hiwKundnr: input.hiwKundnr, note: input.note, status: .offen, createdById: me.id,
+                                             createdByName: me.displayName, version: (old?.version ?? 0) + 1))
+    }
+
+    func decideOvertime(_ id: String, _ d: OvertimeDecision) throws {
+        guard let i = overtimeEntries.firstIndex(where: { $0.id == id }) else { return }
+        let e = overtimeEntries[i]
+        if d.status == .freigegeben, e.kind == .freizeit { try requireBalance(e.userId, e.minutes) }
+        overtimeEntries[i].status = d.status
+        overtimeEntries[i].rejectReason = d.reason
+        overtimeEntries[i].decidedByName = me.displayName
+        overtimeEntries[i].version += 1
+    }
+
+    func bookTimeOff(_ b: TimeOffBooking) throws {
+        try requireBalance(b.userId, b.minutes)
+        book(b.userId, .freizeit, b.date, b.minutes, note: b.note)
+    }
+
+    func setOvertimeStart(_ minutes: Int, for userId: String) {
+        overtimeEntries.removeAll { $0.userId == userId && $0.kind == .anfangsstand }
+        book(userId, .anfangsstand, ISODate.day(Date()), minutes, note: nil)
+    }
+
+    private func book(_ userId: String, _ kind: OvertimeKind, _ date: String, _ minutes: Int, note: String?) {
+        // „demo-buero“: auch auf dem eigenen Konto als Buchung des Büros erkennbar
+        overtimeEntries.append(OvertimeEntry(id: UUID().uuidString, userId: userId, userName: userName(userId), kind: kind, date: date,
+                                             minutes: minutes, note: note, status: .freigegeben, createdById: "demo-buero",
+                                             createdByName: me.displayName, decidedByName: me.displayName, version: 1))
     }
 
     // MARK: HIW-Kunden (erfunden)

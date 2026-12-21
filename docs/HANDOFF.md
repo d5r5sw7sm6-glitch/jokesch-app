@@ -86,6 +86,10 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   in der Datenbank (`chat_attachments`), nicht im Projektordner. Die App holt neue Nachrichten
   per Abfrage (offener Chat alle 4 s, Tab-Markierung alle 20 s).
 
+- **Überstunden und Freizeit** (Server + App): Stundenkonto, Spracheingabe, Anträge mit Freigabe in der
+  App oder im Browser (`/freigabe`), E-Mail an Freigebende, Einzelrechte je Person, Excel. Regeln und
+  Einrichtung des Postfachs: [ueberstunden.md](ueberstunden.md).
+
 **Noch nicht begonnen:**
 
 - Push-Benachrichtigungen (APNs) für neue Chat-Nachrichten, später ggf. WebSocket statt Abfrage
