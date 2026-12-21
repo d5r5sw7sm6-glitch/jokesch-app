@@ -67,7 +67,7 @@ enum JKDate {
 
     static func dayNumber(_ d: Date) -> String { "\(Calendar.jk.component(.day, from: d))" }
 
-    static func time(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().locale(de)) }
+    static func time(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(de)) }
 }
 
 // MARK: - Stundenraster (Woche / 3 Tage)
@@ -103,6 +103,7 @@ struct TimelineGrid: View {
                                     }
                             }
                         }
+                        .padding(.trailing, 6)
                     }
                     .frame(height: hourHeight * 24)
                     .padding(.bottom, 12)
@@ -134,6 +135,7 @@ struct TimelineGrid: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        .padding(.trailing, 6)
         .padding(.vertical, 6)
     }
 
@@ -316,42 +318,6 @@ enum TimelineLayout {
         }
         flush()
         return result
-    }
-}
-
-// MARK: - Wochenleiste (iPhone, über der 3-Tage-Ansicht)
-
-struct WeekStrip: View {
-    let anchor: Date
-    let visible: [Date]
-    let events: [CalendarEvent]
-    let onPick: (Date) -> Void
-    private let cal = Calendar.jk
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(cal.days(from: cal.startOfWeek(anchor), count: 7), id: \.self) { day in
-                let today = cal.isDateInToday(day)
-                let shown = visible.contains(day)
-                Button { onPick(day) } label: {
-                    VStack(spacing: 3) {
-                        Text(JKDate.weekdayShort(day)).font(JKFont.light(11)).foregroundStyle(Color.jkMuted)
-                        Text(JKDate.dayNumber(day))
-                            .font(JKFont.semibold(14))
-                            .foregroundStyle(today ? Color.jkBackground : Color.jkText)
-                            .frame(width: 30, height: 30)
-                            .background(Circle().fill(today ? Color.jkBlue : shown ? Color.jkSurface2 : Color.clear))
-                        Circle().fill(events.contains { $0.touches(day) } ? Color.jkMuted : Color.clear)
-                            .frame(width: 4, height: 4)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 4)
     }
 }
 
