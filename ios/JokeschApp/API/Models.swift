@@ -484,3 +484,34 @@ struct ProjectPhoto: Identifiable, Hashable {
     let uploadedBy: String
     let createdAt: Date
 }
+
+/// Kunde aus HIW (nur zum Auswählen beim Termin; die App ändert in HIW nichts)
+struct HiwCustomer: Identifiable, Hashable, Decodable {
+    let kundnr: Int
+    let name: String
+    var firma: String?
+    var strasse: String?
+    var plz: String?
+    var ort: String?
+    var telefon: String?
+    var mobil: String?
+    var email: String?
+
+    var id: Int { kundnr }
+
+    /// „Straße, PLZ Ort“ für das Ortsfeld des Termins
+    var address: String? {
+        let city = [plz, ort].compactMap { $0 }.joined(separator: " ")
+        let parts = [strasse, city.isEmpty ? nil : city].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// Kopfzeilen für die Notiz: Kundennummer, Name, Telefon (antippbar)
+    var noteBlock: String {
+        var lines = ["HIW-Kunde \(kundnr): \(name)" + (firma.map { ", \($0)" } ?? "")]
+        if let telefon { lines.append("Tel. \(telefon)") }
+        if let mobil { lines.append("Mobil \(mobil)") }
+        if let email { lines.append(email) }
+        return lines.joined(separator: "\n")
+    }
+}

@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { ensureAdmin } from "./auth.js";
 import { GoogleCalendar } from "./calendar.js";
+import { HiwSqlCustomers } from "./hiw.js";
 import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { migrate } from "./migrate.js";
@@ -39,5 +40,22 @@ if (config.GOOGLE_SERVICE_ACCOUNT_FILE && config.GOOGLE_CALENDAR_ID) {
 } else {
   console.log("Google-Kalender nicht eingerichtet (GOOGLE_CALENDAR_ID oder GOOGLE_SERVICE_ACCOUNT_FILE fehlt).");
 }
-const app = buildApp({ db, storage: new Storage(config.STORAGE_DIR), config, calendar, logger: true });
+let hiw: HiwSqlCustomers | null = null;
+if (config.HIW_SQL_HOST && config.HIW_SQL_USER && config.HIW_SQL_PASSWORD_FILE) {
+  try {
+    hiw = await HiwSqlCustomers.fromEnv({
+      host: config.HIW_SQL_HOST,
+      port: config.HIW_SQL_PORT,
+      database: config.HIW_SQL_DATABASE,
+      user: config.HIW_SQL_USER,
+      passwordFile: config.HIW_SQL_PASSWORD_FILE,
+    });
+    console.log(`HIW-Kundensuche eingerichtet (Konto ${config.HIW_SQL_USER}).`);
+  } catch (e) {
+    console.error(`HIW-Kundensuche aus: ${(e as Error).message}`);
+  }
+} else {
+  console.log("HIW-Kundensuche nicht eingerichtet (HIW_SQL_HOST, HIW_SQL_USER oder HIW_SQL_PASSWORD_FILE fehlt).");
+}
+const app = buildApp({ db, storage: new Storage(config.STORAGE_DIR), config, calendar, hiw, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });

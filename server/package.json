@@ -17,6 +17,7 @@
   "dependencies": {
     "fastify": "^5.12.10",
     "pg": "^8.23.1",
+    "tedious": "20.4.4",
     "zod": "^3.25.76"
   },
   "devDependencies": {

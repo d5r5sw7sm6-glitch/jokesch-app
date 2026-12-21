@@ -545,6 +545,8 @@ struct EventFormView: View {
         .addingTimeInterval(3600)
     @State private var error: String?
     @State private var saving = false
+    @State private var customer: HiwCustomer?
+    @State private var pickingCustomer = false
 
     init(event: CalendarEvent?, defaultStart: Date? = nil, onSave: @escaping (EventInput) async throws -> Void) {
         self.event = event
@@ -573,6 +575,31 @@ struct EventFormView: View {
         NavigationStack {
             Form {
                 Section {
+                    if let customer {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(customer.name).font(JKFont.medium(16))
+                                if let firma = customer.firma { Text(firma).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
+                                if let address = customer.address { Text(address).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
+                                Text("Kd.-Nr. \(customer.kundnr)").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                            }
+                            Spacer()
+                            Button("Ändern") { pickingCustomer = true }.font(JKFont.medium(14))
+                        }
+                    } else {
+                        Button { pickingCustomer = true } label: {
+                            Label("Kunde aus HIW wählen", systemImage: "person.crop.circle.badge.plus")
+                        }
+                    }
+                } header: {
+                    Text("Kunde")
+                } footer: {
+                    if customer != nil {
+                        Text("Adresse und Telefon sind in Ort und Notiz eingetragen und lassen sich noch ändern.")
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+                Section {
                     TextField("Titel, z. B. Montage TV-Lift", text: $title)
                     TextField("Ort", text: $location)
                 }
@@ -597,6 +624,9 @@ struct EventFormView: View {
             .jkScreen()
             .navigationTitle(event == nil ? "Neuer Termin" : "Bearbeiten")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $pickingCustomer) {
+                HiwCustomerPicker { picked in choose(picked) }
+            }
             .onChange(of: start) { old, new in
                 // Ende mitschieben, damit die Dauer gleich bleibt
                 end = end.addingTimeInterval(new.timeIntervalSince(old))
@@ -620,6 +650,92 @@ struct EventFormView: View {
                     .disabled(!valid || saving)
                 }
             }
+        }
+    }
+}
+
+extension EventFormView {
+    /// Kunde übernehmen: Adresse ins Ortsfeld, Nummer/Name/Telefon oben in die Notiz (ersetzt einen vorher gewählten Kunden)
+    fileprivate func choose(_ picked: HiwCustomer) {
+        var body = notes
+        if let old = customer {
+            if body.hasPrefix(old.noteBlock) { body.removeFirst(old.noteBlock.count) }
+            if location == old.address { location = "" }
+        }
+        body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        notes = body.isEmpty ? picked.noteBlock : picked.noteBlock + "\n\n" + body
+        if location.trimmingCharacters(in: .whitespaces).isEmpty, let address = picked.address { location = address }
+        customer = picked
+    }
+}
+
+/// Suche in den HIW-Kunden: tippen, Treffer erscheinen sofort.
+struct HiwCustomerPicker: View {
+    let onPick: (HiwCustomer) -> Void
+    @Environment(APIClient.self) private var api
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [HiwCustomer] = []
+    @State private var searching = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error {
+                    Text(error).font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                } else if query.trimmingCharacters(in: .whitespaces).count < 2 {
+                    Text("Name, Firma, Ort, PLZ oder Kundennummer eingeben.")
+                        .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                } else if results.isEmpty && !searching {
+                    Text("Kein Kunde gefunden.").font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                }
+                ForEach(results) { c in
+                    Button {
+                        onPick(c)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(c.name).font(JKFont.medium(16)).foregroundStyle(Color.jkText)
+                                Spacer()
+                                Text("\(c.kundnr)").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                            }
+                            if let firma = c.firma { Text(firma).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
+                            if let address = c.address { Text(address).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
+                        }
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
+            }
+            .overlay { if searching && results.isEmpty { ProgressView() } }
+            .jkScreen()
+            .navigationTitle("Kunde aus HIW")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Kunde suchen")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } } }
+            .task(id: query) { await search() }
+        }
+    }
+
+    private func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { results = []; error = nil; return }
+        // kurz warten, bis das Tippen pausiert
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        searching = true
+        defer { searching = false }
+        do {
+            let found = try await api.hiwCustomers(matching: q)
+            guard !Task.isCancelled else { return }
+            results = found
+            error = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch {
+            results = []
+            self.error = error.localizedDescription
         }
     }
 }
