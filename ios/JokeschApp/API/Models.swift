@@ -244,6 +244,27 @@ enum ISODate {
         f.formatOptions = [.withInternetDateTime]
         return f.date(from: s)
     }
+
+    /// Reines Datum „yyyy-MM-dd“ (ganztägige Termine) als Mitternacht in der eigenen Zeitzone
+    static func parseDay(_ s: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: s)
+    }
+
+    static func day(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: d)
+    }
+
+    static func string(_ d: Date) -> String {
+        ISO8601DateFormatter().string(from: d)
+    }
 }
 
 struct ChatThread: Identifiable, Hashable {
@@ -296,14 +317,95 @@ struct ChatLocation: Hashable {
     }
 }
 
-struct CalendarEvent: Identifiable, Hashable {
+/// Termin aus dem gemeinsamen Google-Kalender (derselbe Kalender, den HIW abgleicht).
+struct CalendarEvent: Identifiable, Hashable, Decodable {
     let id: String
     var title: String
     var start: Date
     var end: Date
+    var allDay = false
     var location: String?
+    var description: String?
     var projectName: String?
-    var attendees: [String]
+    var attendees: [String] = []
+    /// In der App angelegt von (Anzeigename)
+    var createdBy: String?
+    /// HIW-Terminnummer, wenn der Termin aus HIW kommt oder vom Sync schon übernommen ist
+    var hiwNr: String?
+    /// Darf der angemeldete Benutzer den Termin ändern oder löschen?
+    var editable = true
+
+    init(id: String, title: String, start: Date, end: Date, allDay: Bool = false, location: String? = nil,
+         description: String? = nil, projectName: String? = nil, attendees: [String] = [],
+         createdBy: String? = nil, hiwNr: String? = nil, editable: Bool = true) {
+        self.id = id; self.title = title; self.start = start; self.end = end; self.allDay = allDay
+        self.location = location; self.description = description; self.projectName = projectName
+        self.attendees = attendees; self.createdBy = createdBy; self.hiwNr = hiwNr; self.editable = editable
+    }
+
+    private enum Keys: String, CodingKey {
+        case id, title, start, end, allDay, location, description, createdBy, hiwNr, editable
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        allDay = try c.decodeIfPresent(Bool.self, forKey: .allDay) ?? false
+        func date(_ key: Keys) throws -> Date {
+            let s = try c.decode(String.self, forKey: key)
+            guard let d = ISODate.parse(s) ?? ISODate.parseDay(s) else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "Ungültiges Datum \(s)")
+            }
+            return d
+        }
+        start = try date(.start)
+        end = try date(.end)
+        location = try c.decodeIfPresent(String.self, forKey: .location)
+        description = try c.decodeIfPresent(String.self, forKey: .description)
+        createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
+        hiwNr = try c.decodeIfPresent(String.self, forKey: .hiwNr)
+        editable = try c.decodeIfPresent(Bool.self, forKey: .editable) ?? false
+    }
+}
+
+/// Termin anlegen oder ändern. Ganztägig: Datum als „yyyy-MM-dd“, Ende exklusiv (Tag danach).
+struct EventInput: Encodable {
+    var title: String
+    var start: String
+    var end: String
+    var allDay: Bool
+    var location: String?
+    var description: String?
+
+    init(title: String, start: Date, end: Date, allDay: Bool, location: String?, description: String?) {
+        self.title = title
+        self.allDay = allDay
+        self.location = location
+        self.description = description
+        if allDay {
+            let cal = Calendar.current
+            let lastDay = cal.startOfDay(for: max(end, start))
+            self.start = ISODate.day(start)
+            self.end = ISODate.day(cal.date(byAdding: .day, value: 1, to: lastDay)!)
+        } else {
+            self.start = ISODate.string(start)
+            self.end = ISODate.string(end)
+        }
+    }
+
+    private enum Keys: String, CodingKey { case title, start, end, allDay, location, description }
+
+    /// Leere Felder als null schicken, damit ein gelöschter Ort oder eine gelöschte Notiz auch in Google verschwindet.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(title, forKey: .title)
+        try c.encode(start, forKey: .start)
+        try c.encode(end, forKey: .end)
+        try c.encode(allDay, forKey: .allDay)
+        try c.encode(location, forKey: .location)
+        try c.encode(description, forKey: .description)
+    }
 }
 
 struct ProjectPhoto: Identifiable, Hashable {

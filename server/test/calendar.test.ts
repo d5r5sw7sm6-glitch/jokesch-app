@@ -1,0 +1,222 @@
+import { generateKeyPairSync, createVerify } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { ensureAdmin } from "../src/auth.js";
+import {
+  CalendarError,
+  GoogleCalendar,
+  type CalendarEvent,
+  type CalendarProvider,
+  type EventInput,
+} from "../src/calendar.js";
+import { createDb } from "../src/db.js";
+import { migrate } from "../src/migrate.js";
+import { Storage } from "../src/storage.js";
+
+describe("GoogleCalendar (Google-API simuliert)", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const account = {
+    client_email: "test@projekt.iam.gserviceaccount.com",
+    private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+  };
+
+  function fakeGoogle(handler: (url: URL, init: RequestInit) => { status?: number; body?: unknown }) {
+    const calls: { url: URL; init: RequestInit }[] = [];
+    const fn = (async (input: string | URL, init: RequestInit = {}) => {
+      const url = new URL(input.toString());
+      calls.push({ url, init });
+      if (url.hostname === "oauth2.googleapis.com") {
+        const assertion = new URLSearchParams(init.body as URLSearchParams).get("assertion")!;
+        const [h, c, sig] = assertion.split(".");
+        const ok = createVerify("RSA-SHA256").update(`${h}.${c}`).verify(publicKey, Buffer.from(sig, "base64url"));
+        const claims = JSON.parse(Buffer.from(c, "base64url").toString());
+        if (!ok || claims.iss !== account.client_email) return new Response("{}", { status: 400 });
+        return Response.json({ access_token: "tok", expires_in: 3600 });
+      }
+      expect(new Headers(init.headers).get("authorization")).toBe("Bearer tok");
+      const r = handler(url, init);
+      return r.status === 204 ? new Response(null, { status: 204 }) : Response.json(r.body ?? {}, { status: r.status ?? 200 });
+    }) as typeof fetch;
+    return { fn, calls };
+  }
+
+  it("liest Termine seitenweise, lässt abgesagte weg und erkennt HIW- und ganztägige Termine", async () => {
+    const g = fakeGoogle((url) => {
+      expect(url.pathname).toBe("/calendar/v3/calendars/firma%40group.calendar.google.com/events");
+      expect(url.searchParams.get("singleEvents")).toBe("true");
+      if (!url.searchParams.get("pageToken")) {
+        return {
+          body: {
+            items: [
+              {
+                id: "a1",
+                summary: "[Montage] TV-Lift",
+                start: { dateTime: "2026-12-22T09:00:00+01:00" },
+                end: { dateTime: "2026-12-22T11:00:00+01:00" },
+                location: "Musterstraße 1",
+                extendedProperties: { private: { hiw_nr: "4711" } },
+              },
+              { id: "x", status: "cancelled" },
+            ],
+            nextPageToken: "seite2",
+          },
+        };
+      }
+      return { body: { items: [{ id: "b2", summary: "Betriebsurlaub", start: { date: "2026-12-24" }, end: { date: "2026-12-27" } }] } };
+    });
+    const cal = new GoogleCalendar(account, "firma@group.calendar.google.com", g.fn);
+    const events = await cal.list(new Date("2026-12-21"), new Date("2027-01-31"));
+    expect(events.map((e) => e.id)).toEqual(["a1", "b2"]);
+    expect(events[0]).toMatchObject({ title: "[Montage] TV-Lift", hiwNr: "4711", allDay: false, location: "Musterstraße 1" });
+    expect(events[1]).toMatchObject({ allDay: true, start: "2026-12-24", end: "2026-12-27", hiwNr: null });
+    // Token wird wiederverwendet: 1x Anmeldung, 2x Termine
+    expect(g.calls.filter((c) => c.url.hostname === "oauth2.googleapis.com")).toHaveLength(1);
+  });
+
+  it("legt Termine mit App-Ersteller an, ändert per PATCH und meldet Fehler verständlich", async () => {
+    let sent: Record<string, unknown> = {};
+    const g = fakeGoogle((url, init) => {
+      if (init.method === "POST") {
+        sent = JSON.parse(init.body as string);
+        return { body: { id: "neu", ...sent } };
+      }
+      if (init.method === "PATCH") {
+        sent = JSON.parse(init.body as string);
+        return { body: { id: "neu", summary: sent.summary, start: { dateTime: "2026-12-22T08:00:00Z" }, end: { dateTime: "2026-12-22T09:00:00Z" } } };
+      }
+      if (url.pathname.endsWith("/weg")) return { status: 404 };
+      if (init.method === "DELETE") return { status: 204 };
+      return { status: 403 };
+    });
+    const cal = new GoogleCalendar(account, "firma", g.fn);
+    const e = await cal.create(
+      { title: "Aufmaß", start: "2026-12-22T08:00:00Z", end: "2026-12-22T09:00:00Z", location: "Lager" },
+      { id: "u1", name: "Max" },
+    );
+    expect(sent).toMatchObject({
+      summary: "Aufmaß",
+      location: "Lager",
+      start: { dateTime: "2026-12-22T08:00:00.000Z", timeZone: "Europe/Berlin" },
+      extendedProperties: { private: { app_user_id: "u1", app_user_name: "Max" } },
+    });
+    expect(e).toMatchObject({ id: "neu", createdBy: "Max", createdById: "u1" });
+
+    await cal.update("neu", { title: "Aufmaß Küche" });
+    expect(sent).toEqual({ summary: "Aufmaß Küche" });
+
+    await cal.create({ title: "Urlaub", start: "2026-12-24", end: "2026-12-25", allDay: true }, { id: "u1", name: "Max" });
+    expect(sent).toMatchObject({ start: { date: "2026-12-24" }, end: { date: "2026-12-25" } });
+
+    await expect(cal.remove("neu")).resolves.toBeUndefined();
+    await expect(cal.remove("weg")).rejects.toMatchObject({ status: 404 });
+    await expect(cal.list(new Date(), new Date())).rejects.toThrow(/freigegeben/);
+    expect(await cal.get("weg")).toBeNull();
+  });
+});
+
+/** Kalender im Speicher für die API-Tests */
+class MemoryCalendar implements CalendarProvider {
+  events = new Map<string, CalendarEvent>();
+  private n = 0;
+  async list(from: Date, to: Date) {
+    return [...this.events.values()].filter((e) => new Date(e.start) < to && new Date(e.end) > from);
+  }
+  async get(id: string) {
+    return this.events.get(id) ?? null;
+  }
+  async create(i: EventInput, by: { id: string; name: string }) {
+    const e: CalendarEvent = {
+      id: `ev${++this.n}`, title: i.title, start: i.start, end: i.end, allDay: !!i.allDay,
+      location: i.location ?? null, description: i.description ?? null,
+      createdBy: by.name, createdById: by.id, hiwNr: null, htmlLink: null,
+    };
+    this.events.set(e.id, e);
+    return e;
+  }
+  async update(id: string, i: Partial<EventInput>) {
+    const e = this.events.get(id);
+    if (!e) throw new CalendarError(404, "Termin nicht gefunden");
+    Object.assign(e, Object.fromEntries(Object.entries(i).filter(([, v]) => v !== undefined)));
+    return e;
+  }
+  async remove(id: string) {
+    this.events.delete(id);
+  }
+}
+
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("Kalender-API", () => {
+  const db = createDb(url ?? "postgres://invalid");
+  let root: string;
+  let cal: MemoryCalendar;
+  let app: ReturnType<typeof buildApp>;
+  const tokens: Record<string, string> = {};
+  const call = (user: string, method: string, p: string, payload?: unknown) =>
+    app.inject({ method: method as "GET", url: `/api${p}`, headers: { authorization: `Bearer ${tokens[user]}` }, payload: payload as object });
+
+  beforeEach(async () => {
+    await db.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+    await migrate(db);
+    root = await mkdtemp(path.join(tmpdir(), "jokesch-kal-"));
+    cal = new MemoryCalendar();
+    app = buildApp({
+      db, storage: new Storage(root), calendar: cal,
+      config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: undefined },
+    });
+    await ensureAdmin(db, "chef", "chef-passwort");
+    const login = async (u: string, p: string) =>
+      (await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: u, password: p } })).json().token;
+    tokens.chef = await login("chef", "chef-passwort");
+    for (const u of ["max", "eva"]) {
+      await call("chef", "POST", "/users", { username: u, displayName: u.toUpperCase(), role: "mitarbeiter", password: `${u}-passwort` });
+      tokens[u] = await login(u, `${u}-passwort`);
+    }
+  });
+  afterAll(async () => {
+    await db.end();
+    if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  it("zeigt Termine, Mitarbeiter ändern nur eigene, HIW-Termine nur Chef", async () => {
+    const start = new Date(Date.now() + 3600_000).toISOString();
+    const end = new Date(Date.now() + 7200_000).toISOString();
+    expect((await app.inject({ method: "GET", url: "/api/calendar/events" })).statusCode).toBe(401);
+
+    const res = await call("max", "POST", "/calendar/events", { title: "Montage", start, end, location: "Kunde" });
+    expect(res.statusCode).toBe(201);
+    const id = res.json().id;
+    expect(res.json()).toMatchObject({ createdBy: "MAX", editable: true });
+
+    expect((await call("max", "POST", "/calendar/events", { title: "", start, end })).statusCode).toBe(400);
+    expect((await call("max", "POST", "/calendar/events", { title: "X", start: end, end: start })).statusCode).toBe(400);
+
+    const hiw = await cal.create({ title: "[Service] Wartung", start, end }, { id: "", name: "" });
+    Object.assign(hiw, { createdBy: null, createdById: null, hiwNr: "4711" });
+
+    const list = (await call("eva", "GET", "/calendar/events")).json();
+    expect(list.map((e: { id: string; editable: boolean }) => [e.id, e.editable])).toEqual([[id, false], [hiw.id, false]]);
+
+    expect((await call("eva", "PATCH", `/calendar/events/${id}`, { title: "Nö" })).statusCode).toBe(403);
+    expect((await call("max", "PATCH", `/calendar/events/${id}`, { title: "Montage Küche" })).json().title).toBe("Montage Küche");
+    expect((await call("max", "PATCH", `/calendar/events/${id}`, { start })).statusCode).toBe(400);
+    expect((await call("max", "DELETE", `/calendar/events/${hiw.id}`)).statusCode).toBe(403);
+    expect((await call("chef", "PATCH", `/calendar/events/${hiw.id}`, { location: "Werkstatt" })).statusCode).toBe(200);
+    expect((await call("eva", "DELETE", `/calendar/events/${id}`)).statusCode).toBe(403);
+    expect((await call("max", "DELETE", `/calendar/events/${id}`)).statusCode).toBe(200);
+    expect((await call("max", "DELETE", `/calendar/events/${id}`)).statusCode).toBe(404);
+    expect((await call("max", "DELETE", `/calendar/events/..%2Fx`)).statusCode).toBe(400);
+  });
+
+  it("meldet 503, wenn der Kalender nicht eingerichtet ist", async () => {
+    const off = buildApp({ db, storage: new Storage(root), config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: undefined } });
+    const r = await off.inject({ method: "GET", url: "/api/calendar/events", headers: { authorization: `Bearer ${tokens.max}` } });
+    expect(r.statusCode).toBe(503);
+    expect(r.json().error).toMatch(/nicht eingerichtet/);
+    // Andere Routen laufen normal weiter
+    expect((await off.inject({ method: "GET", url: "/api/me", headers: { authorization: `Bearer ${tokens.max}` } })).statusCode).toBe(200);
+  });
+});

@@ -1,10 +1,15 @@
 import SwiftUI
 
+/// Gemeinsamer Firmenkalender. Die Termine kommen aus dem Google-Kalender, den auch HIW abgleicht:
+/// Was hier angelegt wird, landet nach wenigen Minuten auch in HIW (und umgekehrt).
 struct CalendarView: View {
     @Environment(APIClient.self) private var api
     @State private var events: [CalendarEvent] = []
     @State private var error: String?
     @State private var showNew = false
+    @State private var editing: CalendarEvent?
+    @State private var deleting: CalendarEvent?
+    @State private var loaded = false
 
     private struct Day: Identifiable {
         let day: Date
@@ -15,7 +20,7 @@ struct CalendarView: View {
     private var days: [Day] {
         let cal = Calendar.current
         return Dictionary(grouping: events) { cal.startOfDay(for: $0.start) }
-            .map { Day(day: $0.key, events: $0.value.sorted { $0.start < $1.start }) }
+            .map { Day(day: $0.key, events: $0.value.sorted { ($0.allDay ? 0 : 1, $0.start) < ($1.allDay ? 0 : 1, $1.start) }) }
             .sorted { $0.day < $1.day }
     }
 
@@ -28,11 +33,25 @@ struct CalendarView: View {
                 }
                 ForEach(days) { group in
                     Section {
-                        ForEach(group.events) { EventRow(event: $0) }
+                        ForEach(group.events) { e in
+                            Button { if e.editable { editing = e } } label: { EventRow(event: e) }
+                                .buttonStyle(.plain)
+                                .swipeActions {
+                                    if e.editable {
+                                        Button("Löschen", role: .destructive) { deleting = e }
+                                    }
+                                }
+                        }
                     } header: {
                         Text(dayTitle(group.day)).font(JKFont.semibold(14)).foregroundStyle(Color.jkBlue)
                     }
                     .listRowBackground(Color.jkSurface)
+                }
+            }
+            .overlay {
+                if loaded && events.isEmpty && error == nil {
+                    ContentUnavailableView("Keine Termine", systemImage: "calendar",
+                                           description: Text("In den nächsten zwei Monaten steht nichts im Kalender."))
                 }
             }
             .jkReadableWidth()
@@ -45,10 +64,27 @@ struct CalendarView: View {
                 }
             }
             .sheet(isPresented: $showNew) {
-                NewEventView { e in
-                    try await api.addEvent(e)
+                EventFormView(event: nil) { input in
+                    try await api.addEvent(input)
                     await load()
                 }
+            }
+            .sheet(item: $editing) { e in
+                EventFormView(event: e) { input in
+                    try await api.updateEvent(e.id, input)
+                    await load()
+                }
+            }
+            .confirmationDialog("Termin löschen?", isPresented: Binding(
+                get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+            ), titleVisibility: .visible) {
+                Button("Löschen", role: .destructive) {
+                    if let e = deleting { Task { await delete(e) } }
+                }
+            } message: {
+                Text(deleting?.hiwNr != nil
+                     ? "Der Termin wird auch in Google Kalender und in HIW gelöscht."
+                     : "Der Termin wird auch in Google Kalender gelöscht.")
             }
             .task { await load() }
             .refreshable { await load() }
@@ -57,6 +93,14 @@ struct CalendarView: View {
 
     private func load() async {
         do { events = try await api.events(); error = nil } catch { self.error = error.localizedDescription }
+        loaded = true
+    }
+
+    private func delete(_ e: CalendarEvent) async {
+        do {
+            try await api.deleteEvent(e.id)
+            events.removeAll { $0.id == e.id }
+        } catch { self.error = error.localizedDescription }
     }
 
     private func dayTitle(_ day: Date) -> String {
@@ -73,10 +117,14 @@ struct EventRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .trailing, spacing: 2) {
-                Text(event.start, format: .dateTime.hour().minute()).font(JKFont.medium(14))
-                Text(event.end, format: .dateTime.hour().minute()).font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                if event.allDay {
+                    Text("ganztägig").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                } else {
+                    Text(event.start, format: .dateTime.hour().minute()).font(JKFont.medium(14))
+                    Text(event.end, format: .dateTime.hour().minute()).font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                }
             }
-            .frame(width: 52, alignment: .trailing)
+            .frame(width: 60, alignment: .trailing)
             RoundedRectangle(cornerRadius: 2).fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.title).font(JKFont.medium(15))
@@ -89,20 +137,58 @@ struct EventRow: View {
                 if !event.attendees.isEmpty {
                     Text(event.attendees.joined(separator: ", ")).font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
                 }
+                if let by = event.createdBy, event.attendees.isEmpty {
+                    Text("Angelegt von \(by)").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                }
+            }
+            Spacer(minLength: 0)
+            if let nr = event.hiwNr {
+                Text("HIW \(nr)")
+                    .font(JKFont.medium(11))
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .overlay(Capsule().stroke(Color.jkMuted.opacity(0.5)))
+                    .foregroundStyle(Color.jkMuted)
+                    .accessibilityLabel("HIW-Termin \(nr)")
             }
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 
-struct NewEventView: View {
-    let onSave: (CalendarEvent) async throws -> Void
+/// Termin anlegen (event = nil) oder ändern.
+struct EventFormView: View {
+    let event: CalendarEvent?
+    let onSave: (EventInput) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var location = ""
+    @State private var notes = ""
+    @State private var allDay = false
     @State private var start = Calendar.current.date(bySetting: .minute, value: 0, of: Date().addingTimeInterval(3600)) ?? Date()
-    @State private var durationHours = 1.0
+    @State private var end = (Calendar.current.date(bySetting: .minute, value: 0, of: Date().addingTimeInterval(3600)) ?? Date())
+        .addingTimeInterval(3600)
     @State private var error: String?
+    @State private var saving = false
+
+    init(event: CalendarEvent?, onSave: @escaping (EventInput) async throws -> Void) {
+        self.event = event
+        self.onSave = onSave
+        if let e = event {
+            _title = State(initialValue: e.title)
+            _location = State(initialValue: e.location ?? "")
+            _notes = State(initialValue: e.description ?? "")
+            _allDay = State(initialValue: e.allDay)
+            _start = State(initialValue: e.start)
+            // Ganztägig: Google speichert das Ende als Folgetag, im Formular zeigen wir den letzten Tag
+            _end = State(initialValue: e.allDay ? Calendar.current.date(byAdding: .day, value: -1, to: e.end) ?? e.end : e.end)
+        }
+    }
+
+    private var valid: Bool {
+        !title.trimmingCharacters(in: .whitespaces).isEmpty
+            && (allDay ? Calendar.current.startOfDay(for: end) >= Calendar.current.startOfDay(for: start) : end > start)
+    }
 
     var body: some View {
         NavigationStack {
@@ -113,28 +199,46 @@ struct NewEventView: View {
                 }
                 .listRowBackground(Color.jkSurface)
                 Section {
-                    DatePicker("Beginn", selection: $start)
-                    Stepper("Dauer: \(durationHours.formatted()) Std.", value: $durationHours, in: 0.5...12, step: 0.5)
+                    Toggle("Ganztägig", isOn: $allDay)
+                    DatePicker("Beginn", selection: $start, displayedComponents: allDay ? .date : [.date, .hourAndMinute])
+                    DatePicker("Ende", selection: $end, in: start..., displayedComponents: allDay ? .date : [.date, .hourAndMinute])
                 }
                 .listRowBackground(Color.jkSurface)
+                Section("Notiz") {
+                    TextField("Optional", text: $notes, axis: .vertical).lineLimit(2...6)
+                }
+                .listRowBackground(Color.jkSurface)
+                if event?.hiwNr != nil {
+                    Text("Dieser Termin ist mit HIW verknüpft. Änderungen kommen nach wenigen Minuten auch dort an.")
+                        .font(JKFont.light(13)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                }
                 if let error { Text(error).foregroundStyle(.red).listRowBackground(Color.clear) }
             }
             .font(JKFont.regular(16))
             .jkScreen()
-            .navigationTitle("Neuer Termin")
+            .navigationTitle(event == nil ? "Neuer Termin" : "Termin bearbeiten")
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: start) { old, new in
+                // Ende mitschieben, damit die Dauer gleich bleibt
+                end = end.addingTimeInterval(new.timeIntervalSince(old))
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") {
-                        let e = CalendarEvent(id: UUID().uuidString, title: title, start: start,
-                                              end: start.addingTimeInterval(durationHours * 3600),
-                                              location: location.isEmpty ? nil : location, projectName: nil, attendees: [])
+                        let trimmedLocation = location.trimmingCharacters(in: .whitespaces)
+                        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let input = EventInput(title: title.trimmingCharacters(in: .whitespaces), start: start, end: end,
+                                               allDay: allDay,
+                                               location: trimmedLocation.isEmpty ? nil : trimmedLocation,
+                                               description: trimmedNotes.isEmpty ? nil : trimmedNotes)
+                        saving = true
                         Task {
-                            do { try await onSave(e); dismiss() } catch { self.error = error.localizedDescription }
+                            do { try await onSave(input); dismiss() } catch { self.error = error.localizedDescription }
+                            saving = false
                         }
                     }
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!valid || saving)
                 }
             }
         }

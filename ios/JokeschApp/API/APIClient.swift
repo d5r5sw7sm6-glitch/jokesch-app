@@ -97,7 +97,7 @@ final class APIClient {
         return try await send("PUT", "projects/\(projectId)/contacts", contacts)
     }
 
-    // MARK: Chat, Kalender, Fotos – im Demo-Modus mit Beispieldaten, auf dem Server folgen sie in Phase 2 bis 4.
+    // MARK: Chat und Fotos – Chat im Demo-Modus mit Beispieldaten, auf dem Server folgt er in Phase 3.
 
     func chats() async throws -> [ChatThread] {
         if let demo {
@@ -134,13 +134,29 @@ final class APIClient {
         if let demo { return demo.toggleReaction(emoji, on: message.id) ?? message }
         throw APIError.http(501, "Chats folgen in Phase 3.")
     }
-    func events() async throws -> [CalendarEvent] {
+    // MARK: Kalender (gemeinsamer Google-Kalender, den auch HIW abgleicht)
+
+    /// Termine ab gestern bis zwei Monate voraus.
+    func events(from: Date = Date().addingTimeInterval(-86_400),
+                to: Date = Date().addingTimeInterval(61 * 86_400)) async throws -> [CalendarEvent] {
         if let demo { return demo.events.sorted { $0.start < $1.start } }
-        throw APIError.http(501, "Der Google-Kalender folgt in Phase 4.")
+        let list: [CalendarEvent] = try await send("GET", "calendar/events",
+                                                   query: ["from": ISODate.string(from), "to": ISODate.string(to)])
+        return list.sorted { $0.start < $1.start }
     }
-    func addEvent(_ e: CalendarEvent) async throws {
-        if let demo { demo.events.append(e); return }
-        throw APIError.http(501, "Der Google-Kalender folgt in Phase 4.")
+    @discardableResult
+    func addEvent(_ e: EventInput) async throws -> CalendarEvent {
+        if let demo { return demo.addEvent(e) }
+        return try await send("POST", "calendar/events", e)
+    }
+    @discardableResult
+    func updateEvent(_ id: String, _ e: EventInput) async throws -> CalendarEvent {
+        if let demo { return demo.updateEvent(id, e) }
+        return try await send("PATCH", "calendar/events/\(id)", e)
+    }
+    func deleteEvent(_ id: String) async throws {
+        if let demo { demo.events.removeAll { $0.id == id }; return }
+        let _: OK = try await send("DELETE", "calendar/events/\(id)")
     }
     // MARK: Fotos und Dateien im Projektordner
 

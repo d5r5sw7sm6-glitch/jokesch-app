@@ -3,6 +3,8 @@ import { ZodError } from "zod";
 import { authRoutes, createAuth } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
+import { CalendarError, type CalendarProvider } from "./calendar.js";
+import { calendarRoutes } from "./routes/calendar.js";
 import { customerRoutes } from "./routes/customers.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
@@ -13,6 +15,8 @@ export function buildApp(opts: {
   db: Db;
   storage: Storage;
   config: Pick<Config, "PROJECT_FOLDERS" | "MAX_UPLOAD_MB" | "PUBLIC_URL">;
+  /** Google-Kalender; null = nicht eingerichtet (Kalender-Routen antworten mit 503) */
+  calendar?: CalendarProvider | null;
   logger?: boolean;
 }) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true });
@@ -25,6 +29,7 @@ export function buildApp(opts: {
     if (err instanceof ZodError) {
       return reply.code(400).send({ error: err.issues[0]?.message ?? "Ungültige Eingabe", details: err.issues });
     }
+    if (err instanceof CalendarError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
     if ((err as { code?: string }).code === "22P02") return reply.code(404).send({ error: "Nicht gefunden" });
     req.log.error(err);
@@ -48,6 +53,7 @@ export function buildApp(opts: {
         maxUploadBytes,
         publicUrl: opts.config.PUBLIC_URL,
       });
+      secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null));
     });
   }, { prefix: "/api" });
 
