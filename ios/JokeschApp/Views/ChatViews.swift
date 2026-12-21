@@ -78,7 +78,7 @@ struct ChatRow: View {
                     Text(chat.title)
                         .font(unread ? JKFont.semibold(15) : JKFont.medium(15))
                         .foregroundStyle(Color.jkText)
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Spacer()
                     if let d = chat.lastDate {
                         Text(d, format: .relative(presentation: .named))
