@@ -34,7 +34,7 @@ struct OvertimeView: View {
                         if e.isEditable {
                             Button { form = OvertimeDraft(e) } label: { OvertimeRow(entry: e) }
                                 .buttonStyle(.plain)
-                                .swipeActions { Button("Löschen", role: .destructive) { delete(e) } }
+                                .swipeActions { Button("Löschen") { delete(e) }.tint(.red) }
                         } else {
                             OvertimeRow(entry: e)
                         }
@@ -144,6 +144,7 @@ struct OvertimeRow: View {
                 if entry.kind != .anfangsstand {
                     Text(entry.isBooking ? "Gebucht" : entry.status.title)
                         .font(JKFont.medium(13)).foregroundStyle(entry.status.color)
+                        .lineLimit(1).fixedSize()
                 }
             }
             Text(OvertimeText.day(entry.date)).font(JKFont.light(14))

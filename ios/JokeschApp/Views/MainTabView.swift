@@ -203,13 +203,13 @@ struct MoreView: View {
                     }
                     .listRowBackground(Color.jkSurface)
                     Section {
-                        NavigationLink { OvertimeView() } label: { Label("Meine Überstunden", systemImage: "clock").lineLimit(1).minimumScaleFactor(0.6) }
+                        NavigationLink { OvertimeView() } label: { Label("Meine Überstunden", systemImage: "clock").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
                         if api.overtimePending.canApprove {
-                            NavigationLink { OvertimeRequestsView() } label: { Label("Anträge freigeben", systemImage: "checkmark.circle").lineLimit(1).minimumScaleFactor(0.6) }
+                            NavigationLink { OvertimeRequestsView() } label: { Label("Anträge freigeben", systemImage: "checkmark.circle").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
                                 .badge(api.overtimePending.count)
                         }
                         if api.overtimePending.canManage {
-                            NavigationLink { OvertimeAccountsView() } label: { Label("Stundenkonten", systemImage: "person.2").lineLimit(1).minimumScaleFactor(0.6) }
+                            NavigationLink { OvertimeAccountsView() } label: { Label("Stundenkonten", systemImage: "person.2").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
                         }
                     }
                     .listRowBackground(Color.jkSurface)

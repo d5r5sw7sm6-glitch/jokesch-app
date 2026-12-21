@@ -138,7 +138,7 @@ struct OvertimeAccountView: View {
                         OvertimeRow(entry: e)
                             .swipeActions {
                                 if api.overtimePending.canBook, e.isBooking, e.kind == .freizeit {
-                                    Button("Löschen", role: .destructive) { delete(e) }
+                                    Button("Löschen") { delete(e) }.tint(.red)
                                 }
                             }
                     }
@@ -325,7 +325,8 @@ struct OvertimeRequestsView: View {
                             OvertimeRow(entry: e, showsName: true)
                                 .swipeActions {
                                     if e.status == .freigegeben {
-                                        Button("Ablehnen", role: .destructive) { rejecting = e }
+                                        // Ohne role .destructive: Die Zeile bleibt stehen, sonst stürzt die Liste ab
+                                        Button("Ablehnen") { rejecting = e }.tint(.red)
                                     } else {
                                         Button("Freigeben") { decide(e, .freigegeben) }.tint(.jkBlue)
                                     }
