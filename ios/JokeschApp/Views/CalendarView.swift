@@ -84,11 +84,9 @@ struct CalendarView: View {
             .navigationBarTitleDisplayMode(.inline)
             .jkLogoToolbar()
             .toolbar {
-                if mode != .liste {
-                    Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-                        .accessibilityLabel("Aktualisieren")
-                        .disabled(loading)
-                }
+                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                    .accessibilityLabel("Aktualisieren")
+                    .disabled(loading)
                 if error == nil || mode != .liste {
                     Button { draft = NewDraft() } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Termin")
                 }
@@ -132,11 +130,7 @@ struct CalendarView: View {
         case .liste:
             list
         case .woche:
-            let visible = weekDays(wide: wide)
-            if !wide {
-                WeekStrip(anchor: anchor, visible: visible, events: events) { anchor = $0 }
-            }
-            TimelineGrid(days: visible, events: events, onSelect: select) { start in
+            TimelineGrid(days: weekDays(wide: wide), events: events, onSelect: select) { start in
                 draft = NewDraft(start: start)
             }
         case .monat:
@@ -464,12 +458,8 @@ struct EventRow: View {
             RoundedRectangle(cornerRadius: 2).fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.title).font(JKFont.medium(15))
-                if let location = event.location, let url = MapLinks.url(for: location) {
-                    Link(destination: url) {
-                        Label(location, systemImage: "mappin.and.ellipse").font(JKFont.light(13))
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.jkMuted)
+                if let location = event.location {
+                    Label(location, systemImage: "mappin.and.ellipse").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                 }
                 if let project = event.projectName {
                     Label(project, systemImage: "folder").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
@@ -481,11 +471,7 @@ struct EventRow: View {
                     Text("Angelegt von \(by)").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
                 }
                 if let phone = PhoneLinks.find(in: event.description ?? "").first {
-                    Link(destination: phone.url) {
-                        Label(phone.text, systemImage: "phone.fill").font(JKFont.medium(13))
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.jkBlue)
+                    Label(phone.text, systemImage: "phone").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                 }
             }
             Spacer(minLength: 0)

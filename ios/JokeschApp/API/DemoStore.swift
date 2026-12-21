@@ -92,16 +92,21 @@ final class DemoStore {
             return cal.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
         }
         events = [
-            CalendarEvent(id: "e1", title: "Szenen programmieren", start: at(1, 9), end: at(1, 12), location: "Haus K",
+            CalendarEvent(id: "e1", title: "[Lena Wagner] Szenen programmieren", start: at(1, 9), end: at(1, 12), location: "Haus K",
                           projectName: "Smart Home und Multiroom", attendees: ["Du (Demo)", "Lena Wagner"]),
-            CalendarEvent(id: "e2", title: "Beamer kalibrieren", start: at(2, 10), end: at(2, 13), location: "Villa B",
+            CalendarEvent(id: "e2", title: "[Max Keller] Beamer kalibrieren", start: at(2, 10), end: at(2, 13), location: "Villa B",
+                          description: "Kunde: Familie Beispiel, Musterallee 12, 40212 Düsseldorf, Tel. 0211/5550123",
                           projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
             CalendarEvent(id: "e3", title: "Beratung Showroom", start: at(0, 15), end: at(0, 16), location: "Showroom Oberkassel",
                           projectName: nil, attendees: ["Du (Demo)"]),
-            CalendarEvent(id: "e4", title: "Screens montieren", start: at(3, 8), end: at(3, 11), location: "Praxis am Rhein",
+            CalendarEvent(id: "e4", title: "[Tim Becker] Screens montieren", start: at(3, 8), end: at(3, 11), location: "Praxis am Rhein",
                           projectName: "Digital Signage Wartezimmer", attendees: ["Sara Yilmaz", "Tim Becker"]),
             CalendarEvent(id: "e5", title: "Weihnachtsfeier", start: at(2, 18), end: at(2, 23), location: "Büro",
                           projectName: nil, attendees: ["Alle"]),
+            CalendarEvent(id: "e6", title: "[Max Keller] Kabel einziehen", start: at(0, 8), end: at(0, 12), location: "Villa B",
+                          projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
+            CalendarEvent(id: "e7", title: "[Sara Yilmaz] Urlaub", start: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!,
+                          end: cal.date(byAdding: .day, value: 3, to: cal.startOfDay(for: now))!, allDay: true),
         ]
         refreshChatPreviews()
     }
