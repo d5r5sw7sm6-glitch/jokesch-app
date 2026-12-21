@@ -286,4 +286,23 @@ final class DemoStore {
         }
         return updated
     }
+
+    // MARK: HIW-Kunden (erfunden)
+
+    let demoHiwCustomers = [
+        HiwCustomer(kundnr: 10234, name: "Familie Beispiel", strasse: "Musterallee 12", plz: "40212", ort: "Düsseldorf",
+                    telefon: "0211 5550123"),
+        HiwCustomer(kundnr: 10871, name: "Erika Mustermann", strasse: "Am Beispielweg 3", plz: "40489", ort: "Düsseldorf",
+                    mobil: "0170 5550199", email: "erika@example.com"),
+        HiwCustomer(kundnr: 11502, name: "Max Muster", firma: "Musterbau GmbH", strasse: "Industriestraße 40", plz: "41460",
+                    ort: "Neuss", telefon: "02131 555010"),
+    ]
+
+    func hiwCustomers(matching query: String) -> [HiwCustomer] {
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        return demoHiwCustomers.filter { c in
+            let text = [String(c.kundnr), c.name, c.firma ?? "", c.ort ?? "", c.plz ?? ""].joined(separator: " ").lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }
+    }
 }

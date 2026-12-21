@@ -4,6 +4,8 @@ import { authRoutes, createAuth } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
+import { HiwError, type HiwCustomerProvider } from "./hiw.js";
+import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
 import { customerRoutes } from "./routes/customers.js";
@@ -18,6 +20,8 @@ export function buildApp(opts: {
   config: Pick<Config, "PROJECT_FOLDERS" | "MAX_UPLOAD_MB" | "PUBLIC_URL">;
   /** Google-Kalender; null = nicht eingerichtet (Kalender-Routen antworten mit 503) */
   calendar?: CalendarProvider | null;
+  /** HIW-Kundensuche; null = nicht eingerichtet (antwortet mit 503) */
+  hiw?: HiwCustomerProvider | null;
   logger?: boolean;
 }) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true });
@@ -31,6 +35,10 @@ export function buildApp(opts: {
       return reply.code(400).send({ error: err.issues[0]?.message ?? "Ungültige Eingabe", details: err.issues });
     }
     if (err instanceof CalendarError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof HiwError) {
+      req.log.warn(err.message);
+      return reply.code(err.status).send({ error: "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
+    }
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
     if ((err as { code?: string }).code === "22P02") return reply.code(404).send({ error: "Nicht gefunden" });
     req.log.error(err);
@@ -56,6 +64,7 @@ export function buildApp(opts: {
       });
       chatRoutes(secured, opts.db, { maxUploadBytes });
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null));
+      hiwRoutes(secured, opts.hiw ?? null);
     });
   }, { prefix: "/api" });
 

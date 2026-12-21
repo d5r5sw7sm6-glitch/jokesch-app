@@ -21,6 +21,13 @@ const schema = z.object({
   GOOGLE_SERVICE_ACCOUNT_FILE: z.string().trim().optional(),
   /** Google-Kalender: Kalender-ID („Kalender integrieren“ in den Kalender-Einstellungen) */
   GOOGLE_CALENDAR_ID: z.string().trim().optional(),
+  /** HIW-Kundensuche: SQL Server von HIW im LAN (Host/IP, nie ins Repo) und Lese-Konto */
+  HIW_SQL_HOST: z.string().trim().optional(),
+  HIW_SQL_PORT: z.coerce.number().default(1433),
+  HIW_SQL_DATABASE: z.string().trim().default("rendite"),
+  HIW_SQL_USER: z.string().trim().optional(),
+  /** Datei mit dem Passwort des Lese-Kontos (im Container, z. B. /secrets/hiw_sql_password) */
+  HIW_SQL_PASSWORD_FILE: z.string().trim().optional(),
   /** Maximale Dateigröße beim Hochladen in MB */
   MAX_UPLOAD_MB: z.coerce.number().default(500),
 });

@@ -18,6 +18,12 @@ services:
       # Google-Kalender (derselbe Kalender wie der HIW-Sync), siehe docs/google-kalender.md
       GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-}
       GOOGLE_SERVICE_ACCOUNT_FILE: /secrets/google_service_account.json
+      # HIW-Kundensuche (nur lesen). Host/IP des HIW-SQL-Servers in .env, Passwort als Datei in SECRETS_DIR
+      HIW_SQL_HOST: ${HIW_SQL_HOST:-}
+      HIW_SQL_PORT: ${HIW_SQL_PORT:-1433}
+      HIW_SQL_DATABASE: ${HIW_SQL_DATABASE:-rendite}
+      HIW_SQL_USER: ${HIW_SQL_USER:-}
+      HIW_SQL_PASSWORD_FILE: /secrets/hiw_sql_password
     volumes:
       - ${PROJECTS_DIR:-/mnt/user/Projekte}:/data/projekte
       - ${SECRETS_DIR:-/mnt/user/appdata/jokesch-app/secrets}:/secrets:ro

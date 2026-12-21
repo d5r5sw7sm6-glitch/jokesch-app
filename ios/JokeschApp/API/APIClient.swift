@@ -211,6 +211,12 @@ final class APIClient {
         if let demo { demo.events.removeAll { $0.id == id }; return }
         let _: OK = try await send("DELETE", "calendar/events/\(id)")
     }
+    /// Kunden aus HIW suchen (Name, Firma, Ort, PLZ oder Kundennummer), höchstens 20 Treffer
+    func hiwCustomers(matching query: String) async throws -> [HiwCustomer] {
+        if let demo { return demo.hiwCustomers(matching: query) }
+        return try await send("GET", "hiw/customers", query: ["q": query])
+    }
+
     // MARK: Fotos und Dateien im Projektordner
 
     /// Die neuesten Fotos aus dem Ordner "Fotos" (max. 60).
