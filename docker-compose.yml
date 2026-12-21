@@ -38,6 +38,12 @@ services:
       HIW_SQL_DATABASE: ${HIW_SQL_DATABASE:-rendite}
       HIW_SQL_USER: ${HIW_SQL_USER:-}
       HIW_SQL_PASSWORD_FILE: /secrets/hiw_sql_password
+      # Postfach für E-Mails bei neuen Überstunden- und Freizeitanträgen, Passwort als Datei in SECRETS_DIR
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_PASSWORD_FILE: /secrets/smtp_password
     volumes:
       - ${PROJECTS_DIR:-/mnt/user/Projekte}:/data/projekte
       - ${SECRETS_DIR:-/mnt/user/appdata/jokesch-app/secrets}:/secrets:ro

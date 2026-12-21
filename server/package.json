@@ -17,12 +17,14 @@
   "dependencies": {
     "exceljs": "^4.4.0",
     "fastify": "^5.12.10",
+    "nodemailer": "^10.6.10",
     "pg": "^8.23.1",
     "tedious": "20.4.4",
     "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
