@@ -223,15 +223,11 @@ struct TimelineGrid: View {
     }
 
     /// Scrollt so, dass die Uhrzeit unter den Fingern an derselben Stelle bleibt.
-    /// Direkt am UIScrollView, erst nach dem neuen Layout (sonst passt die Inhaltshöhe noch nicht).
+    /// Normalerweise schon im selben Bild über die Beobachtung der Inhaltshöhe (PinchState);
+    /// hier nur zur Sicherheit noch einmal nach dem Layout.
     private func keepFocus(row: CGFloat) {
-        let target = pinch.focusHour * row - pinch.viewportY
         DispatchQueue.main.async { [pinch] in
-            guard let sv = pinch.scrollView else { return }
-            let maxY = max(sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height,
-                           -sv.adjustedContentInset.top)
-            let y = min(max(target, -sv.adjustedContentInset.top), maxY)
-            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: y), animated: false)
+            pinch.applyFocus(row: row)
         }
     }
 
@@ -330,8 +326,33 @@ private final class PinchState {
     var focusHour: CGFloat = 0
     var viewportY: CGFloat = 0
     var endedAt = Date.distantPast
+    /// Unterer Abstand unter dem Raster (siehe .padding(.bottom, 12))
+    let bottomPadding: CGFloat = 12
+    private var sizeObservation: NSKeyValueObservation?
+
     /// Das UIScrollView hinter der SwiftUI-ScrollView, für die genaue Scrollposition
-    weak var scrollView: UIScrollView?
+    weak var scrollView: UIScrollView? {
+        didSet {
+            guard scrollView !== oldValue else { return }
+            sizeObservation = scrollView?.observe(\.contentSize, options: [.new]) { [weak self] sv, _ in
+                // läuft während des Layouts: neue Höhe und passende Position erscheinen im selben Bild
+                guard let self, self.active else { return }
+                let row = (sv.contentSize.height - self.bottomPadding) / 24
+                if row > 0 { self.applyFocus(row: row) }
+            }
+        }
+    }
+
+    /// Setzt die Scrollposition so, dass `focusHour` bei `viewportY` im sichtbaren Bereich liegt.
+    func applyFocus(row: CGFloat) {
+        guard let sv = scrollView else { return }
+        let top = -sv.adjustedContentInset.top
+        let maxY = max(sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height, top)
+        let y = min(max(focusHour * row - viewportY, top), maxY)
+        if abs(sv.contentOffset.y - y) > 0.5 {
+            sv.contentOffset = CGPoint(x: sv.contentOffset.x, y: y)
+        }
+    }
 }
 
 /// Findet das UIScrollView, in dem dieser (unsichtbare) View liegt.
