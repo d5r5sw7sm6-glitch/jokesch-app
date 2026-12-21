@@ -59,8 +59,9 @@ struct CalendarView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geo in
-                let wide = geo.size.width >= 700
                 let dense = verticalSizeClass == .compact
+                // Quer auf dem iPhone immer Mo–Sa (neben der Leiste bleiben ca. 680 Punkte)
+                let wide = geo.size.width >= 700 || dense
                 VStack(spacing: 0) {
                     if dense {
                         // Quer: Ansicht-Auswahl und Zeitraum in einer schmalen Zeile
@@ -89,7 +90,7 @@ struct CalendarView: View {
                         Spacer(minLength: 0)
                     } else {
                         // Quer: 8 bis 20 Uhr passen ohne Scrollen auf den Bildschirm (früher/später per Scrollen)
-                        let hourHeight = dense ? max(22, (geo.size.height - 70) / 12) : 52
+                        let hourHeight = dense ? max(15, (geo.size.height - allDayReserve - 64) / 12) : 52
                         content(wide: wide, width: geo.size.width, hourHeight: hourHeight, dense: dense)
                     }
                 }
@@ -141,6 +142,11 @@ struct CalendarView: View {
     }
 
     // MARK: Ansichten
+
+    /// Platz für die Ganztags-Zeile über dem Raster (quer), damit 8–20 Uhr trotzdem ganz sichtbar sind
+    private var allDayReserve: CGFloat {
+        events.contains { $0.allDay } ? 26 : 0
+    }
 
     private var modePicker: some View {
         Picker("Ansicht", selection: $modeRaw) {

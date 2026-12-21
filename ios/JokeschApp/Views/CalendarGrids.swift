@@ -300,9 +300,11 @@ private struct EventBlock: View {
             Rectangle().fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(event.boardTitle)
-                    .font(JKFont.medium(compact ? 10 : 12))
+                    .font(JKFont.medium(compact ? 10 : 11))
                     .foregroundStyle(Color.jkText)
                     .lineLimit(height >= 50 ? 3 : 1)
+                    // lange Wörter lieber etwas kleiner als mitten im Wort umbrechen
+                    .minimumScaleFactor(0.7)
                 if height >= 34 {
                     Text("\(JKDate.time(start))–\(JKDate.time(end))")
                         .font(JKFont.light(compact ? 9 : 10))
