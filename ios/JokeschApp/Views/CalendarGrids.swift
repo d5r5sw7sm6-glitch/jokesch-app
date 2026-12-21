@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // Bausteine für die Kalenderansichten Woche, Monat und Plantafel.
 // Alle Ansichten bekommen die geladenen Termine und melden nur zurück, was angetippt wurde.
@@ -124,49 +125,40 @@ struct TimelineGrid: View {
             header
             allDayRow
             Rectangle().fill(Color.jkLine).frame(height: 1)
-            GeometryReader { outer in
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical) {
-                        ZStack(alignment: .topLeading) {
-                            hourLines
-                            HStack(spacing: 0) {
-                                Color.clear.frame(width: gutter)
-                                ForEach(days, id: \.self) { day in
-                                    DayColumn(day: day, events: events, hourHeight: rowHeight, compact: compact,
-                                              onSelect: onSelect) { start in
-                                        // langes Drücken während/kurz nach dem Zoomen legt keinen Termin an
-                                        guard !pinch.active, Date().timeIntervalSince(pinch.endedAt) > 0.8 else { return }
-                                        onCreate(start)
-                                    }
-                                    .overlay(alignment: .leading) {
-                                        Rectangle().fill(Color.jkLine).frame(width: 1)
-                                    }
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    ZStack(alignment: .topLeading) {
+                        hourLines
+                        HStack(spacing: 0) {
+                            Color.clear.frame(width: gutter)
+                            ForEach(days, id: \.self) { day in
+                                DayColumn(day: day, events: events, hourHeight: rowHeight, compact: compact,
+                                          onSelect: onSelect) { start in
+                                    // langes Drücken während/kurz nach dem Zoomen legt keinen Termin an
+                                    guard !pinch.active, Date().timeIntervalSince(pinch.endedAt) > 0.8 else { return }
+                                    onCreate(start)
+                                }
+                                .overlay(alignment: .leading) {
+                                    Rectangle().fill(Color.jkLine).frame(width: 1)
                                 }
                             }
-                            .padding(.trailing, 6)
                         }
-                        .frame(height: rowHeight * 24)
-                        .background(
-                            GeometryReader { g in
-                                Color.clear.preference(key: TimelineOffsetKey.self,
-                                                       value: g.frame(in: .named("timeline")).minY)
-                            }
-                        )
-                        .simultaneousGesture(zoomGesture)
-                        .padding(.bottom, 12)
+                        .padding(.trailing, 6)
                     }
-                    .coordinateSpace(name: "timeline")
-                    .onPreferenceChange(TimelineOffsetKey.self) { pinch.offset = -$0 }
-                    // beim Zoomen bleibt die Uhrzeit unter den Fingern stehen
-                    .onChange(of: rowHeight) { _, newRow in
-                        guard pinch.active else { return }
-                        keepFocus(proxy: proxy, row: newRow, viewport: outer.size.height)
-                    }
-                    // nach dem Drehen (andere Stundenhöhe) und nach „Zoom zurücksetzen“ wieder auf den Arbeitstag springen
-                    .task(id: "\(dense)-\(resetCount)") {
-                        try? await Task.sleep(for: .milliseconds(80))
-                        proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
-                    }
+                    .frame(height: rowHeight * 24)
+                    .background(ScrollViewFinder { pinch.scrollView = $0 })
+                    .simultaneousGesture(zoomGesture)
+                    .padding(.bottom, 12)
+                }
+                // beim Zoomen bleibt die Uhrzeit unter den Fingern stehen
+                .onChange(of: rowHeight) { _, newRow in
+                    guard pinch.active else { return }
+                    keepFocus(row: newRow)
+                }
+                // nach dem Drehen (andere Stundenhöhe) und nach „Zoom zurücksetzen“ wieder auf den Arbeitstag springen
+                .task(id: "\(dense)-\(resetCount)") {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
                 }
             }
         }
@@ -213,9 +205,11 @@ struct TimelineGrid: View {
                 if !pinch.active {
                     pinch.active = true
                     pinch.startZoom = clampZoom(storedZoom)
-                    // Stelle unter den Fingern: als Uhrzeit (in Stunden) und Abstand vom oberen Rand
-                    pinch.focusHour = value.startLocation.y / rowHeight
-                    pinch.viewportY = value.startLocation.y - pinch.offset
+                    // Stelle unter den Fingern: als Uhrzeit (Anteil am 24-Stunden-Raster)
+                    // und als Abstand vom oberen Rand des sichtbaren Bereichs
+                    pinch.focusHour = min(max(value.startAnchor.y, 0), 1) * 24
+                    let offset = pinch.scrollView?.contentOffset.y ?? 0
+                    pinch.viewportY = pinch.focusHour * rowHeight - offset
                 }
                 liveZoom = clampZoom(pinch.startZoom * value.magnification)
             }
@@ -229,14 +223,16 @@ struct TimelineGrid: View {
     }
 
     /// Scrollt so, dass die Uhrzeit unter den Fingern an derselben Stelle bleibt.
-    private func keepFocus(proxy: ScrollViewProxy, row: CGFloat, viewport: CGFloat) {
-        let hour = min(max(Int(pinch.focusHour.rounded(.down)), 0), 23)
-        let frac = pinch.focusHour - CGFloat(hour)
-        // gewünschte Oberkante der Stundenzeile im sichtbaren Bereich
-        let top = pinch.viewportY - frac * row
-        let span = viewport - row
-        guard abs(span) > 20 else { return }
-        proxy.scrollTo("h\(hour)", anchor: UnitPoint(x: 0, y: top / span))
+    /// Direkt am UIScrollView, erst nach dem neuen Layout (sonst passt die Inhaltshöhe noch nicht).
+    private func keepFocus(row: CGFloat) {
+        let target = pinch.focusHour * row - pinch.viewportY
+        DispatchQueue.main.async { [pinch] in
+            guard let sv = pinch.scrollView else { return }
+            let maxY = max(sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height,
+                           -sv.adjustedContentInset.top)
+            let y = min(max(target, -sv.adjustedContentInset.top), maxY)
+            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: y), animated: false)
+        }
     }
 
     /// Eine Zeile „Mo 21“ statt Wochentag und großer Zahl übereinander
@@ -333,13 +329,37 @@ private final class PinchState {
     var startZoom: CGFloat = 1
     var focusHour: CGFloat = 0
     var viewportY: CGFloat = 0
-    var offset: CGFloat = 0
     var endedAt = Date.distantPast
+    /// Das UIScrollView hinter der SwiftUI-ScrollView, für die genaue Scrollposition
+    weak var scrollView: UIScrollView?
 }
 
-private struct TimelineOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// Findet das UIScrollView, in dem dieser (unsichtbare) View liegt.
+private struct ScrollViewFinder: UIViewRepresentable {
+    let found: (UIScrollView) -> Void
+
+    func makeUIView(context: Context) -> FinderView {
+        let v = FinderView()
+        v.found = found
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ uiView: FinderView, context: Context) {
+        uiView.found = found
+    }
+
+    final class FinderView: UIView {
+        var found: ((UIScrollView) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var v: UIView? = superview
+            while let current = v {
+                if let sv = current as? UIScrollView { found?(sv); return }
+                v = current.superview
+            }
+        }
+    }
 }
 
 /// Eine Tagesspalte im Stundenraster. Langes Drücken auf eine freie Stelle legt dort einen Termin an.
@@ -409,7 +429,8 @@ private struct EventBlock: View {
     private var height: CGFloat { CGFloat(end.timeIntervalSince(start) / 3600) * hourHeight }
 
     var body: some View {
-        HStack(spacing: 0) {
+        // Text immer oben im Termin, auch wenn er hineingezoomt sehr hoch ist
+        HStack(alignment: .top, spacing: 0) {
             Rectangle().fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(event.boardTitle)
