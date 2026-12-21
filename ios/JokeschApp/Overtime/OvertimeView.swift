@@ -31,14 +31,13 @@ struct OvertimeView: View {
                         Text("Noch keine Einträge.").foregroundStyle(Color.jkMuted)
                     }
                     ForEach(overview.entries) { e in
-                        Button { form = OvertimeDraft(e) } label: { OvertimeRow(entry: e) }
-                            .buttonStyle(.plain)
-                            .disabled(!e.isEditable)
-                            .swipeActions {
-                                if e.isEditable {
-                                    Button("Löschen", role: .destructive) { delete(e) }
-                                }
-                            }
+                        if e.isEditable {
+                            Button { form = OvertimeDraft(e) } label: { OvertimeRow(entry: e) }
+                                .buttonStyle(.plain)
+                                .swipeActions { Button("Löschen", role: .destructive) { delete(e) } }
+                        } else {
+                            OvertimeRow(entry: e)
+                        }
                     }
                 } footer: {
                     Text("Offene und abgelehnte Einträge kannst du antippen und ändern. Zum Löschen nach links wischen.")
@@ -59,6 +58,7 @@ struct OvertimeView: View {
                 Button { speaking = true } label: {
                     Label("Sprechen", systemImage: "mic.fill")
                         .font(JKFont.medium(15))
+                        .lineLimit(1).minimumScaleFactor(0.6)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)
                         .background(Color.jkSurface2, in: Capsule())
@@ -342,7 +342,7 @@ struct OvertimeFormView: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .keyboardDismissable()
-            .navigationTitle(draft.entryId != nil ? "Ändern" : draft.isTimeOff ? "Freizeit beantragen" : "Eintragen")
+            .navigationTitle(draft.entryId != nil ? "Ändern" : draft.isTimeOff ? "Freizeit" : "Eintragen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }

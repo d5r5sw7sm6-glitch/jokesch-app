@@ -27,6 +27,8 @@ struct TeamView: View {
                             Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
                         } label: {
                             Image(systemName: "ellipsis.circle").foregroundStyle(Color.jkMuted)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Weitere Aktionen für \(u.displayName)")
                     }

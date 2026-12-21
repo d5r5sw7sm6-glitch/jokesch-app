@@ -201,7 +201,7 @@ private struct TimeOffBookingView: View {
                     DatePicker("Datum", selection: $date, displayedComponents: .date)
                     DurationPicker(minutes: $minutes, presets: [60, 120, 240, 360, 480])
                 } footer: {
-                    Text("Stand von \(name): \(OvertimeText.duration(balance)). Die Buchung zählt sofort.").font(JKFont.light(13))
+                    Text("Die Buchung zählt sofort. Stand von \(name): \(OvertimeText.duration(balance))").font(JKFont.light(13))
                 }
                 .listRowBackground(Color.jkSurface)
                 Section { TextField("Bemerkung (freiwillig)", text: $note) }.listRowBackground(Color.jkSurface)
@@ -304,12 +304,12 @@ struct OvertimeRequestsView: View {
                             OvertimeRow(entry: e, showsName: true)
                             HStack(spacing: 10) {
                                 Button { rejecting = e } label: {
-                                    Text("Ablehnen").font(JKFont.medium(15)).frame(maxWidth: .infinity).padding(.vertical, 12)
+                                    Text("Ablehnen").font(JKFont.medium(15)).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 12).frame(maxWidth: .infinity).padding(.vertical, 12)
                                         .background(Color.jkSurface2, in: Capsule())
                                 }
                                 .buttonStyle(.plain)
                                 Button { decide(e, .freigegeben) } label: {
-                                    Text("Freigeben").font(JKFont.semibold(15)).foregroundStyle(.white).frame(maxWidth: .infinity)
+                                    Text("Freigeben").font(JKFont.semibold(15)).lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 12).foregroundStyle(.white).frame(maxWidth: .infinity)
                                         .padding(.vertical, 12).background(Color(hex: 0x1C74B3), in: Capsule())
                                 }
                                 .buttonStyle(.plain)
@@ -374,6 +374,8 @@ struct OvertimeRequestsView: View {
             }
             await load()
             if let failure { error = failure }
+            // Der nächste Antrag rückt nach oben: kurz sperren, damit ein Doppeltipp ihn nicht mit entscheidet
+            try? await Task.sleep(for: .milliseconds(700))
         }
     }
 }

@@ -295,7 +295,7 @@ final class DemoStore {
     // MARK: Überstunden (erfunden, gleiche Regeln wie auf dem Server)
 
     lazy var overtimeEntries: [OvertimeEntry] = {
-        func entry(_ user: String, _ kind: OvertimeKind, _ dayOffset: Int, _ minutes: Int, _ status: OvertimeStatus,
+        @MainActor func entry(_ user: String, _ kind: OvertimeKind, _ dayOffset: Int, _ minutes: Int, _ status: OvertimeStatus,
                    customer: String? = nil, nr: Int? = nil, note: String? = nil, by: String? = nil, reason: String? = nil) -> OvertimeEntry {
             let day = Calendar.current.date(byAdding: .day, value: dayOffset, to: Date()) ?? Date()
             return OvertimeEntry(id: UUID().uuidString, userId: user, userName: userName(user), kind: kind, date: ISODate.day(day),
