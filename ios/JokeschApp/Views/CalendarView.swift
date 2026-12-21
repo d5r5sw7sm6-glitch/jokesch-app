@@ -9,7 +9,7 @@ enum CalendarMode: String, CaseIterable, Identifiable {
         case .liste: "Liste"
         case .woche: "Woche"
         case .monat: "Monat"
-        case .plantafel: "Plantafel"
+        case .plantafel: "Übersicht"
         }
     }
 }
