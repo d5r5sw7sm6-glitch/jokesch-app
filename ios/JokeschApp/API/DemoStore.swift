@@ -69,13 +69,13 @@ final class DemoStore {
         messages = [
             msg("chat-global", "u-max", "Moin zusammen! Der Transporter ist ab 8 Uhr beladen.", 300),
             msg("chat-global", "u-lena", "Danke! Ich nehme die Kabeltrommeln mit.", 290),
-            msg("chat-global", "u-me", "Denkt an die Weihnachtsfeier am Freitag, 18 Uhr. 🎄", 60),
+            msg("chat-global", "u-me", "Denkt an die Weihnachtsfeier übermorgen, 18 Uhr. 🎄", 60),
             msg("chat-global", "u-tim", "Bin dabei! Soll ich Getränke mitbringen?", 15),
             msg("chat-p1", "u-max", "Die Basalte-Taster sind geliefert, Farbe Champagner.", 180),
             msg("chat-p1", "u-lena", "Ich habe Fotos vom Verteilerkasten in den Ordner Fotos gelegt.", 120),
             msg("chat-p1", "u-me", "Super, dann programmieren wir morgen die Szenen.", 30),
             msg("chat-p2", "u-tim", "Leinwand hängt. Beamer muss noch kalibriert werden.", 240),
-            msg("chat-p2", "u-max", "Kalibrierung mache ich Donnerstag.", 200),
+            msg("chat-p2", "u-max", "Kalibrierung mache ich übermorgen.", 200),
             msg("chat-p3", "u-sara", "Die Praxis möchte die Öffnungszeiten auf Screen 2.", 500),
         ]
         // Ausgangslage der Demo: Firmen-Chat und Heimkino-Chat haben ungelesene Nachrichten

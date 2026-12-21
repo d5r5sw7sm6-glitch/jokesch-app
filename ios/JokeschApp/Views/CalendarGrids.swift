@@ -148,7 +148,7 @@ struct TimelineGrid: View {
                 ForEach(Array(days.enumerated()), id: \.offset) { i, _ in
                     VStack(spacing: 2) {
                         ForEach(perDay[i].prefix(3)) { e in
-                            Text(e.title)
+                            Text(e.boardPerson.map { "\($0): \(e.boardTitle)" } ?? e.title)
                                 .font(JKFont.medium(compact ? 10 : 11))
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -253,7 +253,7 @@ private struct EventBlock: View {
         HStack(spacing: 0) {
             Rectangle().fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
-                Text(event.title)
+                Text(event.boardTitle)
                     .font(JKFont.medium(compact ? 10 : 12))
                     .foregroundStyle(Color.jkText)
                     .lineLimit(end.timeIntervalSince(start) >= 3600 ? 3 : 1)
@@ -261,6 +261,12 @@ private struct EventBlock: View {
                     Text("\(JKDate.time(start))–\(JKDate.time(end))")
                         .font(JKFont.light(compact ? 9 : 10))
                         .foregroundStyle(Color.jkMuted)
+                        .lineLimit(1)
+                }
+                if let person = event.boardPerson, end.timeIntervalSince(start) >= 5400 {
+                    Text(person)
+                        .font(JKFont.light(compact ? 9 : 10))
+                        .foregroundStyle(Color.jkBlue)
                         .lineLimit(1)
                 }
             }
@@ -367,7 +373,7 @@ struct MonthGrid: View {
                     .background(Circle().fill(today ? Color.jkBlue : Color.clear))
                 if showTitles {
                     ForEach(dayEvents.prefix(3)) { e in
-                        Text(e.title)
+                        Text(e.boardTitle)
                             .font(JKFont.light(10))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
