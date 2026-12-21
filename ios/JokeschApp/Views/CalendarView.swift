@@ -581,7 +581,7 @@ struct EventFormView: View {
                                 Text(customer.name).font(JKFont.medium(16))
                                 if let firma = customer.firma { Text(firma).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
                                 if let address = customer.address { Text(address).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
-                                Text("Kd.-Nr. \(customer.kundnr)").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                                Text(verbatim: "Kd.-Nr. \(String(customer.kundnr))").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                             }
                             Spacer()
                             Button("Ändern") { pickingCustomer = true }.font(JKFont.medium(14))
@@ -699,7 +699,7 @@ struct HiwCustomerPicker: View {
                             HStack {
                                 Text(c.name).font(JKFont.medium(16)).foregroundStyle(Color.jkText)
                                 Spacer()
-                                Text("\(c.kundnr)").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                                Text(verbatim: String(c.kundnr)).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                             }
                             if let firma = c.firma { Text(firma).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
                             if let address = c.address { Text(address).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
