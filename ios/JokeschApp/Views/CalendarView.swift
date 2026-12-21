@@ -30,6 +30,9 @@ struct CalendarView: View {
     @State private var deleting: CalendarEvent?
     @State private var loaded = false
     @State private var loading = false
+    /// Wochenansicht wie ein Foto vergrößert
+    @State private var weekZoomed = false
+    @State private var weekZoomReset = 0
 
     private let cal = Calendar.jk
 
@@ -95,7 +98,7 @@ struct CalendarView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .simultaneousGesture(swipe(wide: wide), including: mode == .liste ? .subviews : .all)
+                .simultaneousGesture(swipe(wide: wide), including: (mode == .liste || (mode == .woche && weekZoomed)) ? .subviews : .all)
             }
             .jkScreen()
             .navigationTitle("Kalender")
@@ -160,10 +163,32 @@ struct CalendarView: View {
         case .liste:
             list
         case .woche:
-            TimelineGrid(days: weekDays(wide: wide), events: events, hourHeight: hourHeight, dense: dense,
-                         onSelect: select) { start in
-                draft = NewDraft(start: start)
+            // mit zwei Fingern wie ein Foto vergrößern, gezoomt mit einem Finger verschieben
+            ZoomContainer(isZoomed: $weekZoomed, resetToken: weekZoomReset) {
+                TimelineGrid(days: weekDays(wide: wide), events: events, hourHeight: hourHeight, dense: dense,
+                             onSelect: select) { start in
+                    draft = NewDraft(start: start)
+                }
             }
+            .overlay(alignment: .topTrailing) {
+                if weekZoomed {
+                    Button {
+                        weekZoomReset += 1
+                    } label: {
+                        Label("Normalgröße", systemImage: "minus.magnifyingglass")
+                            .font(JKFont.medium(13))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .foregroundStyle(Color.jkText)
+                    .padding(8)
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: weekZoomed)
+            // andere Woche oder Ansicht: wieder normal groß
+            .onChange(of: anchor) { _, _ in weekZoomReset += 1 }
+            .onDisappear { weekZoomed = false }
         case .monat:
             let grid = MonthGrid(anchor: anchor, events: events, showTitles: wide) { anchor = $0 }
             if wide {
