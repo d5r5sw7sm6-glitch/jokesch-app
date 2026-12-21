@@ -12,7 +12,17 @@ process.umask(0o000);
 
 const config = loadConfig();
 const db = createDb(config.DATABASE_URL);
-await migrate(db);
+// Nach einem Neustart der VM ist die Datenbank evtl. noch nicht bereit: bis zu 2 Minuten warten statt abzustürzen
+for (let attempt = 1; ; attempt++) {
+  try {
+    await migrate(db);
+    break;
+  } catch (e) {
+    if (attempt >= 60) throw e;
+    console.error(`Datenbank noch nicht bereit (Versuch ${attempt}): ${(e as Error).message}`);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
 if (await ensureAdmin(db, config.ADMIN_USERNAME, config.ADMIN_PASSWORD)) {
   console.log(`Admin "${config.ADMIN_USERNAME}" angelegt. Bitte das Passwort nach der ersten Anmeldung ändern.`);
 }
