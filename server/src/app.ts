@@ -9,6 +9,7 @@ import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
 import { customerRoutes } from "./routes/customers.js";
+import { overtimeRoutes } from "./routes/overtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { userRoutes } from "./routes/users.js";
@@ -64,6 +65,7 @@ export function buildApp(opts: {
       });
       chatRoutes(secured, opts.db, { maxUploadBytes });
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null));
+      overtimeRoutes(secured, opts.db);
       hiwRoutes(secured, opts.hiw ?? null);
     });
   }, { prefix: "/api" });

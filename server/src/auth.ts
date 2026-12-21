@@ -12,6 +12,8 @@ export interface AppUser {
   email: string | null;
   role: Role;
   active: boolean;
+  /** Darf Überstunden anderer Mitarbeiter freigeben (Admins dürfen es immer) */
+  canApproveOvertime: boolean;
 }
 
 declare module "fastify" {
@@ -21,7 +23,7 @@ declare module "fastify" {
   }
 }
 
-export const userColumns = `id, username, display_name AS "displayName", email, role, active`;
+export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_approve_overtime AS "canApproveOvertime"`;
 
 const SESSION_DAYS = 90;
 
