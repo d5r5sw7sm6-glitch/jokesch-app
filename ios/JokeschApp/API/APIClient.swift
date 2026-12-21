@@ -26,6 +26,8 @@ final class APIClient {
     init(auth: AuthStore) { self.auth = auth }
 
     private var demo: DemoStore? { auth.isDemo ? DemoStore.shared : nil }
+    /// Demo-Modus ohne Server (Texte in der Oberfläche passen sich an)
+    var isDemo: Bool { auth.isDemo }
 
     func me() async throws -> AppUser {
         if let demo { return demo.me }
