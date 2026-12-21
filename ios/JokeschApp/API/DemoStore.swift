@@ -169,7 +169,7 @@ final class DemoStore {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
         let expires = s.expiresInDays.map { ISO8601DateFormatter().string(from: Date().addingTimeInterval(Double($0) * 86400)) }
         let share = ProjectShare(id: UUID().uuidString, token: token, folder: s.folder, expiresAt: expires, createdAt: now(),
-                                 hasPassword: !(s.password ?? "").isEmpty, url: "https://app.jokesch.de/s/\(token)")
+                                 hasPassword: !(s.password ?? "").isEmpty, url: "https://app.jokesch.net/s/\(token)")
         shares[projectId, default: []].insert(share, at: 0)
         return share
     }

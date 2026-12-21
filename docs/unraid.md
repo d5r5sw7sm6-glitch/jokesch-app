@@ -17,7 +17,7 @@ Container (Standard) oder eure vorhandene (siehe unten).
 5. Im Compose Manager einen Stack auf diesen Ordner anlegen und starten.
    Alternativ per Terminal: `docker compose up -d --build`.
 6. Den Server (Standard: Port 8090) über euren Reverse Proxy mit HTTPS erreichbar machen,
-   z. B. `https://app.jokesch.de`. Diese Adresse kommt in `ios/Config.xcconfig` als
+   z. B. `https://app.jokesch.net`. Diese Adresse kommt in `ios/Config.xcconfig` als
    `APP_SERVER_URL` und in `.env` als `PUBLIC_URL` (für Kunden-Links).
 7. In der App mit dem Admin anmelden, unter *Mehr → Passwort ändern* ein eigenes Passwort setzen
    und unter *Mehr → Mitarbeiter und Rollen* die Konten der Mitarbeiter anlegen.

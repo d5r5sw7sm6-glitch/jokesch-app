@@ -1,4 +1,4 @@
 // Kopieren nach Config.xcconfig und anpassen.
 // Achtung: In .xcconfig startet "//" einen Kommentar, daher https:/$()/ schreiben.
-APP_SERVER_URL = https:/$()/app.jokesch.de
+APP_SERVER_URL = https:/$()/app.jokesch.net
 DEVELOPMENT_TEAM = 2DAZJ2Z5A5
