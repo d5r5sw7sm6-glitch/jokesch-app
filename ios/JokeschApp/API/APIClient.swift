@@ -5,11 +5,15 @@ import Observation
 enum APIError: LocalizedError {
     case notSignedIn
     case http(Int, String)
+    /// Server nicht erreichbar. `reading`: es sollte nur etwas angezeigt werden.
+    case offline(reading: Bool)
 
     var errorDescription: String? {
         switch self {
         case .notSignedIn: "Bitte neu anmelden."
         case .http(_, let message): message
+        case .offline(true): "Keine Verbindung zum Server. Dieser Inhalt ist noch nicht auf dem iPhone gespeichert."
+        case .offline(false): "Keine Verbindung zum Server. Offline kannst du nur ansehen, aber nichts ändern oder hochladen."
         }
     }
 }
@@ -22,6 +26,14 @@ final class APIClient {
     /// Summe ungelesener Chat-Nachrichten, für die Markierung am Chat-Tab
     private(set) var unreadTotal = 0
     @ObservationIgnored private let base = AppConfig.serverURL.appending(path: "api")
+
+    /// Server gerade nicht erreichbar: die App zeigt den zuletzt gespeicherten Stand.
+    private(set) var isOffline = false
+    /// Letzte erfolgreiche Verbindung zum Server (für den Hinweis „Stand von …“)
+    private(set) var lastOnline = UserDefaults.standard.object(forKey: "offline.letzteVerbindung") as? Date
+    @ObservationIgnored private let cache = OfflineCache.shared
+    @ObservationIgnored private var offlineDetectedAt: Date?
+    @ObservationIgnored private var lastPrefetch: Date?
 
     init(auth: AuthStore) { self.auth = auth }
 
@@ -276,6 +288,60 @@ final class APIClient {
         let _: OK = try await send("DELETE", "projects/\(projectId)/shares/\(shareId)")
     }
 
+    // MARK: Offline
+
+    /// Wichtige Inhalte vorab laden, damit sie auch ohne Internet da sind:
+    /// Projekte, Kunden, Chats und Termine von 30 Tagen zurück bis 4 Monate voraus.
+    func prefetchForOffline() async {
+        guard !isDemo else { return }
+        if let lastPrefetch, Date().timeIntervalSince(lastPrefetch) < 600 { return }
+        lastPrefetch = Date()
+        _ = try? await projects()
+        _ = try? await customers()
+        _ = try? await chats()
+        let now = Date()
+        _ = try? await events(from: now.addingTimeInterval(-30 * 86_400), to: now.addingTimeInterval(120 * 86_400))
+        await cache.trim()
+    }
+
+    private func wentOnline() {
+        offlineDetectedAt = nil
+        if isOffline { isOffline = false }
+        let now = Date()
+        lastOnline = now
+        UserDefaults.standard.set(now, forKey: "offline.letzteVerbindung")
+    }
+
+    private func wentOffline() {
+        offlineDetectedAt = Date()
+        if !isOffline { isOffline = true }
+    }
+
+    /// Kein Netz, Server aus oder Zwischenstation (Router/Caddy) meldet, dass der App-Server fehlt
+    nonisolated private static func isConnectionProblem(_ error: Error) -> Bool {
+        if case APIError.http(let status, _) = error { return [502, 503, 504].contains(status) }
+        guard let e = error as? URLError else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
+                .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed, .callIsActive,
+                .secureConnectionFailed, .cannotLoadFromNetwork].contains(e.code)
+    }
+
+    /// Termine liegen als eine gemeinsame Liste im Speicher, alles andere pro Anfrage.
+    private func cachedRead(_ path: String, _ query: [String: String]) async -> Data? {
+        if path == "calendar/events", let from = query["from"].flatMap(ISODate.parse), let to = query["to"].flatMap(ISODate.parse) {
+            return await cache.events(from: from, to: to)
+        }
+        return await cache.load(OfflineCache.key(path, query))
+    }
+
+    private func storeRead(_ data: Data, _ path: String, _ query: [String: String]) async {
+        if path == "calendar/events", let from = query["from"].flatMap(ISODate.parse), let to = query["to"].flatMap(ISODate.parse) {
+            await cache.mergeEvents(data, from: from, to: to)
+        } else {
+            await cache.store(data, for: OfflineCache.key(path, query))
+        }
+    }
+
     private struct ErrorBody: Decodable { let error: String }
     private struct Empty: Encodable {}
     private struct OK: Decodable {}
@@ -291,8 +357,15 @@ final class APIClient {
     }
 
     /// Anfrage mit Sitzungs-Token; liefert die rohe Antwort (z. B. Dateiinhalt).
+    /// Antworten zum Ansehen (GET) werden gespeichert und ohne Verbindung von dort geliefert.
     private func raw(_ method: String, _ path: String, query: [String: String] = [:],
                      json: Data? = nil, body: Data? = nil) async throws -> Data {
+        let isRead = method == "GET"
+        // Gerade erst festgestellt, dass der Server fehlt: gespeicherten Stand sofort zeigen statt erneut zu warten
+        if isRead, let offlineDetectedAt, Date().timeIntervalSince(offlineDetectedAt) < 30,
+           let cached = await cachedRead(path, query) {
+            return cached
+        }
         var url = base.appending(path: path)
         if !query.isEmpty { url.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) }) }
         var req = URLRequest(url: url)
@@ -305,10 +378,23 @@ final class APIClient {
             req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             req.httpBody = body
         }
-        let (data, response) = try await URLSession.shared.data(for: req)
-        if (response as? HTTPURLResponse)?.statusCode == 401 { auth.signOut() }
-        try Self.check(data, response)
-        return data
+        if isRead { req.timeoutInterval = 20 }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            if (response as? HTTPURLResponse)?.statusCode == 401 { auth.signOut() }
+            try Self.check(data, response)
+            wentOnline()
+            if isRead { await storeRead(data, path, query) }
+            return data
+        } catch {
+            guard Self.isConnectionProblem(error) else {
+                if error is APIError { wentOnline() }
+                throw error
+            }
+            wentOffline()
+            if isRead, let cached = await cachedRead(path, query) { return cached }
+            throw APIError.offline(reading: isRead)
+        }
     }
 
     nonisolated private static func check(_ data: Data, _ response: URLResponse) throws {
