@@ -36,7 +36,7 @@ async function insertContacts(c: { query: Db["query"] }, projectId: string, cont
 }
 
 /** Projekte, die dieser Mitarbeiter sehen darf. */
-function visibleWhere(user: AppUser, param: string) {
+export function visibleWhere(user: AppUser, param: string) {
   return user.role === "admin"
     ? `(${param}::uuid IS NOT NULL)`
     : `(p.all_members OR p.created_by = ${param}

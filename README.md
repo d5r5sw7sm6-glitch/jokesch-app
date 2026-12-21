@@ -23,7 +23,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Kunden-Links auf einen Projektordner, optional mit Passwort und Ablaufdatum, öffentliche Seite unter `/s/<token>`
 - Mitglieder legt nur der Admin fest
 - Gemeinsamer Google-Kalender (derselbe wie der HIW-Sync): Termine ansehen, anlegen, ändern, löschen, siehe [docs/google-kalender.md](docs/google-kalender.md)
-- Chat und Standort laufen in der App vorerst im Demo-Modus (Server-Teil folgt)
+- Chat (Firmen-Chat und Projekt-Chats, Fotos, Dateien, Reaktionen, Standort) läuft über den Server; Push-Benachrichtigungen folgen
 
 ## Server lokal starten
 
@@ -58,6 +58,11 @@ TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 | DELETE | `/projects/:id/files?path=…` | Admin, Projektleiter |
 | GET / POST | `/projects/:id/shares` (`folder`, `password`, `expiresInDays`) | Admin, Projektleiter |
 | DELETE | `/projects/:id/shares/:shareId` | Admin, Projektleiter |
+| GET | `/chats` (mit `lastMessage`, `unreadCount`), `/projects/:id/chat` | sichtbare Chats |
+| GET / POST | `/chats/:id/messages` (`body`, `attachmentIds`, `location`) | Chat-Mitglieder |
+| POST | `/chats/:id/attachments?name=a.jpg` (Rohdaten), danach mit der Nachricht senden | Chat-Mitglieder |
+| GET | `/chats/:id/attachments/:attachmentId` | Chat-Mitglieder |
+| POST | `/chats/:id/messages/:messageId/reactions` (`emoji`, an/aus), `/chats/:id/read` | Chat-Mitglieder |
 
 ## App bauen (iPhone und iPad)
 

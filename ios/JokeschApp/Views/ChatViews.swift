@@ -179,7 +179,7 @@ struct ChatView: View {
         .onChange(of: api.unreadTotal) {
             Task {
                 if let fresh = try? await api.messages(in: chat.id), fresh.count != messages.count {
-                    messages = fresh
+                    messages = merged(fresh)
                     await api.markRead(chat.id)
                 }
             }
@@ -187,6 +187,19 @@ struct ChatView: View {
         .task {
             do { messages = try await api.messages(in: chat.id) } catch { self.error = error.localizedDescription }
             await api.markRead(chat.id)
+            // Echter Server: solange der Chat offen ist, alle paar Sekunden neue Nachrichten und Reaktionen holen
+            guard !api.isDemo else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, let fresh = try? await api.messages(in: chat.id) else { continue }
+                let updated = merged(fresh)
+                guard updated != messages else { continue }
+                let known = Set(messages.map(\.id))
+                let newFromOthers = updated.contains { !known.contains($0.id) && $0.userId != auth.user?.id }
+                messages = updated
+                error = nil
+                if newFromOthers { await api.markRead(chat.id) }
+            }
         }
     }
 
@@ -257,6 +270,19 @@ struct ChatView: View {
         .background(Color.jkBackground2)
     }
 
+    /// Übernimmt bereits geladene Anhang-Inhalte, damit unveränderte Nachrichten gleich bleiben.
+    private func merged(_ fresh: [ChatMessage]) -> [ChatMessage] {
+        let old = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return fresh.map { m in
+            guard let prev = old[m.id] else { return m }
+            var m = m
+            for i in m.attachments.indices {
+                m.attachments[i].data = prev.attachments.first { $0.id == m.attachments[i].id }?.data
+            }
+            return m
+        }
+    }
+
     private func addPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
@@ -284,15 +310,18 @@ struct ChatView: View {
 
     /// Öffnet einen Anhang in der Vorschau (Bilder, PDFs, Office-Dateien).
     private func open(_ a: ChatAttachment) {
-        // Eigener Ordner pro Anhang, damit die Vorschau den echten Dateinamen zeigt
-        let dir = FileManager.default.temporaryDirectory.appending(path: a.id)
-        let url = dir.appending(path: a.fileName)
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try a.data.write(to: url, options: .atomic)
-            preview = url
-        } catch {
-            self.error = error.localizedDescription
+        Task {
+            // Eigener Ordner pro Anhang, damit die Vorschau den echten Dateinamen zeigt
+            let dir = FileManager.default.temporaryDirectory.appending(path: a.id)
+            let url = dir.appending(path: a.fileName)
+            do {
+                let data = try await api.attachmentData(a, in: chat.id)
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                preview = url
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -328,7 +357,7 @@ struct AttachmentChip: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
-                if attachment.kind == .image, let image = UIImage(data: attachment.data) {
+                if attachment.kind == .image, let data = attachment.data, let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     VStack(spacing: 4) {
@@ -372,14 +401,10 @@ struct MessageBubble: View {
                         Text(message.userName).font(JKFont.medium(12)).foregroundStyle(Color.jkBlue)
                     }
                     ForEach(images) { a in
-                        if let image = UIImage(data: a.data) {
-                            Button { onOpen(a) } label: {
-                                Image(uiImage: image).resizable().scaledToFill()
-                                    .frame(maxWidth: 220, maxHeight: 220)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                            }
-                            .accessibilityLabel("Foto öffnen")
+                        Button { onOpen(a) } label: {
+                            ChatImage(attachment: a, chatId: message.chatId)
                         }
+                        .accessibilityLabel("Foto öffnen")
                     }
                     ForEach(files) { a in
                         Button { onOpen(a) } label: {
@@ -433,6 +458,67 @@ struct MessageBubble: View {
                 }
             }
             if !isMine { Spacer(minLength: 48) }
+        }
+    }
+}
+
+/// Foto in einer Nachricht; vom Server wird es erst beim Anzeigen geladen.
+struct ChatImage: View {
+    @Environment(APIClient.self) private var api
+    let attachment: ChatAttachment
+    let chatId: String
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(maxWidth: 220, maxHeight: 220)
+            } else {
+                ZStack {
+                    Color.black.opacity(0.2)
+                    if failed {
+                        Image(systemName: "photo").font(.system(size: 28)).foregroundStyle(Color.jkMuted)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(width: 220, height: 160)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .task(id: attachment.id) {
+            if image != nil { return }
+            if let data = try? await api.attachmentData(attachment, in: chatId), let img = UIImage(data: data) {
+                image = img
+            } else {
+                failed = true
+            }
+        }
+    }
+}
+
+/// Projekt-Chat aus der Projektansicht: holt erst den Chat des Projekts, dann wie gewohnt.
+struct ProjectChatView: View {
+    @Environment(APIClient.self) private var api
+    let project: Project
+    @State private var chat: ChatThread?
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            if let chat {
+                ChatView(chat: chat)
+            } else if let error {
+                ContentUnavailableView("Projekt-Chat", systemImage: "bubble.left.and.bubble.right", description: Text(error))
+                    .jkScreen()
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).jkScreen()
+            }
+        }
+        .task {
+            do { chat = try await api.chat(for: project) } catch { self.error = error.localizedDescription }
         }
     }
 }

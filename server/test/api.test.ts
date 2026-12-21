@@ -235,4 +235,76 @@ describe.skipIf(!url)("API", () => {
     const r = await db.query("SELECT kind, count(*)::int AS n FROM chats GROUP BY kind ORDER BY kind");
     expect(r.rows).toEqual([{ kind: "global", n: 1 }, { kind: "project", n: 1 }]);
   });
+  it("Chat: Nachrichten, Anhänge, Reaktionen, Standort und Ungelesen", async () => {
+    const customer = (await call("pl", "POST", "/customers", { name: "Villa B" })).json();
+    const max = await userId("max");
+    const p = (await call("chef", "POST", "/projects", { customerId: customer.id, name: "Kino", memberIds: [max] })).json();
+
+    // Firmen-Chat sehen alle, den Projekt-Chat nur Mitglieder
+    const evaChats = (await call("eva", "GET", "/chats")).json();
+    expect(evaChats.map((c: { title: string }) => c.title)).toEqual(["Firmen-Chat"]);
+    const maxChats = (await call("max", "GET", "/chats")).json();
+    expect(maxChats.map((c: { title: string }) => c.title)).toEqual(["Firmen-Chat", "Villa B – Kino"]);
+    const global = maxChats[0].id as string;
+    const projectChat = (await call("max", "GET", `/projects/${p.id}/chat`)).json();
+    expect(projectChat.title).toBe("Villa B – Kino");
+    expect((await call("eva", "GET", `/projects/${p.id}/chat`)).statusCode).toBe(404);
+    expect((await call("eva", "GET", `/chats/${projectChat.id}/messages`)).statusCode).toBe(404);
+    expect((await call("eva", "POST", `/chats/${projectChat.id}/messages`, { body: "Hallo" })).statusCode).toBe(404);
+
+    // Text senden, leere Nachricht ablehnen
+    expect((await call("max", "POST", `/chats/${global}/messages`, { body: "  " })).statusCode).toBe(400);
+    const m1 = await call("max", "POST", `/chats/${global}/messages`, { body: "Moin zusammen!" });
+    expect(m1.statusCode).toBe(201);
+    expect(m1.json()).toMatchObject({ body: "Moin zusammen!", userName: "MAX", attachments: [], reactions: {}, location: null });
+
+    // Ungelesen bei den anderen, nicht beim Absender
+    const unread = (u: string) =>
+      call(u, "GET", "/chats").then((r) => r.json().find((c: { id: string }) => c.id === global));
+    expect(await unread("eva")).toMatchObject({ unreadCount: 1, lastMessage: "Moin zusammen!" });
+    expect((await unread("max")).unreadCount).toBe(0);
+    expect((await call("eva", "POST", `/chats/${global}/read`)).statusCode).toBe(200);
+    expect((await unread("eva")).unreadCount).toBe(0);
+
+    // Anhang hochladen und mit der Nachricht senden
+    const upload = (user: string, chat: string, name: string, body: Buffer) =>
+      app.inject({
+        method: "POST",
+        url: `/api/chats/${chat}/attachments?name=${encodeURIComponent(name)}`,
+        headers: { authorization: `Bearer ${tokens[user]}`, "content-type": "application/octet-stream" },
+        payload: body,
+      });
+    const a = await upload("max", projectChat.id, "Leinwand.jpg", Buffer.from("bild"));
+    expect(a.statusCode).toBe(201);
+    expect(a.json()).toMatchObject({ kind: "image", fileName: "Leinwand.jpg", size: 4 });
+    expect((await upload("max", projectChat.id, "gross.bin", Buffer.alloc(2 * 1024 * 1024))).statusCode).toBe(413);
+    expect((await upload("eva", projectChat.id, "x.jpg", Buffer.from("x"))).statusCode).toBe(404);
+    // fremde Anhänge kann niemand anders versenden
+    expect((await call("chef", "POST", `/chats/${projectChat.id}/messages`, { attachmentIds: [a.json().id] })).statusCode).toBe(400);
+    const m2 = (await call("max", "POST", `/chats/${projectChat.id}/messages`, { attachmentIds: [a.json().id] })).json();
+    expect(m2.attachments).toEqual([{ id: a.json().id, kind: "image", fileName: "Leinwand.jpg", size: 4 }]);
+    const dl = await call("chef", "GET", `/chats/${projectChat.id}/attachments/${a.json().id}`);
+    expect(dl.statusCode).toBe(200);
+    expect(dl.headers["content-type"]).toBe("image/jpeg");
+    expect(dl.body).toBe("bild");
+    expect((await call("eva", "GET", `/chats/${projectChat.id}/attachments/${a.json().id}`)).statusCode).toBe(404);
+    const chefProject = (await call("chef", "GET", "/chats")).json().find((c: { id: string }) => c.id === projectChat.id);
+    expect(chefProject).toMatchObject({ lastMessage: "📷 Foto", unreadCount: 1 });
+
+    // Standort teilen
+    const loc = (await call("chef", "POST", `/chats/${global}/messages`, {
+      location: { latitude: 51.23, longitude: 6.77, address: "Musterstraße 1" },
+    })).json();
+    expect(loc.location).toEqual({ latitude: 51.23, longitude: 6.77, address: "Musterstraße 1" });
+    expect((await unread("eva")).lastMessage).toBe("📍 Standort");
+
+    // Reaktionen an- und abschalten
+    const react = (u: string) => call(u, "POST", `/chats/${global}/messages/${m1.json().id}/reactions`, { emoji: "👍" });
+    await react("eva");
+    expect((await react("chef")).json().reactions).toEqual({ "👍": ["EVA", "chef"] });
+    expect((await react("eva")).json().reactions).toEqual({ "👍": ["chef"] });
+
+    const list = (await call("eva", "GET", `/chats/${global}/messages`)).json();
+    expect(list.map((m: { body: string }) => m.body)).toEqual(["Moin zusammen!", ""]);
+  });
 });
