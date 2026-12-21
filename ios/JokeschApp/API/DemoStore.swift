@@ -157,6 +157,10 @@ final class DemoStore {
         demoFiles[key(projectId, dir), default: []].removeAll { $0.path == path }
         demoFiles[key(projectId, dir), default: []].append(f)
         fileData[key(projectId, path)] = data
+        // bearbeitetes Demo-Foto: in der Fotoreihe ersetzen
+        if let i = photos[projectId]?.firstIndex(where: { $0.id == path }), let old = photos[projectId]?[i] {
+            photos[projectId]?[i] = ProjectPhoto(id: old.id, data: data, uploadedBy: old.uploadedBy, createdAt: old.createdAt)
+        }
         return f
     }
 

@@ -140,6 +140,23 @@ describe.skipIf(!url)("API", () => {
     expect(up.statusCode).toBe(201);
     expect(up.json()).toMatchObject({ name: "Leinwand.jpg", path: "Fotos/Leinwand.jpg", size: 4 });
     expect((await put("max", "Fotos/Leinwand.jpg", Buffer.from("x"))).json().name).toBe("Leinwand (2).jpg");
+    // bearbeitetes Foto ersetzt mit ?replace=1 die vorhandene Datei statt „(3)“ anzulegen
+    const rep = await app.inject({
+      method: "PUT",
+      url: `/api/projects/${p.id}/files?path=${encodeURIComponent("Fotos/Leinwand (2).jpg")}&replace=1`,
+      headers: { authorization: `Bearer ${tokens.max}`, "content-type": "application/octet-stream" },
+      payload: Buffer.from("neu"),
+    });
+    expect(rep.statusCode).toBe(201);
+    expect(rep.json()).toMatchObject({ name: "Leinwand (2).jpg", size: 3 });
+    const repDl = await call("max", "GET", `/projects/${p.id}/files/content?path=${encodeURIComponent("Fotos/Leinwand (2).jpg")}`);
+    expect(repDl.body).toBe("neu");
+    expect((await app.inject({
+      method: "PUT",
+      url: `/api/projects/${p.id}/files?path=Fotos&replace=1`,
+      headers: { authorization: `Bearer ${tokens.max}`, "content-type": "application/octet-stream" },
+      payload: Buffer.from("x"),
+    })).statusCode).toBe(409);
     expect((await put("max", "../../boese.txt", Buffer.from("x"))).statusCode).toBe(400);
     expect((await put("max", "Fotos/gross.bin", Buffer.alloc(2 * 1024 * 1024))).statusCode).toBe(413);
     expect((await put("eva", "Fotos/x.jpg", Buffer.from("x"))).statusCode).toBe(404);
