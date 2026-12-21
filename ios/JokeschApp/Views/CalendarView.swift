@@ -1,15 +1,41 @@
 import SwiftUI
 
+/// Ansichten des Kalenders. Die zuletzt gewählte merkt sich die App.
+enum CalendarMode: String, CaseIterable, Identifiable {
+    case liste, woche, monat, plantafel
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .liste: "Liste"
+        case .woche: "Woche"
+        case .monat: "Monat"
+        case .plantafel: "Plantafel"
+        }
+    }
+}
+
 /// Gemeinsamer Firmenkalender. Die Termine kommen aus dem Google-Kalender, den auch HIW abgleicht:
 /// Was hier angelegt wird, landet nach wenigen Minuten auch in HIW (und umgekehrt).
 struct CalendarView: View {
     @Environment(APIClient.self) private var api
+    @AppStorage("kalender.ansicht") private var modeRaw = CalendarMode.woche.rawValue
+    @State private var anchor = Calendar.jk.startOfDay(for: Date())
     @State private var events: [CalendarEvent] = []
     @State private var error: String?
-    @State private var showNew = false
+    @State private var draft: NewDraft?
     @State private var editing: CalendarEvent?
+    @State private var showing: CalendarEvent?
     @State private var deleting: CalendarEvent?
     @State private var loaded = false
+    @State private var loading = false
+
+    private let cal = Calendar.jk
+
+    /// Neuer Termin, optional mit vorgegebener Uhrzeit (langes Drücken im Raster)
+    private struct NewDraft: Identifiable {
+        let id = UUID()
+        var start: Date?
+    }
 
     private struct Day: Identifiable {
         let day: Date
@@ -17,55 +43,58 @@ struct CalendarView: View {
         var id: Date { day }
     }
 
+    private var mode: CalendarMode {
+        get { CalendarMode(rawValue: modeRaw) ?? .woche }
+    }
+
     private var days: [Day] {
-        let cal = Calendar.current
-        return Dictionary(grouping: events) { cal.startOfDay(for: $0.start) }
+        Dictionary(grouping: events) { cal.startOfDay(for: $0.start) }
+            .filter { $0.key >= cal.addDays(-1, to: cal.startOfDay(for: Date())) }
             .map { Day(day: $0.key, events: $0.value.sorted { ($0.allDay ? 0 : 1, $0.start) < ($1.allDay ? 0 : 1, $1.start) }) }
             .sorted { $0.day < $1.day }
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                if let error {
-                    ContentUnavailableView("Kalender", systemImage: "calendar", description: Text(error))
-                        .listRowBackground(Color.clear)
-                }
-                ForEach(days) { group in
-                    Section {
-                        ForEach(group.events) { e in
-                            Button { if e.editable { editing = e } } label: { EventRow(event: e) }
-                                .buttonStyle(.plain)
-                                .swipeActions {
-                                    if e.editable {
-                                        Button("Löschen", role: .destructive) { deleting = e }
-                                            .tint(.red)
-                                    }
-                                }
-                        }
-                    } header: {
-                        Text(dayTitle(group.day)).font(JKFont.semibold(14)).foregroundStyle(Color.jkBlue)
+            GeometryReader { geo in
+                let wide = geo.size.width >= 700
+                VStack(spacing: 0) {
+                    Picker("Ansicht", selection: $modeRaw) {
+                        ForEach(CalendarMode.allCases) { Text($0.title).tag($0.rawValue) }
                     }
-                    .listRowBackground(Color.jkSurface)
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: 560)
+
+                    if mode != .liste { periodBar(wide: wide) }
+
+                    if let error, mode != .liste {
+                        ContentUnavailableView("Kalender", systemImage: "calendar", description: Text(error))
+                        Spacer(minLength: 0)
+                    } else {
+                        content(wide: wide, width: geo.size.width)
+                    }
                 }
+                .frame(maxWidth: .infinity)
+                .simultaneousGesture(swipe(wide: wide), including: mode == .liste ? .subviews : .all)
             }
-            .overlay {
-                if loaded && events.isEmpty && error == nil {
-                    ContentUnavailableView("Keine Termine", systemImage: "calendar",
-                                           description: Text("In den nächsten zwei Monaten steht nichts im Kalender."))
-                }
-            }
-            .jkReadableWidth()
             .jkScreen()
             .navigationTitle("Kalender")
+            .navigationBarTitleDisplayMode(.inline)
             .jkLogoToolbar()
             .toolbar {
-                if error == nil {
-                    Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Termin")
+                if mode != .liste {
+                    Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .accessibilityLabel("Aktualisieren")
+                        .disabled(loading)
+                }
+                if error == nil || mode != .liste {
+                    Button { draft = NewDraft() } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Termin")
                 }
             }
-            .sheet(isPresented: $showNew) {
-                EventFormView(event: nil) { input in
+            .sheet(item: $draft) { d in
+                EventFormView(event: nil, defaultStart: d.start) { input in
                     try await api.addEvent(input)
                     await load()
                 }
@@ -75,6 +104,12 @@ struct CalendarView: View {
                     try await api.updateEvent(e.id, input)
                     await load()
                 }
+            }
+            .sheet(item: $showing) { e in
+                EventDetailView(event: e,
+                                onEdit: e.editable ? { showing = nil; Task { try? await Task.sleep(for: .milliseconds(400)); editing = e } } : nil,
+                                onDelete: e.editable ? { showing = nil; deleting = e } : nil)
+                    .presentationDetents([.medium, .large])
             }
             .alert("Termin löschen?", isPresented: Binding(
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }
@@ -86,15 +121,215 @@ struct CalendarView: View {
                      : e.hiwNr != nil ? "„\(e.title)“ wird auch in Google Kalender und in HIW gelöscht."
                      : "„\(e.title)“ wird auch in Google Kalender gelöscht.")
             }
-            .task { await load() }
-            .refreshable { await load() }
+            .task(id: loadKey) { await load() }
         }
     }
 
-    private func load() async {
-        do { events = try await api.events(); error = nil } catch { self.error = error.localizedDescription }
-        loaded = true
+    // MARK: Ansichten
+
+    @ViewBuilder private func content(wide: Bool, width: CGFloat) -> some View {
+        switch mode {
+        case .liste:
+            list
+        case .woche:
+            let visible = weekDays(wide: wide)
+            if !wide {
+                WeekStrip(anchor: anchor, visible: visible, events: events) { anchor = $0 }
+            }
+            TimelineGrid(days: visible, events: events, onSelect: select) { start in
+                draft = NewDraft(start: start)
+            }
+        case .monat:
+            let grid = MonthGrid(anchor: anchor, events: events, showTitles: wide) { anchor = $0 }
+            if wide {
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView { grid.padding(.horizontal, 8) }
+                    Rectangle().fill(Color.jkLine).frame(width: 1)
+                    dayList.frame(width: min(360, width * 0.38))
+                }
+            } else {
+                ScrollView {
+                    grid.padding(.horizontal, 4)
+                    dayRows.padding(.horizontal, 16).padding(.top, 12)
+                }
+            }
+        case .plantafel:
+            BoardView(days: cal.days(from: cal.startOfWeek(anchor), count: 7), events: events,
+                      width: width, onSelect: select)
+        }
     }
+
+    private var list: some View {
+        List {
+            if let error {
+                ContentUnavailableView("Kalender", systemImage: "calendar", description: Text(error))
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(days) { group in
+                Section {
+                    ForEach(group.events) { e in
+                        EventRow(event: e)
+                            .onTapGesture { select(e) }
+                            .swipeActions {
+                                if e.editable {
+                                    Button("Löschen", role: .destructive) { deleting = e }
+                                        .tint(.red)
+                                }
+                            }
+                    }
+                } header: {
+                    Text(dayTitle(group.day)).font(JKFont.semibold(14)).foregroundStyle(Color.jkBlue)
+                }
+                .listRowBackground(Color.jkSurface)
+            }
+        }
+        .overlay {
+            if loaded && days.isEmpty && error == nil {
+                ContentUnavailableView("Keine Termine", systemImage: "calendar",
+                                       description: Text("In den nächsten zwei Monaten steht nichts im Kalender."))
+            }
+        }
+        .refreshable { await load() }
+        .jkReadableWidth()
+        .scrollContentBackground(.hidden)
+    }
+
+    /// Termine des gewählten Tags (Monatsansicht, iPad rechts)
+    private var dayList: some View {
+        ScrollView { dayRows.padding(16) }
+    }
+
+    private var dayRows: some View {
+        let dayEvents = events.on(anchor)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(dayTitle(anchor)).font(JKFont.semibold(15)).foregroundStyle(Color.jkBlue)
+            if dayEvents.isEmpty {
+                Text("Keine Termine").font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
+            }
+            ForEach(dayEvents) { e in
+                EventRow(event: e)
+                    .padding(10)
+                    .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 14))
+                    .onTapGesture { select(e) }
+            }
+            Button { draft = NewDraft(start: cal.date(bySettingHour: 9, minute: 0, second: 0, of: anchor)) } label: {
+                Label("Termin an diesem Tag", systemImage: "plus")
+                    .font(JKFont.medium(14))
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func periodBar(wide: Bool) -> some View {
+        HStack(spacing: 12) {
+            Button { step(-1, wide: wide) } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Zurück")
+            Text(periodTitle(wide: wide))
+                .font(JKFont.semibold(16))
+                .lineLimit(1).minimumScaleFactor(0.8)
+            Button { step(1, wide: wide) } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Weiter")
+            if loading { ProgressView().controlSize(.small) }
+            Spacer()
+            Button("Heute") { anchor = cal.startOfDay(for: Date()) }
+                .font(JKFont.medium(14))
+                .disabled(isTodayVisible(wide: wide))
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: Navigation
+
+    private func weekDays(wide: Bool) -> [Date] {
+        wide ? cal.days(from: cal.startOfWeek(anchor), count: 7) : cal.days(from: anchor, count: 3)
+    }
+
+    private func step(_ dir: Int, wide: Bool) {
+        switch mode {
+        case .liste: break
+        case .woche: anchor = cal.addDays(dir * (wide ? 7 : 3), to: anchor)
+        case .plantafel: anchor = cal.addDays(dir * 7, to: anchor)
+        case .monat:
+            let next = cal.date(byAdding: .month, value: dir, to: anchor) ?? anchor
+            anchor = cal.dateInterval(of: .month, for: next)?.start ?? next
+        }
+    }
+
+    private func swipe(wide: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { v in
+                let dx = v.translation.width, dy = v.translation.height
+                guard abs(dx) > 70, abs(dx) > abs(dy) * 1.8 else { return }
+                withAnimation(.easeOut(duration: 0.2)) { step(dx < 0 ? 1 : -1, wide: wide) }
+            }
+    }
+
+    private func isTodayVisible(wide: Bool) -> Bool {
+        let today = cal.startOfDay(for: Date())
+        switch mode {
+        case .liste: return true
+        case .woche: return weekDays(wide: wide).contains(today) && (wide || anchor == today)
+        case .plantafel: return cal.isDate(today, equalTo: anchor, toGranularity: .weekOfYear)
+        case .monat: return cal.isDate(today, inSameDayAs: anchor)
+        }
+    }
+
+    private func periodTitle(wide: Bool) -> String {
+        let de = JKDate.de
+        switch mode {
+        case .liste: return ""
+        case .monat:
+            return anchor.formatted(.dateTime.month(.wide).year().locale(de))
+        case .woche, .plantafel:
+            let shown = mode == .woche ? weekDays(wide: wide) : cal.days(from: cal.startOfWeek(anchor), count: 7)
+            let first = shown.first ?? anchor, last = shown.last ?? anchor
+            let kw = cal.component(.weekOfYear, from: first)
+            let from = first.formatted(.dateTime.day().month(.abbreviated).locale(de))
+            let to = last.formatted(.dateTime.day().month(.abbreviated).locale(de))
+            return "KW \(kw) · \(from) – \(to)"
+        }
+    }
+
+    // MARK: Laden
+
+    /// Geladener Zeitraum. Ändert er sich, lädt die Ansicht neu.
+    private var range: (from: Date, to: Date) {
+        switch mode {
+        case .liste:
+            let today = cal.startOfDay(for: Date())
+            return (cal.addDays(-1, to: today), cal.addDays(61, to: today))
+        case .woche, .plantafel:
+            let week = cal.startOfWeek(anchor)
+            return (cal.addDays(-7, to: week), cal.addDays(14, to: week))
+        case .monat:
+            let month = cal.dateInterval(of: .month, for: anchor)?.start ?? anchor
+            let gridStart = cal.startOfWeek(month)
+            return (gridStart, cal.addDays(42, to: gridStart))
+        }
+    }
+
+    private var loadKey: String {
+        let r = range
+        return "\(r.from.timeIntervalSince1970)-\(r.to.timeIntervalSince1970)"
+    }
+
+    private func load() async {
+        let r = range
+        loading = true
+        defer { loading = false; loaded = true }
+        do {
+            events = try await api.events(from: r.from, to: r.to)
+            error = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func select(_ e: CalendarEvent) { showing = e }
 
     private func delete(_ e: CalendarEvent) async {
         do {
@@ -104,10 +339,110 @@ struct CalendarView: View {
     }
 
     private func dayTitle(_ day: Date) -> String {
-        let cal = Calendar.current
         if cal.isDateInToday(day) { return "Heute" }
         if cal.isDateInTomorrow(day) { return "Morgen" }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "de_DE")))
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(JKDate.de))
+    }
+}
+
+/// Termin ansehen: Notiz mit antippbaren Telefonnummern, Bearbeiten und Löschen für Berechtigte.
+struct EventDetailView: View {
+    let event: CalendarEvent
+    var onEdit: (() -> Void)?
+    var onDelete: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    private var timeText: String {
+        let de = JKDate.de
+        let cal = Calendar.jk
+        if event.allDay {
+            let last = cal.addDays(-1, to: event.end)
+            let first = event.start.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(de))
+            return cal.isDate(last, inSameDayAs: event.start) || last < event.start
+                ? "\(first), ganztägig"
+                : "\(first) – \(last.formatted(.dateTime.day().month(.wide).locale(de))), ganztägig"
+        }
+        let day = event.start.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(de))
+        if cal.isDate(event.start, inSameDayAs: event.end) {
+            return "\(day), \(JKDate.time(event.start)) – \(JKDate.time(event.end)) Uhr"
+        }
+        return "\(day) \(JKDate.time(event.start)) – "
+            + event.end.formatted(.dateTime.day().month(.wide).locale(de)) + " \(JKDate.time(event.end)) Uhr"
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(event.title).font(JKFont.semibold(18))
+                        Text(timeText).font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
+                    }
+                    .padding(.vertical, 4)
+                    if let location = event.location, let url = MapLinks.url(for: location) {
+                        Link(destination: url) {
+                            Label(location, systemImage: "mappin.and.ellipse").font(JKFont.regular(15))
+                        }
+                    }
+                    ForEach(Array(MapLinks.find(in: event.description ?? "")
+                        .filter { $0.text != event.location }.enumerated()), id: \.offset) { _, m in
+                        Link(destination: m.url) {
+                            Label(m.text, systemImage: "map").font(JKFont.regular(15))
+                        }
+                    }
+                    if let project = event.projectName {
+                        Label(project, systemImage: "folder").font(JKFont.regular(15))
+                    }
+                    if !event.attendees.isEmpty {
+                        Label(event.attendees.joined(separator: ", "), systemImage: "person.2").font(JKFont.regular(15))
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+
+                let phones = PhoneLinks.find(in: event.description ?? "")
+                if !phones.isEmpty {
+                    Section("Anrufen") {
+                        ForEach(Array(phones.enumerated()), id: \.offset) { _, m in
+                            Link(destination: m.url) {
+                                Label(m.text, systemImage: "phone.fill").font(JKFont.medium(16))
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
+
+                if let notes = event.description, !notes.isEmpty {
+                    Section("Notiz") {
+                        Text(PhoneLinks.attributed(notes))
+                            .font(JKFont.light(14))
+                            .textSelection(.enabled)
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
+
+                Section {
+                    if let nr = event.hiwNr {
+                        Label("HIW-Termin \(nr)", systemImage: "link").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                    }
+                    if let by = event.createdBy {
+                        Label("Angelegt von \(by)", systemImage: "person").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                    }
+                    if let onDelete {
+                        Button("Termin löschen", role: .destructive) { onDelete() }
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+            }
+            .jkScreen()
+            .navigationTitle("Termin")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } }
+                if let onEdit {
+                    ToolbarItem(placement: .primaryAction) { Button("Bearbeiten") { onEdit() } }
+                }
+            }
+        }
     }
 }
 
@@ -129,8 +464,12 @@ struct EventRow: View {
             RoundedRectangle(cornerRadius: 2).fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.title).font(JKFont.medium(15))
-                if let location = event.location {
-                    Label(location, systemImage: "mappin.and.ellipse").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                if let location = event.location, let url = MapLinks.url(for: location) {
+                    Link(destination: url) {
+                        Label(location, systemImage: "mappin.and.ellipse").font(JKFont.light(13))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.jkMuted)
                 }
                 if let project = event.projectName {
                     Label(project, systemImage: "folder").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
@@ -140,6 +479,13 @@ struct EventRow: View {
                 }
                 if let by = event.createdBy, event.attendees.isEmpty {
                     Text("Angelegt von \(by)").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                }
+                if let phone = PhoneLinks.find(in: event.description ?? "").first {
+                    Link(destination: phone.url) {
+                        Label(phone.text, systemImage: "phone.fill").font(JKFont.medium(13))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.jkBlue)
                 }
             }
             Spacer(minLength: 0)
@@ -172,9 +518,13 @@ struct EventFormView: View {
     @State private var error: String?
     @State private var saving = false
 
-    init(event: CalendarEvent?, onSave: @escaping (EventInput) async throws -> Void) {
+    init(event: CalendarEvent?, defaultStart: Date? = nil, onSave: @escaping (EventInput) async throws -> Void) {
         self.event = event
         self.onSave = onSave
+        if event == nil, let defaultStart {
+            _start = State(initialValue: defaultStart)
+            _end = State(initialValue: defaultStart.addingTimeInterval(3600))
+        }
         if let e = event {
             _title = State(initialValue: e.title)
             _location = State(initialValue: e.location ?? "")
