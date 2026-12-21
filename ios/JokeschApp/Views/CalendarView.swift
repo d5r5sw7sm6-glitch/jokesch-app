@@ -39,6 +39,7 @@ struct CalendarView: View {
                                 .swipeActions {
                                     if e.editable {
                                         Button("Löschen", role: .destructive) { deleting = e }
+                                            .tint(.red)
                                     }
                                 }
                         }
@@ -75,16 +76,15 @@ struct CalendarView: View {
                     await load()
                 }
             }
-            .confirmationDialog("Termin löschen?", isPresented: Binding(
+            .alert("Termin löschen?", isPresented: Binding(
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-            ), titleVisibility: .visible) {
-                Button("Löschen", role: .destructive) {
-                    if let e = deleting { Task { await delete(e) } }
-                }
-            } message: {
-                Text(deleting?.hiwNr != nil
-                     ? "Der Termin wird auch in Google Kalender und in HIW gelöscht."
-                     : "Der Termin wird auch in Google Kalender gelöscht.")
+            ), presenting: deleting) { e in
+                Button("Abbrechen", role: .cancel) {}
+                Button("Löschen", role: .destructive) { Task { await delete(e) } }
+            } message: { e in
+                Text(api.isDemo ? "„\(e.title)“ wird aus dem Demo-Kalender entfernt."
+                     : e.hiwNr != nil ? "„\(e.title)“ wird auch in Google Kalender und in HIW gelöscht."
+                     : "„\(e.title)“ wird auch in Google Kalender gelöscht.")
             }
             .task { await load() }
             .refreshable { await load() }
@@ -119,12 +119,13 @@ struct EventRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if event.allDay {
                     Text("ganztägig").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                 } else {
                     Text(event.start, format: .dateTime.hour().minute()).font(JKFont.medium(14))
                     Text(event.end, format: .dateTime.hour().minute()).font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
                 }
             }
-            .frame(width: 60, alignment: .trailing)
+            .frame(width: 64, alignment: .trailing)
             RoundedRectangle(cornerRadius: 2).fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.title).font(JKFont.medium(15))
@@ -216,7 +217,7 @@ struct EventFormView: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
-            .navigationTitle(event == nil ? "Neuer Termin" : "Termin bearbeiten")
+            .navigationTitle(event == nil ? "Neuer Termin" : "Bearbeiten")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: start) { old, new in
                 // Ende mitschieben, damit die Dauer gleich bleibt
