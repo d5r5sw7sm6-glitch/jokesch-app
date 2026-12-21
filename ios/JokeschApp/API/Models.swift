@@ -267,7 +267,7 @@ enum ISODate {
     }
 }
 
-struct ChatThread: Identifiable, Hashable {
+struct ChatThread: Identifiable, Hashable, Decodable {
     let id: String
     let title: String
     let projectId: String?
@@ -275,20 +275,51 @@ struct ChatThread: Identifiable, Hashable {
     var lastDate: Date?
     /// Anzahl ungelesener Nachrichten anderer Personen
     var unreadCount: Int = 0
+
+    init(id: String, title: String, projectId: String?) {
+        self.id = id; self.title = title; self.projectId = projectId
+    }
+
+    private enum Keys: String, CodingKey { case id, title, projectId, lastMessage, lastDate, unreadCount }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        projectId = try c.decodeIfPresent(String.self, forKey: .projectId)
+        lastMessage = try c.decodeIfPresent(String.self, forKey: .lastMessage)
+        lastDate = try c.decodeIfPresent(String.self, forKey: .lastDate).flatMap(ISODate.parse)
+        unreadCount = try c.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0
+    }
 }
 
 /// Anhang einer Chat-Nachricht: Foto oder Datei.
-struct ChatAttachment: Identifiable, Hashable {
-    enum Kind: Hashable { case image, file }
+/// Vom Server kommen Anhänge ohne Inhalt (`data == nil`), er wird erst beim Anzeigen geladen.
+struct ChatAttachment: Identifiable, Hashable, Decodable {
+    enum Kind: String, Hashable, Decodable { case image, file }
     let id: String
     let kind: Kind
     let fileName: String
-    let data: Data
+    let size: Int
+    var data: Data?
 
-    var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file) }
+    init(id: String, kind: Kind, fileName: String, data: Data) {
+        self.id = id; self.kind = kind; self.fileName = fileName; self.size = data.count; self.data = data
+    }
+
+    private enum Keys: String, CodingKey { case id, kind, fileName, size }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = (try? c.decode(Kind.self, forKey: .kind)) ?? .file
+        fileName = try c.decode(String.self, forKey: .fileName)
+        size = try c.decodeIfPresent(Int.self, forKey: .size) ?? 0
+        data = nil
+    }
+
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 }
 
-struct ChatMessage: Identifiable, Hashable {
+struct ChatMessage: Identifiable, Hashable, Decodable {
     let id: String
     let chatId: String
     let userId: String
@@ -300,10 +331,41 @@ struct ChatMessage: Identifiable, Hashable {
     var reactions: [String: [String]] = [:]
     /// Geteilter Standort (optional)
     var location: ChatLocation? = nil
+
+    init(id: String, chatId: String, userId: String, userName: String, body: String, createdAt: Date,
+         attachments: [ChatAttachment] = [], reactions: [String: [String]] = [:], location: ChatLocation? = nil) {
+        self.id = id; self.chatId = chatId; self.userId = userId; self.userName = userName; self.body = body
+        self.createdAt = createdAt; self.attachments = attachments; self.reactions = reactions; self.location = location
+    }
+
+    private enum Keys: String, CodingKey { case id, chatId, userId, userName, body, createdAt, attachments, reactions, location }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        id = try c.decode(String.self, forKey: .id)
+        chatId = try c.decode(String.self, forKey: .chatId)
+        userId = try c.decode(String.self, forKey: .userId)
+        userName = try c.decode(String.self, forKey: .userName)
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        let created = try c.decode(String.self, forKey: .createdAt)
+        guard let d = ISODate.parse(created) else {
+            throw DecodingError.dataCorruptedError(forKey: .createdAt, in: c, debugDescription: "Ungültiges Datum")
+        }
+        createdAt = d
+        attachments = try c.decodeIfPresent([ChatAttachment].self, forKey: .attachments) ?? []
+        reactions = try c.decodeIfPresent([String: [String]].self, forKey: .reactions) ?? [:]
+        location = try c.decodeIfPresent(ChatLocation.self, forKey: .location)
+    }
+}
+
+/// Nachricht an den Server: Text, vorher hochgeladene Anhänge, Standort.
+struct NewChatMessage: Encodable {
+    let body: String
+    let attachmentIds: [String]
+    let location: ChatLocation?
 }
 
 /// Ein im Chat geteilter Standort.
-struct ChatLocation: Hashable {
+struct ChatLocation: Hashable, Codable {
     let latitude: Double
     let longitude: Double
     var address: String?

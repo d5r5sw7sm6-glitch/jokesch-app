@@ -15,7 +15,15 @@ struct MainTabView: View {
             MoreView()
                 .tabItem { Label("Mehr", systemImage: "ellipsis.circle") }
         }
-        .task { _ = try? await api.chats() }
+        .task {
+            // Markierung am Chat-Tab aktuell halten (Demo: einmal genügt)
+            _ = try? await api.chats()
+            guard !api.isDemo else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                _ = try? await api.chats()
+            }
+        }
     }
 }
 

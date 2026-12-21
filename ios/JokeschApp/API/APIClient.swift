@@ -99,24 +99,37 @@ final class APIClient {
         return try await send("PUT", "projects/\(projectId)/contacts", contacts)
     }
 
-    // MARK: Chat und Fotos – Chat im Demo-Modus mit Beispieldaten, auf dem Server folgt er in Phase 3.
+    // MARK: Chat (Firmen-Chat und ein Chat pro Projekt). Neue Nachrichten holt die App regelmäßig ab.
 
     func chats() async throws -> [ChatThread] {
         if let demo {
             unreadTotal = demo.unreadTotal
             return demo.visibleChats()
         }
-        throw APIError.http(501, "Chats folgen in Phase 3.")
+        let list: [ChatThread] = try await send("GET", "chats")
+        unreadTotal = list.reduce(0) { $0 + $1.unreadCount }
+        return list
+    }
+    /// Der Chat eines Projekts
+    func chat(for project: Project) async throws -> ChatThread {
+        if let demo {
+            return demo.chats.first { $0.projectId == project.id }
+                ?? ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)", projectId: project.id)
+        }
+        return try await send("GET", "projects/\(project.id)/chat")
     }
     func messages(in chatId: String) async throws -> [ChatMessage] {
         if let demo { return demo.messages.filter { $0.chatId == chatId }.sorted { $0.createdAt < $1.createdAt } }
-        throw APIError.http(501, "Chats folgen in Phase 3.")
+        return try await send("GET", "chats/\(chatId)/messages")
     }
     func markRead(_ chatId: String) async {
         if let demo {
             demo.markRead(chatId)
             unreadTotal = demo.unreadTotal
+            return
         }
+        do { let _: OK = try await send("POST", "chats/\(chatId)/read") } catch {}
+        _ = try? await chats()
     }
     func sendMessage(_ body: String, attachments: [ChatAttachment] = [], location: ChatLocation? = nil,
                      to chatId: String) async throws -> ChatMessage {
@@ -130,12 +143,38 @@ final class APIClient {
             }
             return sent
         }
-        throw APIError.http(501, "Chats folgen in Phase 3.")
+        // 1. Anhänge hochladen, 2. Nachricht mit deren IDs senden
+        var ids: [String] = []
+        for a in attachments {
+            guard let data = a.data else { continue }
+            let res = try await raw("POST", "chats/\(chatId)/attachments", query: ["name": a.fileName], body: data)
+            let uploaded = try JSONDecoder().decode(ChatAttachment.self, from: res)
+            attachmentCache[uploaded.id] = data
+            ids.append(uploaded.id)
+        }
+        var sent: ChatMessage = try await send("POST", "chats/\(chatId)/messages",
+                                               NewChatMessage(body: body, attachmentIds: ids, location: location))
+        for i in sent.attachments.indices { sent.attachments[i].data = attachmentCache[sent.attachments[i].id] }
+        return sent
     }
     func toggleReaction(_ emoji: String, on message: ChatMessage) async throws -> ChatMessage {
         if let demo { return demo.toggleReaction(emoji, on: message.id) ?? message }
-        throw APIError.http(501, "Chats folgen in Phase 3.")
+        return try await send("POST", "chats/\(message.chatId)/messages/\(message.id)/reactions", ["emoji": emoji])
     }
+
+    /// Bereits geladene Anhänge (Fotos/Dateien ändern sich nie)
+    @ObservationIgnored private var attachmentCache: [String: Data] = [:]
+
+    /// Inhalt eines Anhangs; vom Server nur einmal geladen.
+    func attachmentData(_ a: ChatAttachment, in chatId: String) async throws -> Data {
+        if let data = a.data ?? attachmentCache[a.id] { return data }
+        if demo != nil { return Data() }
+        let data = try await raw("GET", "chats/\(chatId)/attachments/\(a.id)")
+        if attachmentCache.count > 200 { attachmentCache.removeAll() }
+        attachmentCache[a.id] = data
+        return data
+    }
+
     // MARK: Kalender (gemeinsamer Google-Kalender, den auch HIW abgleicht)
 
     /// Termine ab gestern bis zwei Monate voraus.

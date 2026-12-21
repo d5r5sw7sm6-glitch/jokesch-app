@@ -80,14 +80,15 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   über ein Google-Dienstkonto, siehe [google-kalender.md](google-kalender.md). Auf Unraid noch
   nicht eingerichtet (braucht Schlüsseldatei und `GOOGLE_CALENDAR_ID`).
 
-**Nur im Demo-Modus (Server-Teil fehlt noch):**
-
-- Chat (Fotos/Dateien anhängen, Emojis, Reaktionen, Standort teilen, Ungelesen-Markierung,
-  Firmen-Chat immer oben). Tabellen `chats`/`messages` existieren bereits in der Datenbank.
+- **Chat** (Server + App): Firmen-Chat für alle, ein Chat pro Projekt (nur Projektmitglieder),
+  Fotos/Dateien anhängen, Emojis, Reaktionen, Standort teilen, Ungelesen-Markierung, Firmen-Chat
+  immer oben. Routen in `server/src/routes/chats.ts`, Tabellen aus `004_chat.sql`. Anhänge liegen
+  in der Datenbank (`chat_attachments`), nicht im Projektordner. Die App holt neue Nachrichten
+  per Abfrage (offener Chat alle 4 s, Tab-Markierung alle 20 s).
 
 **Noch nicht begonnen:**
 
-- Echtzeit-Chat über WebSocket und Push-Benachrichtigungen (APNs)
+- Push-Benachrichtigungen (APNs) für neue Chat-Nachrichten, später ggf. WebSocket statt Abfrage
 - Web-Version fürs Büro (`web/`, geplant als Phase 5)
 - HIW-Anbindung (vom Inhaber vorerst zurückgestellt)
 - Server-Betrieb auf Unraid (vom Inhaber auf später verschoben), danach Verteilung per TestFlight

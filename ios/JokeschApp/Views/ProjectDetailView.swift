@@ -34,8 +34,7 @@ struct ProjectDetailView: View {
 
             Section {
                 NavigationLink {
-                    ChatView(chat: ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)",
-                                              projectId: project.id))
+                    ProjectChatView(project: project)
                 } label: {
                     Label("Projekt-Chat", systemImage: "bubble.left.and.bubble.right")
                 }

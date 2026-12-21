@@ -5,6 +5,7 @@ import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
 import { calendarRoutes } from "./routes/calendar.js";
+import { chatRoutes } from "./routes/chats.js";
 import { customerRoutes } from "./routes/customers.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
@@ -53,6 +54,7 @@ export function buildApp(opts: {
         maxUploadBytes,
         publicUrl: opts.config.PUBLIC_URL,
       });
+      chatRoutes(secured, opts.db, { maxUploadBytes });
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null));
     });
   }, { prefix: "/api" });
