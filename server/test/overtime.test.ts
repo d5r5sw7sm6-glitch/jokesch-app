@@ -19,6 +19,7 @@ let app: ReturnType<typeof buildApp>;
 let root: string;
 let mails: Mail[];
 let mailError: Error | null;
+let mailFailures: number;
 
 const call = (user: string, method: string, p: string, payload?: unknown) =>
   app.inject({ method: method as "GET", url: `/api${p}`, headers: { authorization: `Bearer ${tokens[user]}` }, payload: payload as object });
@@ -38,9 +39,10 @@ describe.skipIf(!url)("Überstunden und Freizeit", () => {
     root = await mkdtemp(path.join(tmpdir(), "jokesch-"));
     mails = [];
     mailError = null;
+    mailFailures = 0;
     app = buildApp({
       db, storage: new Storage(root), config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: "https://app.example" },
-      mailer: { send: async (m) => { if (mailError) throw mailError; mails.push(m); } },
+      mailer: { send: async (m) => { if (mailError) { mailFailures++; throw mailError; } mails.push(m); } },
     });
     await ensureAdmin(db, "chef", "chef-passwort");
     tokens.chef = (await login("chef")).token;
@@ -194,6 +196,8 @@ describe.skipIf(!url)("Überstunden und Freizeit", () => {
     await add("eva", { date: "2026-12-18", minutes: 60 });
     mailError = new Error("Postfach weg");
     await add("max", { date: "2026-12-18", minutes: 60 });
+    // Der Versand läuft im Hintergrund: erst weiter, wenn er wirklich gescheitert ist
+    await vi.waitFor(() => expect(mailFailures).toBe(1));
     const test = await call("chef", "POST", "/overtime/mail-test", { userId: ids.eva });
     expect([test.statusCode, test.json().error]).toEqual([502, "Die E-Mail wurde nicht angenommen: Postfach weg"]);
     mailError = null;
