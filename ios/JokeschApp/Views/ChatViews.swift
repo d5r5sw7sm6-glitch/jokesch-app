@@ -70,7 +70,7 @@ struct ChatRow: View {
                 .fill(unread ? Color.jkBlue : .clear)
                 .frame(width: 4, height: 40)
             Image(systemName: chat.projectId == nil ? "person.3.fill" : "folder.fill")
-                .foregroundStyle(unread ? Color.jkText : Color.jkBlue)
+                .foregroundStyle(unread ? Color.white : Color.jkBlue)
                 .frame(width: 40, height: 40)
                 .background(unread ? Color.jkBlue : Color.jkBlue.opacity(0.15), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
@@ -95,7 +95,7 @@ struct ChatRow: View {
                     if unread {
                         Text("\(chat.unreadCount)")
                             .font(JKFont.semibold(12))
-                            .foregroundStyle(Color.jkText)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .frame(minWidth: 22, minHeight: 22)
                             .background(Color.jkBlue, in: Capsule())
@@ -257,7 +257,7 @@ struct ChatView: View {
                 .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
                 Button { Task { await send() } } label: {
                     Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color.jkText)
+                        .foregroundStyle(canSend ? Color.white : Color.jkMuted)
                         .frame(width: 40, height: 40)
                         .background(canSend ? Color.jkBlue : Color.jkSurface2, in: Circle())
                 }
@@ -415,19 +415,20 @@ struct MessageBubble: View {
                                     Text(a.sizeText).font(JKFont.light(11)).opacity(0.7)
                                 }
                             }
-                            .foregroundStyle(Color.jkText)
+                            .foregroundStyle(isMine ? Color.white : Color.jkText)
                             .padding(10)
-                            .background(Color.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+                            .background(Color.black.opacity(isMine ? 0.2 : 0.06), in: RoundedRectangle(cornerRadius: 12))
                         }
                     }
                     if let location = message.location {
                         LocationBubbleContent(location: location)
                     }
                     if !message.body.isEmpty {
-                        Text(message.body).font(JKFont.regular(15)).foregroundStyle(Color.jkText)
+                        // Eigene Nachrichten: weiße Schrift auf Blau (hell und dunkel gut lesbar)
+                        Text(message.body).font(JKFont.regular(15)).foregroundStyle(isMine ? Color.white : Color.jkText)
                     }
                     Text(message.createdAt, format: .dateTime.hour().minute())
-                        .font(JKFont.light(11)).foregroundStyle(isMine ? Color.jkText.opacity(0.7) : Color.jkMuted)
+                        .font(JKFont.light(11)).foregroundStyle(isMine ? Color.white.opacity(0.8) : Color.jkMuted)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

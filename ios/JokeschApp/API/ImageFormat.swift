@@ -29,6 +29,15 @@ enum ImageFormat {
         return ns.deletingPathExtension + "." + real
     }
 
+    /// Für die große Ansicht: Formate, mit denen die iOS-Vorschau nicht zurechtkommt (RAW/DNG),
+    /// als JPEG zeigen. Liefert Dateiname und Inhalt für die temporäre Datei.
+    static func forPreview(_ name: String, _ data: Data) -> (name: String, data: Data) {
+        let fixed = fixedName(name, for: data)
+        guard fileExtension(of: data) == "dng",
+              let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) else { return (fixed, data) }
+        return ((fixed as NSString).deletingPathExtension + ".jpg", jpeg)
+    }
+
     /// Foto für den Projektordner: JPEG und HEIC bleiben, alles andere (z. B. RAW) wird zu JPEG.
     static func forUpload(_ data: Data) -> (data: Data, ext: String) {
         let detected = fileExtension(of: data)

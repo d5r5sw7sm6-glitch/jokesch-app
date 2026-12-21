@@ -173,6 +173,8 @@ struct MoreView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(APIClient.self) private var api
     @State private var changePassword = false
+    /// Hell/Dunkel gilt nur für dieses Gerät
+    @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
 
     var body: some View {
         NavigationStack {
@@ -206,6 +208,19 @@ struct MoreView: View {
                         .listRowBackground(Color.jkSurface)
                     }
                 }
+                Section {
+                    Picker("Darstellung", selection: $appearance) {
+                        ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                } header: {
+                    Text("Darstellung").font(JKFont.semibold(14)).foregroundStyle(Color.jkBlue)
+                } footer: {
+                    Text("„Wie iPhone“ wechselt mit dem iPhone zwischen hell und dunkel. Die Schriftgröße folgt der Textgröße aus den iPhone-Einstellungen (Anzeige & Helligkeit › Textgröße).")
+                        .font(JKFont.light(13))
+                }
+                .listRowBackground(Color.jkSurface)
                 Section {
                     Button(auth.isDemo ? "Demo beenden" : "Abmelden", role: .destructive) { auth.signOut() }
                 }

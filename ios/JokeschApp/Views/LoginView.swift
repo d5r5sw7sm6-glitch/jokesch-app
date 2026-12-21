@@ -17,9 +17,11 @@ struct LoginView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Image("Logo")
+                        .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 240)
+                        .foregroundStyle(Color.jkText)
                         .accessibilityLabel("media@home Jokesch")
                         .padding(.top, 48)
                     Text("DIE\nTECHNIK\nEINRICHTER.")

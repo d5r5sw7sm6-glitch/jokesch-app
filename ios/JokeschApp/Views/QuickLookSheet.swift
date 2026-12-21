@@ -6,9 +6,10 @@ import SwiftUI
 /// statt dass iOS „In Dateien sichern“ anbietet.
 /// Zielpfad für eine bearbeitete Datei: Das Original bleibt, die Fassung mit Markierungen
 /// kommt daneben als „Name bearbeitet.jpg“ (der Server hängt bei Bedarf „(2)“ usw. an).
-func editedCopyPath(for serverPath: String) -> String {
+/// `ext`: Endung der bearbeiteten Datei, falls sie anders ist als das Original (RAW wird als JPEG gezeigt).
+func editedCopyPath(for serverPath: String, ext newExt: String? = nil) -> String {
     let ns = serverPath as NSString
-    let ext = ns.pathExtension
+    let ext = newExt.flatMap { $0.isEmpty ? nil : $0 } ?? ns.pathExtension
     let stem = (ns.lastPathComponent as NSString).deletingPathExtension
     let dir = ns.deletingLastPathComponent
     let name = ext.isEmpty ? "\(stem) bearbeitet" : "\(stem) bearbeitet.\(ext)"

@@ -26,9 +26,31 @@ struct JokeschApp: App {
                 .environment(auth)
                 .environment(api)
                 .environment(\.locale, Locale(identifier: "de_DE"))
-                .preferredColorScheme(.dark)
+                .modifier(AppearanceModifier())
                 .tint(.jkBlue)
                 .task { await auth.restore() }
+        }
+    }
+}
+
+/// Hell/Dunkel nach Mehr › Darstellung. Zusätzlich direkt am Fenster gesetzt, damit auch
+/// Blätter, Vorschauen und „Wie iPhone“ nach einem Wechsel sofort stimmen.
+struct AppearanceModifier: ViewModifier {
+    @AppStorage(Appearance.storageKey) private var raw = Appearance.system.rawValue
+
+    func body(content: Content) -> some View {
+        let appearance = Appearance(rawValue: raw) ?? .system
+        content
+            .preferredColorScheme(appearance.colorScheme)
+            .onAppear { apply(appearance) }
+            .onChange(of: raw) { _, _ in apply(Appearance(rawValue: raw) ?? .system) }
+    }
+
+    private func apply(_ appearance: Appearance) {
+        for scene in UIApplication.shared.connectedScenes {
+            for window in (scene as? UIWindowScene)?.windows ?? [] {
+                window.overrideUserInterfaceStyle = appearance.uiStyle
+            }
         }
     }
 }

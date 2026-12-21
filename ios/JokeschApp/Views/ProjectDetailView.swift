@@ -197,11 +197,11 @@ extension ProjectDetailView {
             var name = (p.id as NSString).lastPathComponent
             if (name as NSString).pathExtension.isEmpty { name += ".jpg" }
             // Vorschau braucht die zum Inhalt passende Endung (z. B. RAW, das als .heic hochgeladen wurde)
-            name = ImageFormat.fixedName(name, for: p.data)
+            let shown = ImageFormat.forPreview(name, p.data)
             let sub = dir.appending(path: "\(i)")
             try? FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
-            let url = sub.appending(path: name)
-            guard (try? p.data.write(to: url)) != nil else { continue }
+            let url = sub.appending(path: shown.name)
+            guard (try? shown.data.write(to: url)) != nil else { continue }
             if p.id == photo.id { start = urls.count }
             urls.append(url)
             paths[url] = p.id
@@ -214,7 +214,7 @@ extension ProjectDetailView {
     fileprivate func saveEditedPhoto(_ url: URL, to serverPath: String) async {
         do {
             let data = try Data(contentsOf: url)
-            let file = try await api.upload(data, to: project.id, path: editedCopyPath(for: serverPath))
+            let file = try await api.upload(data, to: project.id, path: editedCopyPath(for: serverPath, ext: url.pathExtension))
             photos.insert(ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date()), at: 0)
             photoError = "Bearbeitete Fassung gespeichert: \((file.path as NSString).lastPathComponent)"
         } catch {
