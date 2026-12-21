@@ -552,10 +552,14 @@ enum PhoneLinks {
     }
 
     /// Text mit antippbaren Nummern (öffnet die eingestellte Telefon-App, z. B. Placetel)
+    /// und Adressen (öffnen Google Maps)
     static func attributed(_ text: String) -> AttributedString {
         var result = AttributedString()
         var cursor = text.startIndex
-        for m in find(in: text) {
+        let all = (find(in: text) + MapLinks.find(in: text)).sorted { $0.range.lowerBound < $1.range.lowerBound }
+        var matches: [Match] = []
+        for m in all where matches.last.map({ $0.range.upperBound <= m.range.lowerBound }) ?? true { matches.append(m) }
+        for m in matches {
             result += AttributedString(String(text[cursor..<m.range.lowerBound]))
             var link = AttributedString(String(text[m.range]))
             link.link = m.url
@@ -565,5 +569,33 @@ enum PhoneLinks {
         }
         result += AttributedString(String(text[cursor...]))
         return result
+    }
+}
+
+// MARK: - Adressen → Google Maps
+
+enum MapLinks {
+    // z. B. „Königsallee 12, 40212 Düsseldorf“ oder „Am Wehrhahn 3a, 40211 Düsseldorf“
+    private static let pattern = try! NSRegularExpression(
+        pattern: #"[A-ZÄÖÜ][A-Za-zÄÖÜäöüß.\- ]{2,40}\s\d{1,4}\s?[a-zA-Z]?(?:\s?-\s?\d{1,4})?,\s*\d{5}\s+[A-ZÄÖÜ][A-Za-zÄÖÜäöüß.\- ]*[A-Za-zäöüß]"#)
+
+    /// Öffnet Google Maps (App, falls installiert, sonst im Browser)
+    static func url(for address: String) -> URL? {
+        var c = URLComponents(string: "https://www.google.com/maps/search/")
+        c?.queryItems = [URLQueryItem(name: "api", value: "1"), URLQueryItem(name: "query", value: address)]
+        return c?.url
+    }
+
+    static func find(in text: String) -> [PhoneLinks.Match] {
+        let ns = NSRange(text.startIndex..., in: text)
+        return pattern.matches(in: text, range: ns).compactMap { m in
+            guard let r = Range(m.range, in: text) else { return nil }
+            var raw = String(text[r]).trimmingCharacters(in: .whitespaces)
+            for suffix in [" Tel", " Telefon", " Mobil", " Handy"] where raw.hasSuffix(suffix) {
+                raw = String(raw.dropLast(suffix.count))
+            }
+            guard let url = url(for: raw) else { return nil }
+            return PhoneLinks.Match(range: r, text: raw, url: url)
+        }
     }
 }

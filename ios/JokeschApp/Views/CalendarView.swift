@@ -379,8 +379,16 @@ struct EventDetailView: View {
                         Text(timeText).font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                     }
                     .padding(.vertical, 4)
-                    if let location = event.location {
-                        Label(location, systemImage: "mappin.and.ellipse").font(JKFont.regular(15))
+                    if let location = event.location, let url = MapLinks.url(for: location) {
+                        Link(destination: url) {
+                            Label(location, systemImage: "mappin.and.ellipse").font(JKFont.regular(15))
+                        }
+                    }
+                    ForEach(Array(MapLinks.find(in: event.description ?? "")
+                        .filter { $0.text != event.location }.enumerated()), id: \.offset) { _, m in
+                        Link(destination: m.url) {
+                            Label(m.text, systemImage: "map").font(JKFont.regular(15))
+                        }
                     }
                     if let project = event.projectName {
                         Label(project, systemImage: "folder").font(JKFont.regular(15))
@@ -456,8 +464,12 @@ struct EventRow: View {
             RoundedRectangle(cornerRadius: 2).fill(Color.jkBlue).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.title).font(JKFont.medium(15))
-                if let location = event.location {
-                    Label(location, systemImage: "mappin.and.ellipse").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                if let location = event.location, let url = MapLinks.url(for: location) {
+                    Link(destination: url) {
+                        Label(location, systemImage: "mappin.and.ellipse").font(JKFont.light(13))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.jkMuted)
                 }
                 if let project = event.projectName {
                     Label(project, systemImage: "folder").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
