@@ -1,0 +1,172 @@
+# Übergabe für mitarbeitende Agenten
+
+Diese Datei fasst zusammen, was ein neuer Claude-Agent (oder Mensch) wissen muss, um an der
+Jokesch Firmen-App weiterzuarbeiten. Stand: 21.12.2026.
+
+> **Das Repository ist öffentlich.** Niemals Zugangsdaten, Passwörter, Tokens, echte
+> Kundennamen, private Server-Adressen oder Geräte-/Kontodaten committen. Demo-Daten sind
+> erfunden und sollen es bleiben. Echte Werte gehören in `.env` (nicht eingecheckt) bzw.
+> lokal in `ios/Config.xcconfig`.
+
+## 1. Ziel der App
+
+Interne App für das Jokesch-Team (rund 10 Mitarbeiter) auf iPhone und iPad, später auch als
+Web-Version fürs Büro:
+
+- Kunden und Projekte, jedes Projekt bekommt automatisch einen Ordner auf dem Unraid-Server
+- Fotos und Dateien direkt vom iPhone/iPad ins Projekt hochladen
+- Kunden-Links: Kunden sehen einzelne, freigegebene Ordner ohne eigenes App-Konto
+- Chat pro Projekt und ein Firmen-Chat
+- Gemeinsamer Kalender (Entscheidung: Google Kalender, ein geteilter Kalender „Firma“)
+- Benutzer und Rollen (Admin, Projektleiter, Mitarbeiter)
+- Später gewünscht: Anbindung an die Warenwirtschaft **HIW** (Kundendaten, HIW-Kalender)
+
+Oberfläche, Fehlermeldungen, Commits und Doku sind **auf Deutsch**.
+
+## 2. Architektur
+
+```
+iPhone/iPad (SwiftUI)  ──HTTPS──►  App-Server (Node 22, Fastify, TypeScript)
+                                        │
+                                        ├── PostgreSQL (Konten, Kunden, Projekte, Chats, Links)
+                                        └── Unraid-Freigabe „Projekte“ (Dateien, auch als Netzlaufwerk)
+Kunde im Browser  ──HTTPS──►  /s/<token>  (öffentliche Seite des App-Servers)
+```
+
+- **Alles läuft auf einem Unraid-Server** (Docker Compose). Bewusst **ohne OpenCloud**: Die
+  App war anfangs an OpenCloud angebunden, das wurde komplett ersetzt. Anmeldung, Dateien und
+  Kunden-Links macht der App-Server selbst.
+- Datenbank: eigener Postgres-Container (`docker-compose.yml`) oder eine vorhandene PostgreSQL
+  mit eigener Datenbank `jokesch` (`docker-compose.external-db.yml`). Redis wird nicht gebraucht.
+- Reverse Proxy mit HTTPS vor dem Server; die öffentliche Adresse steht in `.env` als
+  `PUBLIC_URL` und in der App als `APP_SERVER_URL`.
+
+### Wichtige Dateien
+
+| Bereich | Datei |
+| --- | --- |
+| Server-Start, Routen | `server/src/app.ts`, `server/src/index.ts` |
+| Anmeldung, Sitzungen, Rollen | `server/src/auth.ts`, `server/src/password.ts` (scrypt) |
+| Projektordner, Pfadprüfung | `server/src/storage.ts` (`safeRelative`, `safeName`) |
+| API-Routen | `server/src/routes/*.ts` |
+| Öffentliche Kunden-Seite | `server/src/routes/shares-public.ts` |
+| Datenbank | `server/migrations/00x_*.sql` |
+| Tests | `server/test/api.test.ts` (Vitest, echte PostgreSQL) |
+| App-Einstieg, Konfiguration | `ios/JokeschApp/App/` |
+| API-Client, Modelle, Demo-Daten | `ios/JokeschApp/API/` |
+| Anmeldung, Keychain | `ios/JokeschApp/Auth/` |
+| Bildschirme | `ios/JokeschApp/Views/` |
+| Design | `ios/JokeschApp/Theme/Theme.swift` |
+| Xcode-Projekt (wird erzeugt) | `ios/project.yml` |
+| Betrieb auf Unraid | `docs/unraid.md` |
+
+Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „API“).
+
+## 3. Aktueller Stand
+
+**Fertig (Server + App):**
+
+- Eigene Anmeldung mit Benutzername und Passwort (scrypt), Sitzungen 90 Tage, Bremse gegen
+  Passwort-Raten. Admin legt Konten an, vergibt Rollen, setzt Passwörter zurück, sperrt Konten.
+- Kunden (mit Adresse) und Projekte mit Beteiligten (Architekt, Handwerker).
+- Automatischer Projektordner `Kunde/Projekt/{Fotos,Dokumente,Pläne,Kunde}`.
+- Dateien hochladen, ansehen, herunterladen; löschen nur Projektleiter/Admin.
+- Kunden-Links auf einen Ordner, optional mit Passwort und Ablaufdatum, zurückziehbar.
+- Mitglieder eines Projekts legt nur der Admin fest.
+- iPad-Layout zweispaltig (Liste links, Detail rechts), Querformat auf dem iPad.
+- **Demo-Modus** in der App („Demo ansehen“, `DemoStore.swift`): funktioniert ohne Server.
+
+**Nur im Demo-Modus (Server-Teil fehlt noch):**
+
+- Chat (Fotos/Dateien anhängen, Emojis, Reaktionen, Standort teilen, Ungelesen-Markierung,
+  Firmen-Chat immer oben). Tabellen `chats`/`messages` existieren bereits in der Datenbank.
+- Kalender (Google-Anbindung noch nicht gebaut).
+
+**Noch nicht begonnen:**
+
+- Echtzeit-Chat über WebSocket und Push-Benachrichtigungen (APNs)
+- Google-Kalender-Anbindung
+- Web-Version fürs Büro (`web/`, geplant als Phase 5)
+- HIW-Anbindung (vom Inhaber vorerst zurückgestellt)
+- Server-Betrieb auf Unraid (vom Inhaber auf später verschoben), danach Verteilung per TestFlight
+
+## 4. Bauen und testen
+
+### Server
+
+```bash
+cd server
+npm install
+export DATABASE_URL=postgres://localhost/jokesch STORAGE_DIR=/tmp/projekte \
+       ADMIN_USERNAME=admin ADMIN_PASSWORD=start-passwort
+npm run dev                  # Port 8080, Migrationen laufen automatisch
+npm run typecheck            # vor jedem Commit
+TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test   # braucht PostgreSQL 16
+```
+
+Die GitHub-Action `.github/workflows/server.yml` führt Typecheck und Tests mit
+PostgreSQL 16 bei jedem Push/PR auf `server/**` aus.
+
+### iOS-App
+
+```bash
+cd ios
+cp Config.example.xcconfig Config.xcconfig   # APP_SERVER_URL, DEVELOPMENT_TEAM eintragen
+xcodegen                                     # erzeugt JokeschApp.xcodeproj (nicht einchecken)
+open JokeschApp.xcodeproj
+```
+
+- iOS 17 als Mindestversion, Swift 5.10, Bundle-ID `de.jokesch.app`, iPhone und iPad.
+- In `.xcconfig` beginnt `//` einen Kommentar, daher URLs als `https:/$()/…` schreiben.
+- Gebaut und getestet wird auf dem Mac des Inhabers im iPhone-Simulator. Ein Cloud-Container
+  kann die App nicht bauen; Server-Code lässt sich dort aber testen.
+
+## 5. Design-Tokens (nach jokesch.de/2026)
+
+| Token | Wert | Swift |
+| --- | --- | --- |
+| Hintergrund | `#0A0A0B` | `Color.jkBackground` |
+| Hintergrund 2 | `#111114` | `Color.jkBackground2` |
+| Fläche | Weiß 4 % / 7 % | `jkSurface`, `jkSurface2` |
+| Linie | `rgba(255,255,255,.09)` | `Color.jkLine` |
+| Text | `#F4F5F7` | `Color.jkText` |
+| Gedämpft | `#8A8F98` | `Color.jkMuted` |
+| Akzent (Jokesch-Blau) | `#429CDA` | `Color.jkBlue` |
+| Schrift | Poppins: 300 Fließtext, 800 Überschriften | `JKFont.light` … `JKFont.heavy` |
+| Radius | 20 (Karten), 16 (Eingabefelder) | `JKCard`, `JKInputField` |
+
+Immer dunkles Erscheinungsbild. Logo: weißes SVG in `Assets.xcassets/Logo.imageset`.
+Neue Farben oder Schriften nur in `Theme.swift` ergänzen, nicht in einzelnen Views.
+
+## 6. Getroffene Entscheidungen
+
+- **Keine OpenCloud** mehr: eigene Konten im App-Server, Dateien auf der Unraid-Freigabe,
+  eigene Kunden-Links.
+- **Komplett auf Unraid**, mit vorhandener PostgreSQL möglich, eigene Datenbank `jokesch`.
+- **Kalender: Google Kalender** statt eigenem CalDAV-Server.
+- **Kunden bekommen kein App-Konto**, sondern Links auf einzelne Ordner.
+- **Rollen:** Admin, Projektleiter, Mitarbeiter. Mitarbeiter sehen nur Kunden ihrer Projekte.
+- **Verteilung an Mitarbeiter per TestFlight**, sobald der Server läuft.
+- **Repository öffentlich** (Wunsch des Inhabers), daher strikt keine Geheimnisse einchecken.
+
+## 7. Regeln für Änderungen
+
+- Datenbank-Änderungen immer als **neue** Datei in `server/migrations/` (fortlaufend
+  nummeriert), alte Migrationen nie ändern.
+- Dateipfade aus Anfragen immer über `safeRelative`/`safeName` prüfen.
+- Xcode-Projekt nicht einchecken, nur `ios/project.yml` ändern.
+- Vor jedem Commit `npm run typecheck`; Server-Änderungen mit Tests absichern.
+- Änderungen per Branch und Pull Request, Commit-Nachrichten auf Deutsch.
+- Siehe auch [CLAUDE.md](../CLAUDE.md).
+
+## 8. Offene Fragen
+
+- Google Workspace oder private Gmail-Konten für den gemeinsamen Kalender?
+- Welche PostgreSQL-Version läuft im vorhandenen Docker auf dem Unraid-Server (mindestens 13,
+  empfohlen 16)?
+- HIW-Anbindung: Welche Schnittstelle bzw. welcher Datenzugang ist möglich (Kundendaten,
+  HIW-Kalender)? Erkenntnisse aus dem Projekt „HIW BIG BANG“ bitte hier oder in einer eigenen
+  Datei `docs/hiw.md` festhalten, ohne echte Kundendaten.
+- Chat: WebSocket direkt im App-Server oder Polling als erster Schritt? Push über APNs braucht
+  einen Schlüssel aus dem Apple-Entwicklerkonto (nie ins Repo).
+- Wann zieht der Server auf Unraid um (Voraussetzung für TestFlight)?

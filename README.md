@@ -11,7 +11,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 | --- | --- |
 | `server/` | App-Server (Node.js 22, TypeScript, Fastify, PostgreSQL) |
 | `ios/` | App für iPhone und iPad (SwiftUI, iOS 17), Projekt wird mit XcodeGen erzeugt |
-| `docs/` | Einrichtung auf Unraid |
+| `docs/` | Einrichtung auf Unraid, [Übergabe für mitarbeitende Agenten](docs/HANDOFF.md) |
 | `web/` | Web-Version fürs Büro (folgt in Phase 5) |
 
 ## Stand
