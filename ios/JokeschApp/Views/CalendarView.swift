@@ -19,6 +19,8 @@ enum CalendarMode: String, CaseIterable, Identifiable {
 struct CalendarView: View {
     @Environment(APIClient.self) private var api
     @AppStorage("kalender.ansicht") private var modeRaw = CalendarMode.woche.rawValue
+    /// iPhone quer: wenig Höhe, daher kompakte Kopfzeile und Raster 8–20 Uhr auf einen Blick
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var anchor = Calendar.jk.startOfDay(for: Date())
     @State private var events: [CalendarEvent] = []
     @State private var error: String?
@@ -58,22 +60,37 @@ struct CalendarView: View {
         NavigationStack {
             GeometryReader { geo in
                 let wide = geo.size.width >= 700
+                let dense = verticalSizeClass == .compact
                 VStack(spacing: 0) {
-                    Picker("Ansicht", selection: $modeRaw) {
-                        ForEach(CalendarMode.allCases) { Text($0.title).tag($0.rawValue) }
+                    if dense {
+                        // Quer: Ansicht-Auswahl und Zeitraum in einer schmalen Zeile
+                        HStack(spacing: 12) {
+                            modePicker
+                                .controlSize(.small)
+                                .frame(maxWidth: 300)
+                            if mode != .liste { periodControls(wide: wide, dense: true) }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                    } else {
+                        modePicker
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: 560)
+                        if mode != .liste {
+                            periodControls(wide: wide, dense: false)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 6)
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: 560)
-
-                    if mode != .liste { periodBar(wide: wide) }
 
                     if let error, mode != .liste {
                         ContentUnavailableView("Kalender", systemImage: "calendar", description: Text(error))
                         Spacer(minLength: 0)
                     } else {
-                        content(wide: wide, width: geo.size.width)
+                        // Quer: 8 bis 20 Uhr passen ohne Scrollen auf den Bildschirm (früher/später per Scrollen)
+                        let hourHeight = dense ? max(22, (geo.size.height - 70) / 12) : 52
+                        content(wide: wide, width: geo.size.width, hourHeight: hourHeight, dense: dense)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -125,12 +142,20 @@ struct CalendarView: View {
 
     // MARK: Ansichten
 
-    @ViewBuilder private func content(wide: Bool, width: CGFloat) -> some View {
+    private var modePicker: some View {
+        Picker("Ansicht", selection: $modeRaw) {
+            ForEach(CalendarMode.allCases) { Text($0.title).tag($0.rawValue) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    @ViewBuilder private func content(wide: Bool, width: CGFloat, hourHeight: CGFloat = 52, dense: Bool = false) -> some View {
         switch mode {
         case .liste:
             list
         case .woche:
-            TimelineGrid(days: weekDays(wide: wide), events: events, onSelect: select) { start in
+            TimelineGrid(days: weekDays(wide: wide), events: events, hourHeight: hourHeight, dense: dense,
+                         onSelect: select) { start in
                 draft = NewDraft(start: start)
             }
         case .monat:
@@ -215,23 +240,23 @@ struct CalendarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func periodBar(wide: Bool) -> some View {
-        HStack(spacing: 12) {
+    private func periodControls(wide: Bool, dense: Bool) -> some View {
+        HStack(spacing: dense ? 8 : 12) {
             Button { step(-1, wide: wide) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel("Zurück")
             Text(periodTitle(wide: wide))
-                .font(JKFont.semibold(16))
+                .font(dense ? JKFont.medium(13) : JKFont.semibold(16))
+                .foregroundStyle(dense ? Color.jkMuted : Color.jkText)
                 .lineLimit(1).minimumScaleFactor(0.8)
             Button { step(1, wide: wide) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel("Weiter")
             if loading { ProgressView().controlSize(.small) }
             Spacer()
             Button("Heute") { anchor = cal.startOfDay(for: Date()) }
-                .font(JKFont.medium(14))
+                .font(JKFont.medium(dense ? 13 : 14))
                 .disabled(isTodayVisible(wide: wide))
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
+        .font(.system(size: dense ? 13 : 17, weight: .semibold))
     }
 
     // MARK: Navigation

@@ -90,10 +90,13 @@ enum JKDate {
 struct TimelineGrid: View {
     let days: [Date]
     let events: [CalendarEvent]
+    /// Höhe einer Stunde; quer auf dem iPhone kleiner, damit 8–20 Uhr auf einen Blick passen
+    var hourHeight: CGFloat = 52
+    /// Kompakte Kopfzeile (iPhone quer)
+    var dense = false
     let onSelect: (CalendarEvent) -> Void
     let onCreate: (Date) -> Void
 
-    private let hourHeight: CGFloat = 52
     private let gutter: CGFloat = 46
     private let cal = Calendar.jk
 
@@ -125,13 +128,37 @@ struct TimelineGrid: View {
                 }
                 .task {
                     try? await Task.sleep(for: .milliseconds(80))
-                    proxy.scrollTo("h7", anchor: .top)
+                    proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
                 }
             }
         }
     }
 
-    private var header: some View {
+    @ViewBuilder private var header: some View {
+        if dense { denseHeader } else { fullHeader }
+    }
+
+    /// Eine Zeile „Mo 21“ statt Wochentag und großer Zahl übereinander
+    private var denseHeader: some View {
+        HStack(spacing: 0) {
+            Text("KW \(cal.component(.weekOfYear, from: days.first ?? Date()))")
+                .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
+                .frame(width: gutter)
+            ForEach(days, id: \.self) { day in
+                let today = cal.isDateInToday(day)
+                Text("\(JKDate.weekdayShort(day)) \(JKDate.dayNumber(day))")
+                    .font(JKFont.medium(12))
+                    .foregroundStyle(today ? Color.jkBackground : Color.jkText)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Capsule().fill(today ? Color.jkBlue : Color.clear))
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.trailing, 6)
+        .padding(.vertical, 3)
+    }
+
+    private var fullHeader: some View {
         HStack(spacing: 0) {
             Text("KW \(cal.component(.weekOfYear, from: days.first ?? Date()))")
                 .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
@@ -227,7 +254,7 @@ private struct DayColumn: View {
                     )
                 ForEach(placed) { p in
                     let width = geo.size.width / CGFloat(p.columns)
-                    EventBlock(event: p.event, start: p.start, end: p.end, compact: compact)
+                    EventBlock(event: p.event, start: p.start, end: p.end, compact: compact, hourHeight: hourHeight)
                         .frame(width: max(width - 2, 4), height: max(y(p.end) - y(p.start) - 1, 18))
                         .offset(x: width * CGFloat(p.column) + 1, y: y(p.start))
                         .onTapGesture { onSelect(p.event) }
@@ -263,6 +290,10 @@ private struct EventBlock: View {
     let start: Date
     let end: Date
     let compact: Bool
+    var hourHeight: CGFloat = 52
+
+    /// Platz im Raster: bestimmt, wie viele Zeilen hineinpassen
+    private var height: CGFloat { CGFloat(end.timeIntervalSince(start) / 3600) * hourHeight }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -271,14 +302,14 @@ private struct EventBlock: View {
                 Text(event.boardTitle)
                     .font(JKFont.medium(compact ? 10 : 12))
                     .foregroundStyle(Color.jkText)
-                    .lineLimit(end.timeIntervalSince(start) >= 3600 ? 3 : 1)
-                if end.timeIntervalSince(start) >= 3600 {
+                    .lineLimit(height >= 50 ? 3 : 1)
+                if height >= 34 {
                     Text("\(JKDate.time(start))–\(JKDate.time(end))")
                         .font(JKFont.light(compact ? 9 : 10))
                         .foregroundStyle(Color.jkMuted)
                         .lineLimit(1)
                 }
-                if let person = event.boardPerson, end.timeIntervalSince(start) >= 5400 {
+                if let person = event.boardPerson, height >= 66 {
                     Text(person)
                         .font(JKFont.light(compact ? 9 : 10))
                         .foregroundStyle(Color.jkBlue)

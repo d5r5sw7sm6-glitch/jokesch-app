@@ -1,24 +1,62 @@
 import SwiftUI
 
+enum AppTab: Hashable, CaseIterable {
+    case projekte, chat, kalender, mehr
+
+    var title: String {
+        switch self {
+        case .projekte: "Projekte"
+        case .chat: "Chat"
+        case .kalender: "Kalender"
+        case .mehr: "Mehr"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .projekte: "folder"
+        case .chat: "bubble.left.and.bubble.right"
+        case .kalender: "calendar"
+        case .mehr: "ellipsis.circle"
+        }
+    }
+}
+
 struct MainTabView: View {
     @Environment(APIClient.self) private var api
     @Environment(\.scenePhase) private var scenePhase
+    /// iPhone quer: Leiste links statt unten, damit mehr Höhe für die Inhalte bleibt
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var tab: AppTab = .projekte
+
+    private var sideRail: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        TabView {
-            ProjectsView()
-                .offlineBanner()
-                .tabItem { Label("Projekte", systemImage: "folder") }
-            ChatListView()
-                .offlineBanner()
-                .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-                .badge(api.unreadTotal)
-            CalendarView()
-                .offlineBanner()
-                .tabItem { Label("Kalender", systemImage: "calendar") }
-            MoreView()
-                .offlineBanner()
-                .tabItem { Label("Mehr", systemImage: "ellipsis.circle") }
+        HStack(spacing: 0) {
+            if sideRail { SideTabRail(selection: $tab, unread: api.unreadTotal) }
+            TabView(selection: $tab) {
+                ProjectsView()
+                    .offlineBanner()
+                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label(AppTab.projekte.title, systemImage: AppTab.projekte.icon) }
+                    .tag(AppTab.projekte)
+                ChatListView()
+                    .offlineBanner()
+                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label(AppTab.chat.title, systemImage: AppTab.chat.icon) }
+                    .badge(api.unreadTotal)
+                    .tag(AppTab.chat)
+                CalendarView()
+                    .offlineBanner()
+                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label(AppTab.kalender.title, systemImage: AppTab.kalender.icon) }
+                    .tag(AppTab.kalender)
+                MoreView()
+                    .offlineBanner()
+                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label(AppTab.mehr.title, systemImage: AppTab.mehr.icon) }
+                    .tag(AppTab.mehr)
+            }
         }
         .task {
             // Markierung am Chat-Tab aktuell halten (Demo: einmal genügt)
@@ -70,6 +108,47 @@ struct OfflineBanner: ViewModifier {
 
 extension View {
     func offlineBanner() -> some View { modifier(OfflineBanner()) }
+}
+
+/// Senkrechte Leiste links (iPhone quer) mit denselben vier Bereichen wie die Leiste unten
+struct SideTabRail: View {
+    @Binding var selection: AppTab
+    let unread: Int
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Spacer(minLength: 0)
+            ForEach(AppTab.allCases, id: \.self) { t in
+                Button { selection = t } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.icon)
+                            .font(.system(size: 19))
+                            .overlay(alignment: .topTrailing) {
+                                if t == .chat && unread > 0 {
+                                    Text("\(unread)")
+                                        .font(JKFont.semibold(10))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 4)
+                                        .background(Capsule().fill(Color.jkBlue))
+                                        .offset(x: 10, y: -6)
+                                }
+                            }
+                        Text(t.title).font(JKFont.medium(10))
+                    }
+                    .foregroundStyle(selection == t ? Color.jkBlue : Color.jkMuted)
+                    .frame(width: 64, height: 50)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.title)
+                .accessibilityAddTraits(selection == t ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: 68)
+        .background(Color.jkBackground2.ignoresSafeArea())
+        .overlay(alignment: .trailing) { Rectangle().fill(Color.jkLine).frame(width: 1).ignoresSafeArea() }
+    }
 }
 
 struct ComingSoonView: View {
