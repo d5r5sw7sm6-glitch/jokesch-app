@@ -237,13 +237,21 @@ struct CalendarView: View {
     // MARK: Navigation
 
     private func weekDays(wide: Bool) -> [Date] {
-        wide ? cal.days(from: cal.startOfWeek(anchor), count: 7) : cal.days(from: anchor, count: 3)
+        // Ohne Sonntag: breit Montag bis Samstag, iPhone 3 Tage am Stück (Sonntag wird übersprungen)
+        wide ? cal.days(from: cal.startOfWeek(anchor), count: 6) : cal.workDays(from: anchor, count: 3)
     }
 
     private func step(_ dir: Int, wide: Bool) {
         switch mode {
         case .liste: break
-        case .woche: anchor = cal.addDays(dir * (wide ? 7 : 3), to: anchor)
+        case .woche:
+            if wide {
+                anchor = cal.addDays(dir * 7, to: anchor)
+            } else if dir > 0 {
+                anchor = cal.addDays(1, to: weekDays(wide: false).last ?? anchor)
+            } else {
+                anchor = cal.workDays(from: weekDays(wide: false).first ?? anchor, count: 3, direction: -1).first ?? anchor
+            }
         case .plantafel: anchor = cal.addDays(dir * 7, to: anchor)
         case .monat:
             let next = cal.date(byAdding: .month, value: dir, to: anchor) ?? anchor

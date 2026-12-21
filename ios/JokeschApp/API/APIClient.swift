@@ -239,9 +239,10 @@ final class APIClient {
         let f = DateFormatter()
         f.locale = Locale(identifier: "de_DE")
         f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let ext = UIImage(data: data) != nil && data.starts(with: [0xFF, 0xD8]) ? "jpg" : "heic"
-        let file = try await upload(data, to: projectId, path: "Fotos/Foto \(f.string(from: Date())).\(ext)")
-        return ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
+        // Endung nach dem echten Inhalt; RAW-Fotos werden zu JPEG, damit sie überall angezeigt werden
+        let (photo, ext) = ImageFormat.forUpload(data)
+        let file = try await upload(photo, to: projectId, path: "Fotos/Foto \(f.string(from: Date())).\(ext)")
+        return ProjectPhoto(id: file.path, data: photo, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
     }
 
     func files(in projectId: String, path: String) async throws -> [ProjectFile] {
