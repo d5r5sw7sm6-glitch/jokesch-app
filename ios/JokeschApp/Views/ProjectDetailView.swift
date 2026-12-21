@@ -1,4 +1,5 @@
 import PhotosUI
+import QuickLook
 import SwiftUI
 
 struct ProjectDetailView: View {
@@ -12,6 +13,14 @@ struct ProjectDetailView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var uploading = false
     @State private var photoError: String?
+    /// Großansicht: Fotos als Dateien für die Vorschau (Zoomen, Wischen, Teilen)
+    @State private var photoURLs: [URL] = []
+    @State private var photoPreview: URL?
+    /// Dokumente: erst auswählen, dann Zielordner wählen
+    @State private var showDocImporter = false
+    @State private var pendingDocs: [(name: String, data: Data)] = []
+    @State private var folders: [String] = []
+    @State private var docStatus: String?
 
     private var members: [AppUser] {
         project.allMembers ? users.filter(\.active) : users.filter { project.memberIds.contains($0.id) }
@@ -65,12 +74,17 @@ struct ProjectDetailView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)], spacing: 6) {
                         ForEach(photos) { photo in
                             if let image = UIImage(data: photo.data) {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(minWidth: 0, maxWidth: .infinity)
-                                    .frame(height: 96)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                Button { showPhoto(photo) } label: {
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(minWidth: 0, maxWidth: .infinity)
+                                        .frame(height: 96)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Foto groß anzeigen")
                             }
                         }
                     }
@@ -78,6 +92,21 @@ struct ProjectDetailView: View {
                 }
             } header: {
                 Text("Fotos (Ordner „Fotos“)")
+            }
+            .listRowBackground(Color.jkSurface)
+
+            Section {
+                Button { showDocImporter = true } label: {
+                    Label("Dokument hinzufügen", systemImage: "doc.badge.plus")
+                }
+                if let docStatus {
+                    Text(docStatus).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                }
+            } header: {
+                Text("Dokumente, Pläne, PDFs")
+            } footer: {
+                Text("Nach der Auswahl fragt die App, in welchen Projektordner die Datei soll.")
+                    .font(JKFont.light(12))
             }
             .listRowBackground(Color.jkSurface)
 
@@ -116,6 +145,19 @@ struct ProjectDetailView: View {
         .font(JKFont.regular(16))
         .jkScreen()
         .navigationBarTitleDisplayMode(.inline)
+        .quickLookPreview($photoPreview, in: photoURLs)
+        .fileImporter(isPresented: $showDocImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { readDocs(urls) }
+        }
+        .confirmationDialog(pendingDocs.count == 1 ? "„\(pendingDocs[0].name)“ ablegen in …" : "\(pendingDocs.count) Dateien ablegen in …",
+                            isPresented: Binding(get: { !pendingDocs.isEmpty }, set: { if !$0 { pendingDocs = [] } }),
+                            titleVisibility: .visible) {
+            ForEach(folders, id: \.self) { folder in
+                Button(folder) { let docs = pendingDocs; pendingDocs = []; Task { await uploadDocs(docs, to: folder) } }
+            }
+            Button("Hauptordner des Projekts") { let docs = pendingDocs; pendingDocs = []; Task { await uploadDocs(docs, to: "") } }
+            Button("Abbrechen", role: .cancel) { pendingDocs = [] }
+        }
         .task {
             users = (try? await api.users()) ?? []
             do { photos = try await api.photos(in: project.id) } catch { photoError = error.localizedDescription }
@@ -140,6 +182,59 @@ struct ProjectDetailView: View {
 }
 
 extension ProjectDetailView {
+    /// Fotos als temporäre Dateien ablegen und die Vorschau beim angetippten Foto öffnen
+    fileprivate func showPhoto(_ photo: ProjectPhoto) {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "projekt-fotos-\(project.id)")
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        var selected: URL?
+        for (i, p) in photos.enumerated() {
+            var name = (p.id as NSString).lastPathComponent
+            if (name as NSString).pathExtension.isEmpty { name += ".jpg" }
+            let url = dir.appending(path: "\(i)-\(name)")
+            guard (try? p.data.write(to: url)) != nil else { continue }
+            urls.append(url)
+            if p.id == photo.id { selected = url }
+        }
+        photoURLs = urls
+        photoPreview = selected ?? urls.first
+    }
+
+    /// Ausgewählte Dateien sofort einlesen (der Zugriff gilt nur kurz) und dann nach dem Zielordner fragen
+    fileprivate func readDocs(_ urls: [URL]) {
+        var docs: [(name: String, data: Data)] = []
+        for url in urls {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url) { docs.append((url.lastPathComponent, data)) }
+        }
+        guard !docs.isEmpty else { docStatus = "Die Datei konnte nicht gelesen werden."; return }
+        Task {
+            let top = (try? await api.files(in: project.id, path: "")) ?? []
+            folders = top.filter(\.isFolder).map(\.name).sorted { $0.localizedCompare($1) == .orderedAscending }
+            pendingDocs = docs
+        }
+    }
+
+    fileprivate func uploadDocs(_ docs: [(name: String, data: Data)], to folder: String) async {
+        var done = 0
+        for doc in docs {
+            docStatus = "„\(doc.name)“ wird hochgeladen …"
+            do {
+                _ = try await api.upload(doc.data, to: project.id, path: folder.isEmpty ? doc.name : "\(folder)/\(doc.name)")
+                done += 1
+            } catch {
+                docStatus = "„\(doc.name)“: \(error.localizedDescription)"
+                return
+            }
+        }
+        let place = folder.isEmpty ? "den Hauptordner" : "„\(folder)“"
+        docStatus = done == 1 ? "1 Datei in \(place) hochgeladen." : "\(done) Dateien in \(place) hochgeladen."
+        // Bilder, die in „Fotos“ landen, gleich in der Vorschau zeigen
+        if folder == "Fotos" { photos = (try? await api.photos(in: project.id)) ?? photos }
+    }
+
     fileprivate func upload(_ items: [PhotosPickerItem]) async {
         uploading = true
         defer { uploading = false }

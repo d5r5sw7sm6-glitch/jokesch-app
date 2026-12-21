@@ -418,9 +418,8 @@ struct EventDetailView: View {
                 }
 
                 Section {
-                    if let nr = event.hiwNr {
-                        Label("HIW-Termin \(nr)", systemImage: "link").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
-                    }
+                    Label("Herkunft: \(event.originLabel)", systemImage: event.originLabel == "HIW" ? "building.2" : "globe")
+                        .font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                     if let by = event.createdBy {
                         Label("Angelegt von \(by)", systemImage: "person").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                     }
@@ -481,14 +480,12 @@ struct EventRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if let nr = event.hiwNr {
-                Text("HIW \(nr)")
-                    .font(JKFont.medium(11))
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .overlay(Capsule().stroke(Color.jkMuted.opacity(0.5)))
-                    .foregroundStyle(Color.jkMuted)
-                    .accessibilityLabel("HIW-Termin \(nr)")
-            }
+            Text(event.originLabel)
+                .font(JKFont.medium(11))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .overlay(Capsule().stroke((event.originLabel == "HIW" ? Color.jkMuted : Color.jkBlue).opacity(0.6)))
+                .foregroundStyle(event.originLabel == "HIW" ? Color.jkMuted : Color.jkBlue)
+                .accessibilityLabel("Herkunft: \(event.originLabel)")
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())

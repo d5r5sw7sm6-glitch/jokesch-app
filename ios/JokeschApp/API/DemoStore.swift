@@ -108,6 +108,8 @@ final class DemoStore {
             CalendarEvent(id: "e7", title: "[Sara Yilmaz] Urlaub", start: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!,
                           end: cal.date(byAdding: .day, value: 3, to: cal.startOfDay(for: now))!, allDay: true),
         ]
+        // Beispiele für Termine, die aus HIW kommen
+        for id in ["e2", "e4", "e6"] { if let i = events.firstIndex(where: { $0.id == id }) { events[i].origin = "hiw" } }
         refreshChatPreviews()
     }
 

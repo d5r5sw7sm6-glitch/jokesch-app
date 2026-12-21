@@ -58,6 +58,13 @@ describe("GoogleCalendar (Google-API simuliert)", () => {
                 end: { dateTime: "2026-12-22T11:00:00+01:00" },
                 location: "Musterstraße 1",
                 extendedProperties: { private: { hiw_nr: "4711" } },
+                creator: { email: account.client_email },
+              },
+              {
+                id: "c3", summary: "Im Google-Kalender angelegt",
+                start: { dateTime: "2026-12-22T10:00:00+01:00" }, end: { dateTime: "2026-12-22T11:00:00+01:00" },
+                extendedProperties: { private: { hiw_nr: "4712" } },
+                creator: { email: "person@example.com" },
               },
               { id: "x", status: "cancelled" },
             ],
@@ -69,9 +76,11 @@ describe("GoogleCalendar (Google-API simuliert)", () => {
     });
     const cal = new GoogleCalendar(account, "firma@group.calendar.google.com", g.fn);
     const events = await cal.list(new Date("2026-12-21"), new Date("2027-01-31"));
-    expect(events.map((e) => e.id)).toEqual(["a1", "b2"]);
-    expect(events[0]).toMatchObject({ title: "[Montage] TV-Lift", hiwNr: "4711", allDay: false, location: "Musterstraße 1" });
-    expect(events[1]).toMatchObject({ allDay: true, start: "2026-12-24", end: "2026-12-27", hiwNr: null });
+    expect(events.map((e) => e.id)).toEqual(["a1", "c3", "b2"]);
+    expect(events[0]).toMatchObject({ title: "[Montage] TV-Lift", hiwNr: "4711", allDay: false, location: "Musterstraße 1", origin: "hiw" });
+    // vom Sync nach HIW übernommen, aber online angelegt
+    expect(events[1]).toMatchObject({ hiwNr: "4712", origin: "online" });
+    expect(events[2]).toMatchObject({ allDay: true, start: "2026-12-24", end: "2026-12-27", hiwNr: null, origin: "online" });
     // Token wird wiederverwendet: 1x Anmeldung, 2x Termine
     expect(g.calls.filter((c) => c.url.hostname === "oauth2.googleapis.com")).toHaveLength(1);
   });
@@ -131,7 +140,7 @@ class MemoryCalendar implements CalendarProvider {
     const e: CalendarEvent = {
       id: `ev${++this.n}`, title: i.title, start: i.start, end: i.end, allDay: !!i.allDay,
       location: i.location ?? null, description: i.description ?? null,
-      createdBy: by.name, createdById: by.id, hiwNr: null, htmlLink: null,
+      createdBy: by.name, createdById: by.id, hiwNr: null, origin: "online", htmlLink: null,
     };
     this.events.set(e.id, e);
     return e;

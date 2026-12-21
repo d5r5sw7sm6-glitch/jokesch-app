@@ -23,6 +23,8 @@ export interface CalendarEvent {
   createdById: string | null;
   /** HIW-Terminnummer, wenn der Termin aus HIW kommt bzw. vom Sync schon zugeordnet ist */
   hiwNr: string | null;
+  /** Wo der Termin ursprünglich angelegt wurde: „hiw“ (vom HIW-Sync aus HIW übernommen) oder „online“ (App oder Google) */
+  origin: "hiw" | "online";
   htmlLink: string | null;
 }
 
@@ -66,6 +68,7 @@ interface GEvent {
   start?: { dateTime?: string; date?: string; timeZone?: string };
   end?: { dateTime?: string; date?: string; timeZone?: string };
   extendedProperties?: { private?: Record<string, string> };
+  creator?: { email?: string };
 }
 
 const SCOPE = "https://www.googleapis.com/auth/calendar";
@@ -74,9 +77,16 @@ export const TIME_ZONE = "Europe/Berlin";
 
 const b64url = (data: string | Buffer) => Buffer.from(data).toString("base64url");
 
-export function toEvent(g: GEvent): CalendarEvent {
+/**
+ * serviceEmail: Dienstkonto, über das sowohl der HIW-Sync als auch die App schreiben.
+ * Ein Termin stammt aus HIW, wenn ihn das Dienstkonto angelegt hat, er eine HIW-Nummer trägt
+ * und nicht aus der App kommt. Alles andere wurde online angelegt (App oder Google-Kalender).
+ */
+export function toEvent(g: GEvent, serviceEmail?: string): CalendarEvent {
   const allDay = !g.start?.dateTime && !!g.start?.date;
   const priv = g.extendedProperties?.private ?? {};
+  const fromHiw = !priv.app_user_id && !!priv.hiw_nr
+    && !!serviceEmail && g.creator?.email?.toLowerCase() === serviceEmail.toLowerCase();
   return {
     id: g.id,
     title: g.summary?.trim() || "(ohne Titel)",
@@ -88,6 +98,7 @@ export function toEvent(g: GEvent): CalendarEvent {
     createdBy: priv.app_user_name ?? null,
     createdById: priv.app_user_id ?? null,
     hiwNr: priv.hiw_nr ?? null,
+    origin: fromHiw ? "hiw" : "online",
     htmlLink: g.htmlLink ?? null,
   };
 }
@@ -189,7 +200,7 @@ export class GoogleCalendar implements CalendarProvider {
           ...(pageToken ? { pageToken } : {}),
         },
       });
-      for (const g of page.items ?? []) if (g.status !== "cancelled") events.push(toEvent(g));
+      for (const g of page.items ?? []) if (g.status !== "cancelled") events.push(toEvent(g, this.serviceAccountEmail));
       pageToken = page.nextPageToken;
     } while (pageToken);
     return events;
@@ -198,7 +209,7 @@ export class GoogleCalendar implements CalendarProvider {
   async get(id: string) {
     try {
       const g = await this.call<GEvent>("GET", `/events/${encodeURIComponent(id)}`);
-      return g.status === "cancelled" ? null : toEvent(g);
+      return g.status === "cancelled" ? null : toEvent(g, this.serviceAccountEmail);
     } catch (e) {
       if (e instanceof CalendarError && e.status === 404) return null;
       throw e;
@@ -216,7 +227,7 @@ export class GoogleCalendar implements CalendarProvider {
         extendedProperties: { private: { app_user_id: by.id, app_user_name: by.name } },
       },
     });
-    return toEvent(g);
+    return toEvent(g, this.serviceAccountEmail);
   }
 
   async update(id: string, input: Partial<EventInput>) {
@@ -225,7 +236,7 @@ export class GoogleCalendar implements CalendarProvider {
     if (input.location !== undefined) body.location = input.location ?? "";
     if (input.description !== undefined) body.description = input.description ?? "";
     // PATCH lässt extendedProperties (z. B. hiw_nr vom Sync) unverändert
-    return toEvent(await this.call<GEvent>("PATCH", `/events/${encodeURIComponent(id)}`, { body }));
+    return toEvent(await this.call<GEvent>("PATCH", `/events/${encodeURIComponent(id)}`, { body }), this.serviceAccountEmail);
   }
 
   async remove(id: string) {

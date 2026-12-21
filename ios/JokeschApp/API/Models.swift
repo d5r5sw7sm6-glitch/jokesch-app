@@ -394,6 +394,13 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
     var createdBy: String?
     /// HIW-Terminnummer, wenn der Termin aus HIW kommt oder vom Sync schon übernommen ist
     var hiwNr: String?
+    /// Herkunft laut Server: "hiw" oder "online"
+    var origin: String?
+    /// Kennzeichnung für die Anzeige: „HIW“ oder „Online“
+    var originLabel: String {
+        if let origin { return origin == "hiw" ? "HIW" : "Online" }
+        return hiwNr != nil && createdBy == nil ? "HIW" : "Online"
+    }
     /// Darf der angemeldete Benutzer den Termin ändern oder löschen?
     var editable = true
 
@@ -406,7 +413,7 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
     }
 
     private enum Keys: String, CodingKey {
-        case id, title, start, end, allDay, location, description, createdBy, hiwNr, editable
+        case id, title, start, end, allDay, location, description, createdBy, hiwNr, origin, editable
     }
 
     init(from decoder: Decoder) throws {
@@ -427,6 +434,7 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
         hiwNr = try c.decodeIfPresent(String.self, forKey: .hiwNr)
+        origin = try c.decodeIfPresent(String.self, forKey: .origin)
         editable = try c.decodeIfPresent(Bool.self, forKey: .editable) ?? false
     }
 }
