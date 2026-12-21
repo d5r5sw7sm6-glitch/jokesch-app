@@ -56,6 +56,10 @@ export function userRoutes(app: FastifyInstance, db: Db) {
   const patch = z.object({
     role: z.enum(roles).optional(),
     active: z.boolean().optional(),
+    canViewOvertime: z.boolean().optional(),
+    canApproveOvertime: z.boolean().optional(),
+    canBookTimeOff: z.boolean().optional(),
+    notifyOvertime: z.boolean().optional(),
     displayName: z.string().trim().min(1).max(120).optional(),
     email: z.string().trim().email().nullish().or(z.literal("")),
   });
@@ -68,10 +72,15 @@ export function userRoutes(app: FastifyInstance, db: Db) {
     const r = await db.query(
       `UPDATE users SET role = COALESCE($2, role), active = COALESCE($3, active),
          display_name = COALESCE($4, display_name),
-         email = CASE WHEN $5::boolean THEN NULLIF($6, '') ELSE email END
+         email = CASE WHEN $5::boolean THEN NULLIF($6, '') ELSE email END,
+         can_approve_overtime = COALESCE($7, can_approve_overtime),
+         can_view_overtime = COALESCE($8, can_view_overtime),
+         can_book_time_off = COALESCE($9, can_book_time_off),
+         notify_overtime = COALESCE($10, notify_overtime)
        WHERE id = $1 RETURNING ${userColumns}`,
       [req.params.id, body.role ?? null, body.active ?? null, body.displayName ?? null,
-        body.email !== undefined, body.email ?? null],
+        body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? null,
+        body.canViewOvertime ?? null, body.canBookTimeOff ?? null, body.notifyOvertime ?? null],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     if (body.active === false) await db.query("DELETE FROM sessions WHERE user_id = $1", [req.params.id]);

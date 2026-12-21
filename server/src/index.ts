@@ -5,6 +5,7 @@ import { GoogleCalendar } from "./calendar.js";
 import { HiwSqlCustomers } from "./hiw.js";
 import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
+import { SmtpMailer } from "./mail.js";
 import { migrate } from "./migrate.js";
 import { Storage } from "./storage.js";
 
@@ -57,5 +58,22 @@ if (config.HIW_SQL_HOST && config.HIW_SQL_USER && config.HIW_SQL_PASSWORD_FILE) 
 } else {
   console.log("HIW-Kundensuche nicht eingerichtet (HIW_SQL_HOST, HIW_SQL_USER oder HIW_SQL_PASSWORD_FILE fehlt).");
 }
-const app = buildApp({ db, storage: new Storage(config.STORAGE_DIR), config, calendar, hiw, logger: true });
+let mailer: SmtpMailer | null = null;
+if (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASSWORD_FILE) {
+  try {
+    mailer = await SmtpMailer.fromEnv({
+      host: config.SMTP_HOST,
+      port: config.SMTP_PORT,
+      user: config.SMTP_USER,
+      from: config.SMTP_FROM || config.SMTP_USER,
+      passwordFile: config.SMTP_PASSWORD_FILE,
+    });
+    console.log(`E-Mail-Versand eingerichtet (${config.SMTP_USER}).`);
+  } catch (e) {
+    console.error(`E-Mail-Versand aus: ${(e as Error).message}`);
+  }
+} else {
+  console.log("E-Mail-Versand nicht eingerichtet (SMTP_HOST, SMTP_USER oder SMTP_PASSWORD_FILE fehlt).");
+}
+const app = buildApp({ db, storage: new Storage(config.STORAGE_DIR), config, calendar, hiw, mailer, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });

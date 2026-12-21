@@ -28,6 +28,14 @@ const schema = z.object({
   HIW_SQL_USER: z.string().trim().optional(),
   /** Datei mit dem Passwort des Lese-Kontos (im Container, z. B. /secrets/hiw_sql_password) */
   HIW_SQL_PASSWORD_FILE: z.string().trim().optional(),
+  /** Postfach für E-Mails bei neuen Überstunden- und Freizeitanträgen (SMTP), siehe docs/ueberstunden.md */
+  SMTP_HOST: z.string().trim().optional(),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_USER: z.string().trim().optional(),
+  /** Absender-Adresse; leer = SMTP_USER */
+  SMTP_FROM: z.string().trim().optional(),
+  /** Datei mit dem Passwort des Postfachs (im Container, z. B. /secrets/smtp_password) */
+  SMTP_PASSWORD_FILE: z.string().trim().optional(),
   /** Maximale Dateigröße beim Hochladen in MB */
   MAX_UPLOAD_MB: z.coerce.number().default(500),
 });

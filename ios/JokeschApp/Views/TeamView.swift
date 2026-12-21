@@ -8,6 +8,7 @@ struct TeamView: View {
     @State private var error: String?
     @State private var showNew = false
     @State private var resetFor: AppUser?
+    @State private var rightsFor: AppUser?
 
     var body: some View {
         List {
@@ -22,9 +23,12 @@ struct TeamView: View {
                         if !u.active { Text("gesperrt").font(JKFont.light(12)).foregroundStyle(.orange) }
                         Spacer()
                         Menu {
+                            Button { rightsFor = u } label: { Label("Rechte für Überstunden", systemImage: "clock.badge.checkmark") }
                             Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
                         } label: {
                             Image(systemName: "ellipsis.circle").foregroundStyle(Color.jkMuted)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Weitere Aktionen für \(u.displayName)")
                     }
@@ -52,6 +56,11 @@ struct TeamView: View {
         }
         .sheet(isPresented: $showNew) {
             NewUserSheet { created in users.append(created) }
+        }
+        .sheet(item: $rightsFor) { u in
+            OvertimeRightsView(user: u) { updated in
+                if let i = users.firstIndex(where: { $0.id == updated.id }) { users[i] = updated }
+            }
         }
         .sheet(item: $resetFor) { u in
             PasswordSheet(title: "Neues Passwort",

@@ -12,6 +12,12 @@ export interface AppUser {
   email: string | null;
   role: Role;
   active: boolean;
+  // Rechte für Überstunden und Freizeit; Admins dürfen immer alles
+  canViewOvertime: boolean;
+  canApproveOvertime: boolean;
+  canBookTimeOff: boolean;
+  /** E-Mail bei neuen Anträgen */
+  notifyOvertime: boolean;
 }
 
 declare module "fastify" {
@@ -21,7 +27,7 @@ declare module "fastify" {
   }
 }
 
-export const userColumns = `id, username, display_name AS "displayName", email, role, active`;
+export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime"`;
 
 const SESSION_DAYS = 90;
 
@@ -65,28 +71,51 @@ export async function ensureAdmin(db: Db, username?: string, password?: string) 
   return true;
 }
 
-/** Öffentliche Anmelde-Routen: POST /auth/login */
-export function authRoutes(app: FastifyInstance, db: Db) {
+export type LoginResult = { ok: true; token: string; user: AppUser } | { ok: false; status: number; error: string };
+export type Login = (username: string, password: string) => Promise<LoginResult>;
+
+/** Anmeldung mit Bremse gegen Passwort-Raten; App und Freigabeseite teilen sich dieselbe Zählung. */
+export function createLogin(db: Db): Login {
   const throttle = new LoginThrottle();
+  return async (username, password) => {
+    const key = username.toLowerCase();
+    if (throttle.blocked(key)) {
+      return { ok: false, status: 429, error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." };
+    }
+    const r = await db.query(`SELECT ${userColumns}, password_hash FROM users WHERE lower(username) = lower($1)`, [username]);
+    const row = r.rows[0];
+    if (!row || !(await verifyPassword(password, row.password_hash))) {
+      throttle.fail(key);
+      return { ok: false, status: 401, error: "Benutzername oder Passwort falsch" };
+    }
+    if (!row.active) return { ok: false, status: 403, error: "Konto ist deaktiviert" };
+    throttle.reset(key);
+    const { password_hash: _, ...user } = row;
+    return { ok: true, token: await createSession(db, user.id), user };
+  };
+}
+
+/** Öffentliche Anmelde-Routen: POST /auth/login */
+export function authRoutes(app: FastifyInstance, login: Login) {
   const body = z.object({ username: z.string().trim().min(1), password: z.string().min(1) });
 
   app.post("/auth/login", async (req, reply) => {
     const b = body.parse(req.body);
-    const key = b.username.toLowerCase();
-    if (throttle.blocked(key)) {
-      return reply.code(429).send({ error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." });
-    }
-    const r = await db.query(`SELECT ${userColumns}, password_hash FROM users WHERE lower(username) = lower($1)`, [b.username]);
-    const row = r.rows[0];
-    if (!row || !(await verifyPassword(b.password, row.password_hash))) {
-      throttle.fail(key);
-      return reply.code(401).send({ error: "Benutzername oder Passwort falsch" });
-    }
-    if (!row.active) return reply.code(403).send({ error: "Konto ist deaktiviert" });
-    throttle.reset(key);
-    const { password_hash: _, ...user } = row;
-    return { token: await createSession(db, user.id), user };
+    const r = await login(b.username, b.password);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    return { token: r.token, user: r.user };
   });
+}
+
+/** Benutzer zu einem gültigen Sitzungs-Token */
+export async function userForToken(db: Db, token: string): Promise<AppUser | undefined> {
+  const r = await db.query(
+    `SELECT ${userColumns.split(", ").map((c) => `u.${c.trim()}`).join(", ")}
+     FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = $1 AND s.expires_at > now()`,
+    [sha256(token)],
+  );
+  return r.rows[0];
 }
 
 /** Prüft das Sitzungs-Token (Bearer) für alle geschützten Routen. */
@@ -95,18 +124,11 @@ export function createAuth(db: Db) {
     const header = req.headers.authorization ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token) return reply.code(401).send({ error: "Nicht angemeldet" });
-    const hash = sha256(token);
-    const r = await db.query(
-      `SELECT ${userColumns.split(", ").map((c) => `u.${c}`).join(", ")}
-       FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = $1 AND s.expires_at > now()`,
-      [hash],
-    );
-    const user = r.rows[0] as AppUser | undefined;
+    const user = await userForToken(db, token);
     if (!user) return reply.code(401).send({ error: "Anmeldung abgelaufen" });
     if (!user.active) return reply.code(403).send({ error: "Konto ist deaktiviert" });
     req.user = user;
-    req.sessionHash = hash;
+    req.sessionHash = sha256(token);
   };
 }
 

@@ -33,7 +33,7 @@ struct MainTabView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if sideRail { SideTabRail(selection: $tab, unread: api.unreadTotal) }
+            if sideRail { SideTabRail(selection: $tab, badges: [.chat: api.unreadTotal, .mehr: api.overtimePending.count]) }
             TabView(selection: $tab) {
                 ProjectsView()
                     .offlineBanner()
@@ -55,18 +55,24 @@ struct MainTabView: View {
                     .offlineBanner()
                     .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
                     .tabItem { Label(AppTab.mehr.title, systemImage: AppTab.mehr.icon) }
+                    .badge(api.overtimePending.count)
                     .tag(AppTab.mehr)
             }
         }
         .task {
             // Markierung am Chat-Tab aktuell halten (Demo: einmal genügt)
             _ = try? await api.chats()
+            await api.refreshOvertimePending()
             guard !api.isDemo else { return }
             // Projekte und Termine für unterwegs ohne Netz auf dem iPhone speichern
             await api.prefetchForOffline()
+            var round = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))
                 _ = try? await api.chats()
+                // Überstunden-Anträge eilen weniger: einmal pro Minute
+                round += 1
+                if round % 3 == 0 { await api.refreshOvertimePending() }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -113,7 +119,8 @@ extension View {
 /// Senkrechte Leiste links (iPhone quer) mit denselben vier Bereichen wie die Leiste unten
 struct SideTabRail: View {
     @Binding var selection: AppTab
-    let unread: Int
+    /// Zahl offener Dinge je Bereich
+    let badges: [AppTab: Int]
 
     var body: some View {
         VStack(spacing: 6) {
@@ -124,8 +131,8 @@ struct SideTabRail: View {
                         Image(systemName: t.icon)
                             .font(.system(size: 19))
                             .overlay(alignment: .topTrailing) {
-                                if t == .chat && unread > 0 {
-                                    Text("\(unread)")
+                                if let count = badges[t], count > 0 {
+                                    Text("\(count)")
                                         .font(JKFont.semibold(10))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 4)
@@ -195,6 +202,17 @@ struct MoreView: View {
                         }
                     }
                     .listRowBackground(Color.jkSurface)
+                    Section {
+                        NavigationLink { OvertimeView() } label: { Label("Meine Überstunden", systemImage: "clock").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        if api.overtimePending.canApprove {
+                            NavigationLink { OvertimeRequestsView() } label: { Label("Anträge freigeben", systemImage: "checkmark.circle").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                                .badge(api.overtimePending.count)
+                        }
+                        if api.overtimePending.canManage {
+                            NavigationLink { OvertimeAccountsView() } label: { Label("Stundenkonten", systemImage: "person.2").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        }
+                    }
+                    .listRowBackground(Color.jkSurface)
                     if !auth.isDemo {
                         Section {
                             Button { changePassword = true } label: { Label("Passwort ändern", systemImage: "key") }
@@ -238,6 +256,7 @@ struct MoreView: View {
                 }
             }
             .jkLogoToolbar()
+            .task { await api.refreshOvertimePending() }
         }
     }
 }

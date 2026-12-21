@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { ZodError } from "zod";
-import { authRoutes, createAuth } from "./auth.js";
+import { authRoutes, createAuth, createLogin } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
@@ -9,6 +9,10 @@ import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
 import { customerRoutes } from "./routes/customers.js";
+import type { Mailer } from "./mail.js";
+import { OvertimeError } from "./overtime.js";
+import { approvalPages } from "./routes/approval-public.js";
+import { overtimeRoutes } from "./routes/overtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { userRoutes } from "./routes/users.js";
@@ -22,6 +26,8 @@ export function buildApp(opts: {
   calendar?: CalendarProvider | null;
   /** HIW-Kundensuche; null = nicht eingerichtet (antwortet mit 503) */
   hiw?: HiwCustomerProvider | null;
+  /** E-Mail-Versand; null = kein Postfach eingerichtet */
+  mailer?: Mailer | null;
   logger?: boolean;
 }) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true });
@@ -39,6 +45,7 @@ export function buildApp(opts: {
       req.log.warn(err.message);
       return reply.code(err.status).send({ error: "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
     }
+    if (err instanceof OvertimeError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
     if ((err as { code?: string }).code === "22P02") return reply.code(404).send({ error: "Nicht gefunden" });
     req.log.error(err);
@@ -48,10 +55,12 @@ export function buildApp(opts: {
 
   app.get("/health", async () => ({ ok: true }));
 
+  const login = createLogin(opts.db);
   publicShareRoutes(app, opts.db, opts.storage);
+  approvalPages(app, opts.db, login, opts.config.PUBLIC_URL);
 
   app.register(async (api) => {
-    authRoutes(api, opts.db);
+    authRoutes(api, login);
     api.register(async (secured) => {
       secured.addHook("preHandler", createAuth(opts.db));
       userRoutes(secured, opts.db);
@@ -64,6 +73,7 @@ export function buildApp(opts: {
       });
       chatRoutes(secured, opts.db, { maxUploadBytes });
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null));
+      overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL });
       hiwRoutes(secured, opts.hiw ?? null);
     });
   }, { prefix: "/api" });

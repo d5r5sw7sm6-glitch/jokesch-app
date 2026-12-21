@@ -217,6 +217,76 @@ final class APIClient {
         return try await send("GET", "hiw/customers", query: ["q": query])
     }
 
+    // MARK: Überstunden und Freizeit
+
+    /// Eigene Rechte und Zahl der wartenden Anträge, für „Mehr“ und die Markierung am Tab
+    private(set) var overtimePending = OvertimePending()
+
+    func refreshOvertimePending() async {
+        if let demo { overtimePending = demo.overtimePending; return }
+        if let p: OvertimePending = try? await send("GET", "overtime/pending") { overtimePending = p }
+    }
+    /// Eigenes Stundenkonto
+    func overtime() async throws -> OvertimeOverview {
+        if let demo { return demo.overtime(of: demo.me.id) }
+        return try await send("GET", "overtime")
+    }
+    func saveOvertime(_ input: OvertimeInput, id: String?) async throws {
+        if let demo {
+            try demo.saveOvertime(input, id: id)
+        } else if let id {
+            let _: OvertimeEntry = try await send("PUT", "overtime/\(id)", input)
+        } else {
+            let _: OvertimeEntry = try await send("POST", "overtime", input)
+        }
+        await refreshOvertimePending()
+    }
+    func deleteOvertime(_ id: String) async throws {
+        if let demo {
+            demo.overtimeEntries.removeAll { $0.id == id }
+        } else {
+            let _: OK = try await send("DELETE", "overtime/\(id)")
+        }
+        await refreshOvertimePending()
+    }
+    func overtimeRequests() async throws -> OvertimeRequests {
+        if let demo { return demo.overtimeRequests }
+        return try await send("GET", "overtime/requests")
+    }
+    func decideOvertime(_ id: String, _ decision: OvertimeDecision) async throws {
+        if let demo { try demo.decideOvertime(id, decision); return }
+        let _: OvertimeEntry = try await send("POST", "overtime/\(id)/decision", decision)
+    }
+    func overtimeAccounts() async throws -> [OvertimeAccount] {
+        if let demo { return demo.overtimeAccounts }
+        return try await send("GET", "overtime/accounts")
+    }
+    func overtime(of userId: String) async throws -> OvertimeOverview {
+        if let demo { return demo.overtime(of: userId) }
+        return try await send("GET", "overtime/accounts/\(userId)")
+    }
+    func bookTimeOff(_ b: TimeOffBooking) async throws {
+        if let demo { try demo.bookTimeOff(b); return }
+        let _: OvertimeEntry = try await send("POST", "overtime/bookings", b)
+    }
+    func deleteTimeOffBooking(_ id: String) async throws {
+        if let demo { demo.overtimeEntries.removeAll { $0.id == id }; return }
+        let _: OK = try await send("DELETE", "overtime/bookings/\(id)")
+    }
+    func setOvertimeStart(_ minutes: Int, for userId: String) async throws {
+        if let demo { demo.setOvertimeStart(minutes, for: userId); return }
+        let _: OvertimeAccount = try await send("PUT", "overtime/accounts/\(userId)/start", ["minutes": minutes])
+    }
+    /// Excel-Tabelle für einen Zeitraum (yyyy-MM-dd)
+    func overtimeExport(from: String, to: String) async throws -> Data {
+        if demo != nil { throw APIError.http(503, "Im Demo-Modus gibt es keine Excel-Tabelle.") }
+        return try await raw("GET", "overtime/export", query: ["from": from, "to": to])
+    }
+    func sendTestMail(to userId: String) async throws {
+        if demo != nil { throw APIError.http(503, "Im Demo-Modus werden keine E-Mails verschickt.") }
+        let _: OK = try await send("POST", "overtime/mail-test", ["userId": userId])
+    }
+
     // MARK: Fotos und Dateien im Projektordner
 
     /// Die neuesten Fotos aus dem Ordner "Fotos" (max. 60).
