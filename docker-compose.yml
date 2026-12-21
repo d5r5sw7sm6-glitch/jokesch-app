@@ -10,6 +10,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD fehlt}
     volumes:
       - ${DATA_DIR:-/mnt/user/appdata/jokesch-app}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jokesch -d jokesch"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   server:
     build: ./server
@@ -32,4 +37,6 @@ services:
       - ${SECRETS_DIR:-/mnt/user/appdata/jokesch-app/secrets}:/secrets:ro
     ports:
       - "${SERVER_PORT:-8090}:8080"
-    depends_on: [db]
+    depends_on:
+      db:
+        condition: service_healthy
