@@ -19,6 +19,10 @@ const schema = z.object({
     .string()
     .default("Fotos,Dokumente,Pläne,Kunde")
     .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean)),
+  /** Google-Kalender: Pfad zur JSON-Schlüsseldatei des Dienstkontos (im Container, nie ins Repo) */
+  GOOGLE_SERVICE_ACCOUNT_FILE: z.string().trim().optional(),
+  /** Google-Kalender: Kalender-ID („Kalender integrieren“ in den Kalender-Einstellungen) */
+  GOOGLE_CALENDAR_ID: z.string().trim().optional(),
   /** Maximale Dateigröße beim Hochladen in MB */
   MAX_UPLOAD_MB: z.coerce.number().default(500),
 });

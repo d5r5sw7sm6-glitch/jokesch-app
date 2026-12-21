@@ -22,7 +22,8 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Dateien hochladen, ansehen, herunterladen, löschen (Projektleiter/Admin)
 - Kunden-Links auf einen Projektordner, optional mit Passwort und Ablaufdatum, öffentliche Seite unter `/s/<token>`
 - Mitglieder legt nur der Admin fest
-- Chat, Kalender und Standort laufen in der App vorerst im Demo-Modus (Server-Teil folgt)
+- Gemeinsamer Google-Kalender (derselbe wie der HIW-Sync): Termine ansehen, anlegen, ändern, löschen, siehe [docs/google-kalender.md](docs/google-kalender.md)
+- Chat und Standort laufen in der App vorerst im Demo-Modus (Server-Teil folgt)
 
 ## Server lokal starten
 

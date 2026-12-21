@@ -5,3 +5,6 @@ dist/
 xcuserdata/
 DerivedData/
 .DS_Store
+# Google-Dienstkonto-Schlüssel und andere Geheimnisse nie einchecken
+secrets/
+*service_account*.json

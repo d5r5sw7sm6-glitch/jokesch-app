@@ -254,4 +254,29 @@ final class DemoStore {
             }.count
         }
     }
+
+    // MARK: Kalender (Demo)
+
+    private func event(_ id: String, _ e: EventInput) -> CalendarEvent {
+        let start = ISODate.parse(e.start) ?? ISODate.parseDay(e.start) ?? Date()
+        let end = ISODate.parse(e.end) ?? ISODate.parseDay(e.end) ?? start
+        return CalendarEvent(id: id, title: e.title, start: start, end: end, allDay: e.allDay, location: e.location,
+                             description: e.description, attendees: [me.displayName], createdBy: me.displayName)
+    }
+
+    func addEvent(_ e: EventInput) -> CalendarEvent {
+        let new = event(UUID().uuidString, e)
+        events.append(new)
+        return new
+    }
+
+    func updateEvent(_ id: String, _ e: EventInput) -> CalendarEvent {
+        var updated = event(id, e)
+        if let i = events.firstIndex(where: { $0.id == id }) {
+            updated.projectName = events[i].projectName
+            updated.attendees = events[i].attendees
+            events[i] = updated
+        }
+        return updated
+    }
 }

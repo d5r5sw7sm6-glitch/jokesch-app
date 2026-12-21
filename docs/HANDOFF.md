@@ -76,16 +76,18 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 - iPad-Layout zweispaltig (Liste links, Detail rechts), Querformat auf dem iPad.
 - **Demo-Modus** in der App („Demo ansehen“, `DemoStore.swift`): funktioniert ohne Server.
 
+- **Google-Kalender** (Server + App): derselbe Kalender wie der HIW-Kalender-Sync, Anmeldung
+  über ein Google-Dienstkonto, siehe [google-kalender.md](google-kalender.md). Auf Unraid noch
+  nicht eingerichtet (braucht Schlüsseldatei und `GOOGLE_CALENDAR_ID`).
+
 **Nur im Demo-Modus (Server-Teil fehlt noch):**
 
 - Chat (Fotos/Dateien anhängen, Emojis, Reaktionen, Standort teilen, Ungelesen-Markierung,
   Firmen-Chat immer oben). Tabellen `chats`/`messages` existieren bereits in der Datenbank.
-- Kalender (Google-Anbindung noch nicht gebaut).
 
 **Noch nicht begonnen:**
 
 - Echtzeit-Chat über WebSocket und Push-Benachrichtigungen (APNs)
-- Google-Kalender-Anbindung
 - Web-Version fürs Büro (`web/`, geplant als Phase 5)
 - HIW-Anbindung (vom Inhaber vorerst zurückgestellt)
 - Server-Betrieb auf Unraid (vom Inhaber auf später verschoben), danach Verteilung per TestFlight
@@ -143,7 +145,8 @@ Neue Farben oder Schriften nur in `Theme.swift` ergänzen, nicht in einzelnen Vi
 - **Keine OpenCloud** mehr: eigene Konten im App-Server, Dateien auf der Unraid-Freigabe,
   eigene Kunden-Links.
 - **Komplett auf Unraid**, mit vorhandener PostgreSQL möglich, eigene Datenbank `jokesch`.
-- **Kalender: Google Kalender** statt eigenem CalDAV-Server.
+- **Kalender: Google Kalender** statt eigenem CalDAV-Server, und zwar **derselbe Kalender, den
+  der HIW-Sync** auf dem HIW-Server nutzt (Entscheidung 21.12.2026). Kein Google-Login für Mitarbeiter.
 - **Kunden bekommen kein App-Konto**, sondern Links auf einzelne Ordner.
 - **Rollen:** Admin, Projektleiter, Mitarbeiter. Mitarbeiter sehen nur Kunden ihrer Projekte.
 - **Verteilung an Mitarbeiter per TestFlight**, sobald der Server läuft.
@@ -161,7 +164,6 @@ Neue Farben oder Schriften nur in `Theme.swift` ergänzen, nicht in einzelnen Vi
 
 ## 8. Offene Fragen
 
-- Google Workspace oder private Gmail-Konten für den gemeinsamen Kalender?
 - Welche PostgreSQL-Version läuft im vorhandenen Docker auf dem Unraid-Server (mindestens 13,
   empfohlen 16)?
 - HIW-Anbindung: Welche Schnittstelle bzw. welcher Datenzugang ist möglich (Kundendaten,
