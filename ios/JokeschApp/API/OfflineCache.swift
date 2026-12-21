@@ -3,7 +3,7 @@ import CryptoKit
 
 /// Speichert jede Server-Antwort zum Ansehen (Projekte, Kunden, Chats, Dateilisten, Fotos, Termine)
 /// auf dem iPhone. Ist der Server nicht erreichbar, zeigt die App den zuletzt gespeicherten Stand.
-/// Liegt im Cache-Ordner der App; beim Abmelden wird alles gelöscht.
+/// Liegt im App-Speicher (bleibt auch bei knappem iPhone-Speicher, max. ca. 500 MB); beim Abmelden wird alles gelöscht.
 actor OfflineCache {
     static let shared = OfflineCache()
 
@@ -11,9 +11,19 @@ actor OfflineCache {
     private var eventsURL: URL { dir.appending(path: "termine.json") }
 
     init() {
-        dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        // Nicht im Cache-Ordner: den darf iOS bei knappem Speicher leeren, dann fehlte offline alles.
+        dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Offline", directoryHint: .isDirectory)
+        Self.prepare(dir)
+    }
+
+    /// Ordner anlegen und von der iCloud-Sicherung ausnehmen (Inhalte kommen jederzeit neu vom Server).
+    private static func prepare(_ dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = dir
+        try? url.setResourceValues(values)
     }
 
     /// Schlüssel einer Anfrage: Pfad und Parameter (sortiert)
@@ -37,7 +47,7 @@ actor OfflineCache {
     /// Beim Abmelden: alles Gespeicherte löschen (nächster Benutzer sieht nichts davon).
     func clear() {
         try? FileManager.default.removeItem(at: dir)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Self.prepare(dir)
     }
 
     /// Hält den Speicher klein: älteste Einträge löschen, wenn mehr als `maxBytes` belegt sind.
