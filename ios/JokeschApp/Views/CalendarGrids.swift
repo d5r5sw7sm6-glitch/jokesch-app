@@ -126,7 +126,8 @@ struct TimelineGrid: View {
                     .frame(height: hourHeight * 24)
                     .padding(.bottom, 12)
                 }
-                .task {
+                // auch nach dem Drehen (andere Stundenhöhe) wieder auf den Arbeitstag springen
+                .task(id: dense) {
                     try? await Task.sleep(for: .milliseconds(80))
                     proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
                 }
