@@ -164,9 +164,9 @@ Neue Farben oder Schriften nur in `Theme.swift` ergänzen, nicht in einzelnen Vi
 - Google Workspace oder private Gmail-Konten für den gemeinsamen Kalender?
 - Welche PostgreSQL-Version läuft im vorhandenen Docker auf dem Unraid-Server (mindestens 13,
   empfohlen 16)?
-- HIW-Anbindung: Welche Schnittstelle bzw. welcher Datenzugang ist möglich (Kundendaten,
-  HIW-Kalender)? Erkenntnisse aus dem Projekt „HIW BIG BANG“ bitte hier oder in einer eigenen
-  Datei `docs/hiw.md` festhalten, ohne echte Kundendaten.
+- HIW-Anbindung: Erkenntnisse aus dem Projekt „HIW BIG BANG“ stehen in [docs/hiw.md](hiw.md)
+  (Kalender läuft bereits über Google, Kundendaten lesend möglich). Offen: Variante direkt SQL
+  oder eigene HIW-API, Anmeldung und Netzweg.
 - Chat: WebSocket direkt im App-Server oder Polling als erster Schritt? Push über APNs braucht
   einen Schlüssel aus dem Apple-Entwicklerkonto (nie ins Repo).
 - Wann zieht der Server auf Unraid um (Voraussetzung für TestFlight)?
