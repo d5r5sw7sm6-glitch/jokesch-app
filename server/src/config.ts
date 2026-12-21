@@ -7,9 +7,7 @@ const schema = z.object({
   STORAGE_DIR: z.string().default("/data/projekte"),
   /** Öffentliche Adresse des App-Servers für Kunden-Links, z. B. https://app.jokesch.de */
   PUBLIC_URL: z
-    .string()
-    .url()
-    .optional()
+    .preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().url().optional())
     .transform((u) => u?.replace(/\/+$/, "")),
   /** Erster Admin: wird beim Start angelegt, wenn es den Benutzer noch nicht gibt */
   ADMIN_USERNAME: z.string().trim().optional(),
