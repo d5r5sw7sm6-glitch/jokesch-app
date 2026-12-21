@@ -1,5 +1,4 @@
 import PhotosUI
-import QuickLook
 import SwiftUI
 
 struct ProjectDetailView: View {
@@ -14,8 +13,7 @@ struct ProjectDetailView: View {
     @State private var uploading = false
     @State private var photoError: String?
     /// Großansicht: Fotos als Dateien für die Vorschau (Zoomen, Wischen, Teilen)
-    @State private var photoURLs: [URL] = []
-    @State private var photoPreview: URL?
+    @State private var photoPreview: PreviewRequest?
     /// Dokumente: erst auswählen, dann Zielordner wählen
     @State private var showDocImporter = false
     @State private var pendingDocs: [(name: String, data: Data)] = []
@@ -145,7 +143,12 @@ struct ProjectDetailView: View {
         .font(JKFont.regular(16))
         .jkScreen()
         .navigationBarTitleDisplayMode(.inline)
-        .quickLookPreview($photoPreview, in: photoURLs)
+        .fullScreenCover(item: $photoPreview) { req in
+            QuickLookSheet(request: req) { url, serverPath in
+                Task { await saveEditedPhoto(url, to: serverPath) }
+            }
+            .ignoresSafeArea()
+        }
         .fileImporter(isPresented: $showDocImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { readDocs(urls) }
         }
@@ -188,17 +191,33 @@ extension ProjectDetailView {
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var urls: [URL] = []
-        var selected: URL?
+        var paths: [URL: String] = [:]
+        var start = 0
         for (i, p) in photos.enumerated() {
             var name = (p.id as NSString).lastPathComponent
             if (name as NSString).pathExtension.isEmpty { name += ".jpg" }
-            let url = dir.appending(path: "\(i)-\(name)")
+            let sub = dir.appending(path: "\(i)")
+            try? FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            let url = sub.appending(path: name)
             guard (try? p.data.write(to: url)) != nil else { continue }
+            if p.id == photo.id { start = urls.count }
             urls.append(url)
-            if p.id == photo.id { selected = url }
+            paths[url] = p.id
         }
-        photoURLs = urls
-        photoPreview = selected ?? urls.first
+        guard !urls.isEmpty else { return }
+        photoPreview = PreviewRequest(urls: urls, start: start, serverPaths: paths)
+    }
+
+    /// Bearbeitetes Foto (Markierungen) als Kopie neben dem Original auf den Server
+    fileprivate func saveEditedPhoto(_ url: URL, to serverPath: String) async {
+        do {
+            let data = try Data(contentsOf: url)
+            let file = try await api.upload(data, to: project.id, path: editedCopyPath(for: serverPath))
+            photos.insert(ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date()), at: 0)
+            photoError = "Bearbeitete Fassung gespeichert: \((file.path as NSString).lastPathComponent)"
+        } catch {
+            photoError = "Speichern fehlgeschlagen: \(error.localizedDescription)"
+        }
     }
 
     /// Ausgewählte Dateien sofort einlesen (der Zugriff gilt nur kurz) und dann nach dem Zielordner fragen

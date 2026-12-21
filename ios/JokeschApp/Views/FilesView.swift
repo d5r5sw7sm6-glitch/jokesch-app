@@ -1,4 +1,3 @@
-import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -13,7 +12,7 @@ struct FilesView: View {
     @State private var loaded = false
     @State private var error: String?
     @State private var busy: String?
-    @State private var preview: URL?
+    @State private var preview: PreviewRequest?
     @State private var showImporter = false
     @State private var showNewFolder = false
     @State private var newFolderName = ""
@@ -85,7 +84,12 @@ struct FilesView: View {
         } message: {
             Text(deleting?.isFolder == true ? "Der Ordner und alle Dateien darin werden gelöscht." : "Die Datei wird gelöscht.")
         }
-        .quickLookPreview($preview)
+        .fullScreenCover(item: $preview) { req in
+            QuickLookSheet(request: req) { url, serverPath in
+                Task { await saveEdited(url, to: serverPath) }
+            }
+            .ignoresSafeArea()
+        }
         .task { if !loaded { await load() } }
         .refreshable { await load() }
     }
@@ -110,9 +114,23 @@ struct FilesView: View {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appending(path: f.name)
             try data.write(to: url)
-            preview = url
+            preview = PreviewRequest(urls: [url], start: 0, serverPaths: [url: f.path])
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Bearbeitete Datei (z. B. Markierungen auf einem Foto) als Kopie neben dem Original auf den Server
+    private func saveEdited(_ url: URL, to serverPath: String) async {
+        busy = "Änderungen werden gespeichert …"
+        defer { busy = nil }
+        do {
+            let data = try Data(contentsOf: url)
+            _ = try await api.upload(data, to: project.id, path: editedCopyPath(for: serverPath))
+            error = nil
+            await load()
+        } catch {
+            self.error = "Speichern fehlgeschlagen: \(error.localizedDescription)"
         }
     }
 
