@@ -33,6 +33,8 @@ final class AuthStore {
             Keychain.save(Session(token: result.token), for: Self.keychainKey)
             user = result.user
             state = .signedIn
+            // Eigenes Profil gleich speichern, damit die App beim nächsten Start auch ohne Netz öffnet
+            _ = try? await APIClient(auth: self).me()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -54,6 +56,8 @@ final class AuthStore {
         token = nil
         user = nil
         Keychain.delete(Self.keychainKey)
+        // Offline gespeicherte Inhalte gehören zur Anmeldung und werden mit gelöscht
+        Task { await OfflineCache.shared.clear() }
         state = .signedOut
     }
 
