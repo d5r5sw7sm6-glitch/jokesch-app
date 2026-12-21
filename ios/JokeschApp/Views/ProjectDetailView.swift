@@ -196,6 +196,8 @@ extension ProjectDetailView {
         for (i, p) in photos.enumerated() {
             var name = (p.id as NSString).lastPathComponent
             if (name as NSString).pathExtension.isEmpty { name += ".jpg" }
+            // Vorschau braucht die zum Inhalt passende Endung (z. B. RAW, das als .heic hochgeladen wurde)
+            name = ImageFormat.fixedName(name, for: p.data)
             let sub = dir.appending(path: "\(i)")
             try? FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
             let url = sub.appending(path: name)

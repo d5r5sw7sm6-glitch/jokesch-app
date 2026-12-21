@@ -25,6 +25,21 @@ extension Calendar {
     func days(from start: Date, count: Int) -> [Date] {
         (0..<count).map { addDays($0, to: startOfDay(for: start)) }
     }
+
+    func isSunday(_ date: Date) -> Bool { component(.weekday, from: date) == 1 }
+
+    /// `count` Tage ab `start` ohne Sonntage (Wochenansicht zeigt Montag bis Samstag).
+    /// Negatives `direction`: rückwärts ab dem Tag vor `start`, Ergebnis aufsteigend sortiert.
+    func workDays(from start: Date, count: Int, direction: Int = 1) -> [Date] {
+        var result: [Date] = []
+        var day = startOfDay(for: start)
+        if direction < 0 { day = addDays(-1, to: day) }
+        while result.count < count {
+            if !isSunday(day) { result.append(day) }
+            day = addDays(direction < 0 ? -1 : 1, to: day)
+        }
+        return result.sorted()
+    }
 }
 
 extension CalendarEvent {

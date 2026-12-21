@@ -112,7 +112,7 @@ struct FilesView: View {
             // eigener Unterordner, damit die Vorschau den echten Dateinamen zeigt
             let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let url = dir.appending(path: f.name)
+            let url = dir.appending(path: ImageFormat.fixedName(f.name, for: data))
             try data.write(to: url)
             preview = PreviewRequest(urls: [url], start: 0, serverPaths: [url: f.path])
         } catch {
