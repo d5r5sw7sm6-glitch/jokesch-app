@@ -100,36 +100,73 @@ struct TimelineGrid: View {
     private let gutter: CGFloat = 46
     private let cal = Calendar.jk
 
+    /// Zoom mit zwei Fingern, getrennt für hochkant und quer gemerkt
+    @AppStorage("kalender.zoom.hoch") private var zoomPortrait: Double = 1
+    @AppStorage("kalender.zoom.quer") private var zoomLandscape: Double = 1
+    /// Zoom während die Finger noch auf dem Bildschirm sind
+    @State private var liveZoom: CGFloat?
+    @State private var pinch = PinchState()
+    @State private var resetCount = 0
+
     private var compact: Bool { days.count > 3 }
+    private var storedZoom: CGFloat { CGFloat(dense ? zoomLandscape : zoomPortrait) }
+    /// Kleinste Stundenhöhe zeigt den ganzen Tag, größte etwa zwei Stunden pro Bildschirm
+    private var minRow: CGFloat { 12 }
+    private var maxRow: CGFloat { dense ? 140 : 220 }
+    private func clampZoom(_ z: CGFloat) -> CGFloat {
+        min(max(z, minRow / hourHeight), maxRow / hourHeight)
+    }
+    /// Tatsächliche Höhe einer Stunde (Grundhöhe × Zoom)
+    private var rowHeight: CGFloat { hourHeight * clampZoom(liveZoom ?? storedZoom) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             allDayRow
             Rectangle().fill(Color.jkLine).frame(height: 1)
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    ZStack(alignment: .topLeading) {
-                        hourLines
-                        HStack(spacing: 0) {
-                            Color.clear.frame(width: gutter)
-                            ForEach(days, id: \.self) { day in
-                                DayColumn(day: day, events: events, hourHeight: hourHeight, compact: compact,
-                                          onSelect: onSelect, onCreate: onCreate)
+            GeometryReader { outer in
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        ZStack(alignment: .topLeading) {
+                            hourLines
+                            HStack(spacing: 0) {
+                                Color.clear.frame(width: gutter)
+                                ForEach(days, id: \.self) { day in
+                                    DayColumn(day: day, events: events, hourHeight: rowHeight, compact: compact,
+                                              onSelect: onSelect) { start in
+                                        // langes Drücken während/kurz nach dem Zoomen legt keinen Termin an
+                                        guard !pinch.active, Date().timeIntervalSince(pinch.endedAt) > 0.8 else { return }
+                                        onCreate(start)
+                                    }
                                     .overlay(alignment: .leading) {
                                         Rectangle().fill(Color.jkLine).frame(width: 1)
                                     }
+                                }
                             }
+                            .padding(.trailing, 6)
                         }
-                        .padding(.trailing, 6)
+                        .frame(height: rowHeight * 24)
+                        .background(
+                            GeometryReader { g in
+                                Color.clear.preference(key: TimelineOffsetKey.self,
+                                                       value: g.frame(in: .named("timeline")).minY)
+                            }
+                        )
+                        .simultaneousGesture(zoomGesture)
+                        .padding(.bottom, 12)
                     }
-                    .frame(height: hourHeight * 24)
-                    .padding(.bottom, 12)
-                }
-                // auch nach dem Drehen (andere Stundenhöhe) wieder auf den Arbeitstag springen
-                .task(id: dense) {
-                    try? await Task.sleep(for: .milliseconds(80))
-                    proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
+                    .coordinateSpace(name: "timeline")
+                    .onPreferenceChange(TimelineOffsetKey.self) { pinch.offset = -$0 }
+                    // beim Zoomen bleibt die Uhrzeit unter den Fingern stehen
+                    .onChange(of: rowHeight) { _, newRow in
+                        guard pinch.active else { return }
+                        keepFocus(proxy: proxy, row: newRow, viewport: outer.size.height)
+                    }
+                    // nach dem Drehen (andere Stundenhöhe) und nach „Zoom zurücksetzen“ wieder auf den Arbeitstag springen
+                    .task(id: "\(dense)-\(resetCount)") {
+                        try? await Task.sleep(for: .milliseconds(80))
+                        proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
+                    }
                 }
             }
         }
@@ -139,12 +176,73 @@ struct TimelineGrid: View {
         if dense { denseHeader } else { fullHeader }
     }
 
+    private var isZoomed: Bool { abs(clampZoom(storedZoom) - 1) > 0.05 }
+
+    /// Kalenderwoche; nach dem Zoomen ein Knopf, der zur normalen Größe zurückspringt
+    @ViewBuilder private var kwCell: some View {
+        let kw = Text("KW \(cal.component(.weekOfYear, from: days.first ?? Date()))")
+            .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
+        if isZoomed {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    if dense { zoomLandscape = 1 } else { zoomPortrait = 1 }
+                }
+                resetCount += 1
+            } label: {
+                if dense {
+                    Image(systemName: "minus.magnifyingglass").font(.system(size: 12, weight: .semibold))
+                } else {
+                    VStack(spacing: 2) {
+                        kw
+                        Image(systemName: "minus.magnifyingglass").font(.system(size: 13, weight: .semibold))
+                    }
+                }
+            }
+            .foregroundStyle(Color.jkBlue)
+            .frame(width: gutter)
+            .accessibilityLabel("Zoom zurücksetzen")
+        } else {
+            kw.frame(width: gutter)
+        }
+    }
+
+    /// Zwei Finger auseinander: Stunden werden höher, Termine zeigen mehr Text
+    private var zoomGesture: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.01)
+            .onChanged { value in
+                if !pinch.active {
+                    pinch.active = true
+                    pinch.startZoom = clampZoom(storedZoom)
+                    // Stelle unter den Fingern: als Uhrzeit (in Stunden) und Abstand vom oberen Rand
+                    pinch.focusHour = value.startLocation.y / rowHeight
+                    pinch.viewportY = value.startLocation.y - pinch.offset
+                }
+                liveZoom = clampZoom(pinch.startZoom * value.magnification)
+            }
+            .onEnded { _ in
+                let z = Double(liveZoom ?? storedZoom)
+                if dense { zoomLandscape = z } else { zoomPortrait = z }
+                liveZoom = nil
+                pinch.active = false
+                pinch.endedAt = Date()
+            }
+    }
+
+    /// Scrollt so, dass die Uhrzeit unter den Fingern an derselben Stelle bleibt.
+    private func keepFocus(proxy: ScrollViewProxy, row: CGFloat, viewport: CGFloat) {
+        let hour = min(max(Int(pinch.focusHour.rounded(.down)), 0), 23)
+        let frac = pinch.focusHour - CGFloat(hour)
+        // gewünschte Oberkante der Stundenzeile im sichtbaren Bereich
+        let top = pinch.viewportY - frac * row
+        let span = viewport - row
+        guard abs(span) > 20 else { return }
+        proxy.scrollTo("h\(hour)", anchor: UnitPoint(x: 0, y: top / span))
+    }
+
     /// Eine Zeile „Mo 21“ statt Wochentag und großer Zahl übereinander
     private var denseHeader: some View {
         HStack(spacing: 0) {
-            Text("KW \(cal.component(.weekOfYear, from: days.first ?? Date()))")
-                .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
-                .frame(width: gutter)
+            kwCell
             ForEach(days, id: \.self) { day in
                 let today = cal.isDateInToday(day)
                 Text("\(JKDate.weekdayShort(day)) \(JKDate.dayNumber(day))")
@@ -161,9 +259,7 @@ struct TimelineGrid: View {
 
     private var fullHeader: some View {
         HStack(spacing: 0) {
-            Text("KW \(cal.component(.weekOfYear, from: days.first ?? Date()))")
-                .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
-                .frame(width: gutter)
+            kwCell
             ForEach(days, id: \.self) { day in
                 let today = cal.isDateInToday(day)
                 VStack(spacing: 2) {
@@ -220,14 +316,30 @@ struct TimelineGrid: View {
                         .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
                         .frame(width: gutter - 6, alignment: .trailing)
                         .offset(y: -6)
-                        .opacity(h == 0 ? 0 : 1)
+                        // ganz klein gezoomt nur jede zweite Uhrzeit, sonst überlappen die Zahlen
+                        .opacity(h == 0 || (rowHeight < 18 && !h.isMultiple(of: 2)) ? 0 : 1)
                     Rectangle().fill(Color.jkLine).frame(height: 1)
                 }
-                .frame(height: hourHeight, alignment: .top)
+                .frame(height: rowHeight, alignment: .top)
                 .id("h\(h)")
             }
         }
     }
+}
+
+/// Merkt sich Werte für das Zoomen, ohne bei jedem Scrollen neu zu zeichnen
+private final class PinchState {
+    var active = false
+    var startZoom: CGFloat = 1
+    var focusHour: CGFloat = 0
+    var viewportY: CGFloat = 0
+    var offset: CGFloat = 0
+    var endedAt = Date.distantPast
+}
+
+private struct TimelineOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Eine Tagesspalte im Stundenraster. Langes Drücken auf eine freie Stelle legt dort einen Termin an.
@@ -303,7 +415,8 @@ private struct EventBlock: View {
                 Text(event.boardTitle)
                     .font(JKFont.medium(compact ? 10 : 11))
                     .foregroundStyle(Color.jkText)
-                    .lineLimit(height >= 50 ? 3 : 1)
+                    // je höher der Block (z. B. hineingezoomt), desto mehr Zeilen
+                    .lineLimit(height >= 50 ? min(max(3, Int(height / 22)), 8) : 1)
                     // lange Wörter lieber etwas kleiner als mitten im Wort umbrechen
                     .minimumScaleFactor(0.7)
                 if height >= 34 {
@@ -317,6 +430,12 @@ private struct EventBlock: View {
                         .font(JKFont.light(compact ? 9 : 10))
                         .foregroundStyle(Color.jkBlue)
                         .lineLimit(1)
+                }
+                if let place = event.location, !place.isEmpty, height >= 110 {
+                    Text(place)
+                        .font(JKFont.light(compact ? 9 : 10))
+                        .foregroundStyle(Color.jkMuted)
+                        .lineLimit(2)
                 }
             }
             .padding(.horizontal, 3).padding(.vertical, 2)
