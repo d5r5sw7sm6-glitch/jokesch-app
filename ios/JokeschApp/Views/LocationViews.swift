@@ -98,7 +98,7 @@ struct LocationShareSheet: View {
                     Label("Standort senden", systemImage: "location.fill")
                         .font(JKFont.semibold(16)).frame(maxWidth: .infinity).padding(.vertical, 14)
                         .background(Color.jkBlue, in: RoundedRectangle(cornerRadius: 20))
-                        .foregroundStyle(Color.jkText)
+                        .foregroundStyle(.white)
                 }
                 .disabled(location == nil || sending)
                 .opacity(location == nil ? 0.4 : 1)

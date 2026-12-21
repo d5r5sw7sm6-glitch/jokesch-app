@@ -15,6 +15,9 @@ actor OfflineCache {
         dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Offline", directoryHint: .isDirectory)
         Self.prepare(dir)
+        // Frühere Versionen lagen im Cache-Ordner: dort nichts liegen lassen (wird beim Abmelden sonst nicht gelöscht)
+        let old = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Offline")
+        try? FileManager.default.removeItem(at: old)
     }
 
     /// Ordner anlegen und von der iCloud-Sicherung ausnehmen (Inhalte kommen jederzeit neu vom Server).
