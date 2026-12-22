@@ -125,7 +125,7 @@ final class DemoUITests: XCTestCase {
         app.segmentedControls.buttons["Liste"].tap()
         XCTAssertTrue(mine.waitForExistence(timeout: 10), "Schalter „Nur meine“ fehlt")
         if mine.isSelected { mine.tap() }
-        expect("Verstärker tauschen")
+        expect("Beratung Showroom")
         expect("Szenen programmieren", "ohne Filter")
         shot("kalender-01-liste-alle")
 
