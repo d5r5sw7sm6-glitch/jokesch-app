@@ -91,8 +91,13 @@ fi
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 log "START $old -> $new"
+# erst die Datenbank sichern; klappt das nicht, kein Update (und kein überflüssiges Image-Tag)
+if ! docker compose exec -T db pg_dump -U jokesch jokesch | gzip >"$BACKUPS/jokesch-auto-$stamp.sql.gz"; then
+  rm -f "$BACKUPS/jokesch-auto-$stamp.sql.gz"
+  log "FEHLER $new: Datenbank-Sicherung fehlgeschlagen, Update nicht eingespielt (nächster Versuch in 5 Minuten)"
+  exit 1
+fi
 docker image tag "$IMAGE:latest" "$IMAGE:auto-vorher-$stamp"
-docker compose exec -T db pg_dump -U jokesch jokesch | gzip >"$BACKUPS/jokesch-auto-$stamp.sql.gz"
 
 healthy() {
   for _ in $(seq 1 45); do
