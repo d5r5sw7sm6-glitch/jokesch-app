@@ -263,6 +263,10 @@ struct LoginResult: Decodable {
 }
 
 /// Datei oder Ordner im Projektordner auf dem Server.
+/// Bereich „Daten“: Ordner auf der Unraid-Freigabe, die zu keinem Projekt gehören.
+/// Steht bei den Datei-Funktionen an der Stelle der Projekt-ID.
+let datenAreaId = "daten"
+
 struct ProjectFile: Codable, Identifiable, Hashable {
     let name: String
     let path: String

@@ -321,7 +321,10 @@ final class APIClient {
         let _: OK = try await send("POST", "overtime/mail-test", ["userId": userId])
     }
 
-    // MARK: Fotos und Dateien im Projektordner
+    // MARK: Fotos und Dateien im Projektordner und im Bereich „Daten“
+
+    /// Pfad auf dem Server: ein Projekt oder der Bereich „Daten“ (`datenAreaId`)
+    nonisolated static func area(_ id: String) -> String { id == datenAreaId ? "daten" : "projects/\(id)" }
 
     /// Die neuesten Fotos aus dem Ordner "Fotos" (max. 60).
     func photos(in projectId: String) async throws -> [ProjectPhoto] {
@@ -357,12 +360,29 @@ final class APIClient {
 
     func files(in projectId: String, path: String) async throws -> [ProjectFile] {
         if let demo { return demo.files(projectId, path) }
-        return try await send("GET", "projects/\(projectId)/files", query: ["path": path])
+        return try await send("GET", "\(Self.area(projectId))/files", query: ["path": path])
     }
 
     func fileData(in projectId: String, path: String) async throws -> Data {
         if let demo { return demo.fileData[projectId + "|" + path] ?? Data() }
-        return try await raw("GET", "projects/\(projectId)/files/content", query: ["path": path])
+        return try await raw("GET", "\(Self.area(projectId))/files/content", query: ["path": path])
+    }
+
+    /// Große Dateien (meist Videos) direkt auf die Platte laden statt in den Arbeitsspeicher; ohne Offline-Kopie
+    func downloadFile(in projectId: String, path: String, to target: URL) async throws {
+        let req = try await request("GET", "\(Self.area(projectId))/files/content", query: ["path": path])
+        do {
+            let (tmp, response) = try await URLSession.shared.download(for: req)
+            let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+            if (response as? HTTPURLResponse)?.statusCode == 401 { auth.signOut() }
+            try Self.check(ok ? Data() : (try? Data(contentsOf: tmp)) ?? Data(), response)
+            try FileManager.default.moveItem(at: tmp, to: target)
+            wentOnline()
+        } catch {
+            guard Self.isConnectionProblem(error) else { throw error }
+            wentOffline()
+            throw APIError.offline(reading: true)
+        }
     }
 
     /// `replace`: vorhandene Datei gleichen Namens ersetzen (sonst hängt der Server „(2)“ an)
@@ -371,18 +391,18 @@ final class APIClient {
         if let demo { return demo.saveFile(projectId, path, data) }
         var query = ["path": path]
         if replace { query["replace"] = "1" }
-        let body = try await raw("PUT", "projects/\(projectId)/files", query: query, body: data)
+        let body = try await raw("PUT", "\(Self.area(projectId))/files", query: query, body: data)
         return try JSONDecoder().decode(ProjectFile.self, from: body)
     }
 
     func createFolder(in projectId: String, path: String) async throws {
         if let demo { demo.createFolder(projectId, path); return }
-        let _: OK = try await send("POST", "projects/\(projectId)/folders", ["path": path])
+        let _: OK = try await send("POST", "\(Self.area(projectId))/folders", ["path": path])
     }
 
     func deleteFile(in projectId: String, path: String) async throws {
         if let demo { demo.deleteFile(projectId, path); return }
-        let _: OK = try await send("DELETE", "projects/\(projectId)/files", query: ["path": path])
+        let _: OK = try await send("DELETE", "\(Self.area(projectId))/files", query: ["path": path])
     }
 
     // MARK: Kunden-Links
@@ -413,6 +433,7 @@ final class APIClient {
         _ = try? await projects()
         _ = try? await customers()
         _ = try? await chats()
+        _ = try? await files(in: datenAreaId, path: "")
         let now = Date()
         _ = try? await events(from: now.addingTimeInterval(-30 * 86_400), to: now.addingTimeInterval(120 * 86_400))
         await cache.trim()
@@ -470,6 +491,22 @@ final class APIClient {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    private func request(_ method: String, _ path: String, query: [String: String]) async throws -> URLRequest {
+        var url = base.appending(path: path)
+        if !query.isEmpty {
+            url.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) })
+            // iOS lässt „+“ stehen, der Server liest es als Leerzeichen: „Plan + Skizze.pdf“ wäre sonst nicht zu öffnen
+            if var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+                url = parts.url ?? url
+            }
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("Bearer \(try await auth.accessToken())", forHTTPHeaderField: "Authorization")
+        return req
+    }
+
     /// Anfrage mit Sitzungs-Token; liefert die rohe Antwort (z. B. Dateiinhalt).
     /// Antworten zum Ansehen (GET) werden gespeichert und ohne Verbindung von dort geliefert.
     private func raw(_ method: String, _ path: String, query: [String: String] = [:],
@@ -480,11 +517,7 @@ final class APIClient {
            let cached = await cachedRead(path, query) {
             return cached
         }
-        var url = base.appending(path: path)
-        if !query.isEmpty { url.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) }) }
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        req.setValue("Bearer \(try await auth.accessToken())", forHTTPHeaderField: "Authorization")
+        var req = try await request(method, path, query: query)
         if let json {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = json

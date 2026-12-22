@@ -1,12 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Projektordner auf dem Server durchsuchen: Ordner öffnen, Dateien ansehen, hochladen, löschen.
+/// Ordner auf dem Server durchsuchen: Ordner öffnen, Dateien ansehen, hochladen, löschen.
+/// Zeigt die Dateien eines Projekts oder den Bereich „Daten“ (`datenAreaId`).
 struct FilesView: View {
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth
-    let project: Project
+    @Environment(\.scenePhase) private var scenePhase
+    /// Projekt-ID oder `datenAreaId`
+    let areaId: String
     let path: String
+    /// Nur auf der obersten Ebene von „Daten“ (linke Spalte): Umschalter und gewählter Ordner
+    var section: Binding<ProjectsSection>?
+    var selection: Binding<String?>?
 
     @State private var files: [ProjectFile] = []
     @State private var loaded = false
@@ -18,11 +24,12 @@ struct FilesView: View {
     @State private var newFolderName = ""
     @State private var deleting: ProjectFile?
 
-    private var title: String { path.isEmpty ? "Dateien" : (path as NSString).lastPathComponent }
+    private var title: String { path.isEmpty ? (areaId == datenAreaId ? "Daten" : "Dateien") : (path as NSString).lastPathComponent }
     private var canDelete: Bool { auth.user?.managesProjects == true }
 
     var body: some View {
-        List {
+        List(selection: selection) {
+            if let section { ProjectsSectionPicker(section: section) }
             if let error {
                 Text(error).font(JKFont.light(13)).foregroundStyle(.red).listRowBackground(Color.clear)
             }
@@ -32,14 +39,17 @@ struct FilesView: View {
             }
             ForEach(files) { f in
                 Group {
-                    if f.isFolder {
-                        NavigationLink { FilesView(project: project, path: f.path) } label: { row(f) }
+                    if f.isFolder, selection != nil {
+                        NavigationLink(value: f.path) { row(f) }
+                    } else if f.isFolder {
+                        NavigationLink { FilesView(areaId: areaId, path: f.path) } label: { row(f) }
                     } else {
                         Button { Task { await open(f) } } label: { row(f) }
                             .buttonStyle(.plain)
+                            .selectionDisabled()
                     }
                 }
-                .listRowBackground(Color.jkSurface)
+                .listRowBackground(selection?.wrappedValue == f.path ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
                 .swipeActions {
                     if canDelete {
                         Button("Löschen", role: .destructive) { deleting = f }
@@ -52,13 +62,15 @@ struct FilesView: View {
             if loaded && files.isEmpty && error == nil {
                 ContentUnavailableView("Ordner ist leer", systemImage: "folder",
                                        description: Text("Über + kannst du Dateien hochladen."))
+                    .allowsHitTesting(false) // Umschalter darunter bleibt bedienbar
             }
         }
         .font(JKFont.regular(16))
-        .jkReadableWidth()
+        .frame(maxWidth: section == nil ? 760 : .infinity)
+        .frame(maxWidth: .infinity)
         .jkScreen()
         .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(section == nil ? .inline : .large)
         .toolbar {
             Menu {
                 Button { showImporter = true } label: { Label("Datei hochladen", systemImage: "square.and.arrow.up") }
@@ -91,18 +103,22 @@ struct FilesView: View {
             }
             .ignoresSafeArea()
         }
-        .task { if !loaded { await load() } }
+        // Jedes Mal neu einlesen: im Büro ändern sich die Ordner auch über das Netzlaufwerk
+        .task { await load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await load() } }
+        }
         .refreshable { await load() }
     }
 
     private func row(_ f: ProjectFile) -> some View {
         // Ordner stehen nur dann eingerückt, wenn daneben Dateien mit Vorschaubild liegen
-        FileRow(file: f, projectId: project.id, wide: files.contains { !$0.isFolder })
+        FileRow(file: f, projectId: areaId, wide: files.contains { !$0.isFolder })
     }
 
     private func load() async {
         do {
-            files = try await api.files(in: project.id, path: path)
+            files = try await api.files(in: areaId, path: path)
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -114,10 +130,16 @@ struct FilesView: View {
         busy = "„\(f.name)“ wird geladen …"
         defer { busy = nil }
         do {
-            let data = try await api.fileData(in: project.id, path: f.path)
             // eigener Unterordner, damit die Vorschau den echten Dateinamen zeigt
             let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if f.size > FileThumbnails.maxBytes, !api.isDemo {
+                let url = dir.appending(path: f.name)
+                try await api.downloadFile(in: areaId, path: f.path, to: url)
+                preview = PreviewRequest(urls: [url], start: 0, serverPaths: [url: f.path])
+                return
+            }
+            let data = try await api.fileData(in: areaId, path: f.path)
             let shown = ImageFormat.forPreview(f.name, data)
             let url = dir.appending(path: shown.name)
             try shown.data.write(to: url)
@@ -135,7 +157,7 @@ struct FilesView: View {
         do {
             let data = try Data(contentsOf: url)
             let target = editedTarget(for: serverPath, ext: url.pathExtension)
-            _ = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
+            _ = try await api.upload(data, to: areaId, path: target.path, replace: target.replace)
             error = nil
             await load()
         } catch {
@@ -151,7 +173,7 @@ struct FilesView: View {
             do {
                 let data = try Data(contentsOf: url)
                 let target = path.isEmpty ? url.lastPathComponent : "\(path)/\(url.lastPathComponent)"
-                try await api.upload(data, to: project.id, path: target)
+                try await api.upload(data, to: areaId, path: target)
                 error = nil
             } catch {
                 self.error = error.localizedDescription
@@ -165,7 +187,7 @@ struct FilesView: View {
         let name = newFolderName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         do {
-            try await api.createFolder(in: project.id, path: path.isEmpty ? name : "\(path)/\(name)")
+            try await api.createFolder(in: areaId, path: path.isEmpty ? name : "\(path)/\(name)")
             await load()
         } catch {
             self.error = error.localizedDescription
@@ -175,7 +197,7 @@ struct FilesView: View {
     private func delete(_ f: ProjectFile) async {
         deleting = nil
         do {
-            try await api.deleteFile(in: project.id, path: f.path)
+            try await api.deleteFile(in: areaId, path: f.path)
             files.removeAll { $0.id == f.id }
         } catch {
             self.error = error.localizedDescription

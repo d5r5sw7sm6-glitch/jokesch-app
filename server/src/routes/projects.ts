@@ -3,7 +3,8 @@ import { z } from "zod";
 import { managesMembers, managesProjects, requireRight, seesAllProjects, type AppUser } from "../auth.js";
 import { tx, type Db } from "../db.js";
 import { hashPassword, newToken } from "../password.js";
-import { disposition, isImage, StorageError, type Storage } from "../storage.js";
+import { StorageError, type Storage } from "../storage.js";
+import { fileRoutes } from "./files.js";
 
 const columns = `p.id, p.customer_id AS "customerId", c.name AS "customerName", p.name, p.description,
   p.status, p.all_members AS "allMembers", p.folder, p.created_by AS "createdBy", p.created_at AS "createdAt",
@@ -165,8 +166,8 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
 
   // ---------- Dateien ----------
 
-  async function projectFolder(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
-    const p = await load(req.user, req.params.id);
+  async function projectFolder(req: FastifyRequest, reply: FastifyReply) {
+    const p = await load(req.user, (req.params as { id: string }).id);
     if (!p) {
       reply.code(404).send({ error: "Projekt nicht gefunden" });
       return undefined;
@@ -178,58 +179,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     return p.folder;
   }
 
-  type FileReq = { Params: { id: string }; Querystring: { path?: string; replace?: string } };
-
-  /** Inhalt eines Ordners im Projekt, z. B. ?path=Fotos */
-  app.get<FileReq>("/projects/:id/files", async (req, reply) => {
-    const folder = await projectFolder(req, reply);
-    if (!folder) return;
-    return storage.list(folder, req.query.path);
-  });
-
-  /** Datei herunterladen bzw. anzeigen: ?path=Fotos/bild.jpg */
-  app.get<FileReq>("/projects/:id/files/content", async (req, reply) => {
-    const folder = await projectFolder(req, reply);
-    if (!folder) return;
-    const f = await storage.open(folder, req.query.path ?? "");
-    return reply
-      .header("content-type", f.type)
-      .header("content-length", f.size)
-      .header("content-disposition", disposition(f.name, isImage(f.name)))
-      .send(f.stream);
-  });
-
-  /**
-   * Datei hochladen: Rohdaten als application/octet-stream, Ziel in ?path=Fotos/bild.jpg.
-   * ?replace=1 ersetzt eine vorhandene Datei (bearbeitetes Foto), sonst wird „(2)“ angehängt.
-   */
-  app.put<FileReq>("/projects/:id/files", { bodyLimit: opts.maxUploadBytes }, async (req, reply) => {
-    const folder = await projectFolder(req, reply);
-    if (!folder) return;
-    if (!req.body || typeof (req.body as { pipe?: unknown }).pipe !== "function") {
-      return reply.code(415).send({ error: "Bitte als application/octet-stream senden" });
-    }
-    const replace = req.query.replace === "1" || req.query.replace === "true";
-    const entry = await storage.save(folder, req.query.path ?? "", req.body as import("node:stream").Readable, opts.maxUploadBytes, replace);
-    return reply.code(201).send(entry);
-  });
-
-  /** Neuen Unterordner anlegen: { path: "Fotos/Tag 1" } */
-  app.post<{ Params: { id: string } }>("/projects/:id/folders", async (req, reply) => {
-    const folder = await projectFolder(req, reply);
-    if (!folder) return;
-    const b = z.object({ path: z.string().min(1) }).parse(req.body);
-    await storage.createFolder(folder, b.path);
-    return reply.code(201).send({ ok: true });
-  });
-
-  /** Datei oder Ordner löschen: nur wer Projekte verwalten darf. */
-  app.delete<FileReq>("/projects/:id/files", { preHandler: requireRight(managesProjects) }, async (req, reply) => {
-    const folder = await projectFolder(req, reply);
-    if (!folder) return;
-    await storage.remove(folder, req.query.path ?? "");
-    return { ok: true };
-  });
+  fileRoutes(app, "/projects/:id", storage, opts.maxUploadBytes, projectFolder);
 
   // ---------- Kunden-Freigaben ----------
 

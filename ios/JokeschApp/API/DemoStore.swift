@@ -149,7 +149,7 @@ final class DemoStore {
 
     func files(_ projectId: String, _ path: String) -> [ProjectFile] {
         if path.isEmpty && demoFiles[key(projectId, "")] == nil {
-            demoFiles[key(projectId, "")] = ["Fotos", "Dokumente", "Pläne", "Kunde"].map {
+            demoFiles[key(projectId, "")] = (projectId == datenAreaId ? ["Preislisten", "Schulungen", "Vorlagen"] : ["Fotos", "Dokumente", "Pläne", "Kunde"]).map {
                 ProjectFile(name: $0, path: $0, isFolder: true, size: 0, modifiedAt: now())
             }
             addSampleFiles(projectId)
@@ -160,6 +160,8 @@ final class DemoStore {
 
     /// Erfundene Fotos und PDFs, damit die Vorschaubilder in den Ordnern zu sehen sind
     private func addSampleFiles(_ projectId: String) {
+        let daten = projectId == datenAreaId
+        if daten { createFolder(projectId, "Vorlagen/Briefe") }
         for (i, s) in [("sofa.fill", UIColor.systemTeal), ("tv.fill", .systemIndigo), ("hifispeaker.fill", .systemOrange)].enumerated() {
             let size = CGSize(width: 1200, height: 900)
             let data = UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.8) { ctx in
@@ -167,9 +169,11 @@ final class DemoStore {
                 ctx.fill(CGRect(origin: .zero, size: size))
                 UIImage(systemName: s.0)?.withTintColor(.white).draw(in: CGRect(x: 350, y: 250, width: 500, height: 400))
             }
-            _ = saveFile(projectId, "Fotos/Foto 2026-12-1\(i) 09.3\(i).12.jpg", data)
+            _ = saveFile(projectId, "\(daten ? "Schulungen" : "Fotos")/Foto 2026-12-1\(i) 09.3\(i).12.jpg", data)
         }
-        for (path, title) in [("Dokumente/Angebot Beispiel.pdf", "Angebot"), ("Pläne/Grundriss Beispiel.pdf", "Grundriss EG")] {
+        for (path, title) in daten
+            ? [("Vorlagen/Angebot Vorlage.pdf", "Angebot"), ("Vorlagen/Briefe/Anschreiben Vorlage.pdf", "Anschreiben"), ("Preislisten/Preisliste Beispiel.pdf", "Preisliste")]
+            : [("Dokumente/Angebot Beispiel.pdf", "Angebot"), ("Pläne/Grundriss Beispiel.pdf", "Grundriss EG")] {
             let page = CGRect(x: 0, y: 0, width: 595, height: 842)
             let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
                 ctx.beginPage()

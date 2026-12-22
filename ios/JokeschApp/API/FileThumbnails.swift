@@ -62,7 +62,7 @@ final class FileThumbnails {
     /// Dateiinhalt: möglichst der schon gespeicherte (z. B. aus der Fotoreihe des Projekts), sonst vom Server
     private func content(of file: ProjectFile, in projectId: String, api: APIClient) async -> Data? {
         if !api.isDemo {
-            let key = OfflineCache.key("projects/\(projectId)/files/content", ["path": file.path])
+            let key = OfflineCache.key("\(APIClient.area(projectId))/files/content", ["path": file.path])
             if let stored = await OfflineCache.shared.load(key), stored.count == file.size { return stored }
         }
         return try? await api.fileData(in: projectId, path: file.path)

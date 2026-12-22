@@ -46,7 +46,7 @@ struct ProjectDetailView: View {
                     Label("Projekt-Chat", systemImage: "bubble.left.and.bubble.right")
                 }
                 NavigationLink {
-                    FilesView(project: project, path: "")
+                    FilesView(areaId: project.id, path: "")
                 } label: {
                     Label("Dateien", systemImage: "folder")
                 }

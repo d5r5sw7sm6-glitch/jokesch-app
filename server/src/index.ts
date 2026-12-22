@@ -7,7 +7,7 @@ import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { SmtpMailer } from "./mail.js";
 import { migrate } from "./migrate.js";
-import { Storage } from "./storage.js";
+import { DATA_FOLDER, Storage } from "./storage.js";
 
 // Unraid-Konvention: Dateien für alle Freigabe-Benutzer les- und schreibbar (wie "New Permissions")
 process.umask(0o000);
@@ -29,6 +29,9 @@ if (await ensureAdmin(db, config.ADMIN_USERNAME, config.ADMIN_PASSWORD)) {
   console.log(`Admin "${config.ADMIN_USERNAME}" angelegt. Bitte das Passwort nach der ersten Anmeldung ändern.`);
 }
 await mkdir(config.STORAGE_DIR, { recursive: true });
+const storage = new Storage(config.STORAGE_DIR);
+// Bereich „Daten“ sofort anlegen, damit er im Netzlaufwerk schon da ist, bevor ihn jemand in der App öffnet
+await storage.createFolder("", DATA_FOLDER).catch((e) => console.error(`Ordner „${DATA_FOLDER}“ fehlt: ${(e as Error).message}`));
 let calendar: GoogleCalendar | null = null;
 if (config.GOOGLE_SERVICE_ACCOUNT_FILE && config.GOOGLE_CALENDAR_ID) {
   try {
@@ -75,5 +78,5 @@ if (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASSWORD_FILE) {
 } else {
   console.log("E-Mail-Versand nicht eingerichtet (SMTP_HOST, SMTP_USER oder SMTP_PASSWORD_FILE fehlt).");
 }
-const app = buildApp({ db, storage: new Storage(config.STORAGE_DIR), config, calendar, hiw, mailer, logger: true });
+const app = buildApp({ db, storage, config, calendar, hiw, mailer, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });

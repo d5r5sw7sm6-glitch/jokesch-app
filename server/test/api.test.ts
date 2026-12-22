@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -386,5 +386,58 @@ describe.skipIf(!url)("API", () => {
 
     const list = (await call("eva", "GET", `/chats/${global}/messages`)).json();
     expect(list.map((m: { body: string }) => m.body)).toEqual(["Moin zusammen!", ""]);
+  });
+
+  describe("Bereich „Daten“ und Netzlaufwerk", () => {
+    const put = (user: string, file: string, body: string) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/daten/files?path=${encodeURIComponent(file)}`,
+        headers: { authorization: `Bearer ${tokens[user]}`, "content-type": "application/octet-stream" },
+        payload: Buffer.from(body),
+      });
+    const list = async (sub = "") => (await call("max", "GET", `/daten/files?path=${encodeURIComponent(sub)}`)).json();
+
+    it("zeigt alle Mitarbeiter dieselben Ordner, löschen nur mit Recht", async () => {
+      expect((await app.inject({ method: "GET", url: "/api/daten/files" })).statusCode).toBe(401);
+      expect(await list()).toEqual([]);
+      expect(await readdir(root)).toEqual(["Daten"]);
+      expect((await call("max", "POST", "/daten/folders", { path: "Vorlagen/Verträge" })).statusCode).toBe(201);
+      expect((await put("max", "Vorlagen/Verträge/Muster.pdf", "pdf")).statusCode).toBe(201);
+      expect(await readdir(path.join(root, "Daten/Vorlagen/Verträge"))).toEqual(["Muster.pdf"]);
+      expect((await call("eva", "GET", `/daten/files/content?path=${encodeURIComponent("Vorlagen/Verträge/Muster.pdf")}`)).body).toBe("pdf");
+      expect((await call("max", "DELETE", "/daten/files?path=Vorlagen")).statusCode).toBe(403);
+      expect((await call("pl", "DELETE", "/daten/files?path=Vorlagen")).statusCode).toBe(200);
+      expect((await call("chef", "DELETE", "/daten/files")).statusCode).toBe(400);
+    });
+
+    it("öffnet Dateien, die über das Netzlaufwerk abgelegt wurden, unter ihrem echten Namen", async () => {
+      const dir = "Pla\u0308ne  2026"; // zerlegter Umlaut (Mac) und doppeltes Leerzeichen
+      const long = `${"x".repeat(150)}.txt`;
+      await mkdir(path.join(root, "Daten", dir), { recursive: true });
+      for (const n of ["A  +  B #1 100%.pdf", long, "Thumbs.db", ".DS_Store", "~$Brief.docx", "desktop.ini"]) {
+        await writeFile(path.join(root, "Daten", dir, n), n);
+      }
+      await symlink("/etc", path.join(root, "Daten", dir, "raus"));
+      expect((await list())[0].path).toBe(dir);
+      const files = await list(dir.normalize("NFC"));
+      expect(files.map((f: { name: string }) => f.name)).toEqual(["A  +  B #1 100%.pdf", long]);
+      for (const f of files) {
+        const r = await call("max", "GET", `/daten/files/content?path=${encodeURIComponent(f.path)}`);
+        expect(r.statusCode).toBe(200);
+        expect(r.body).toBe(f.name);
+      }
+      expect((await put("max", `${dir}/neu.txt`, "x")).json().path).toBe(`${dir}/neu.txt`);
+      expect(await readdir(path.join(root, "Daten"))).toEqual([dir]);
+      expect((await call("max", "GET", `/daten/files?path=${encodeURIComponent(`${dir}/raus`)}`)).statusCode).toBe(404);
+      expect((await call("max", "GET", `/daten/files?path=${encodeURIComponent("../")}`)).statusCode).toBe(400);
+    });
+
+    it("trennt einen Kunden namens „Daten“ vom Bereich „Daten“", async () => {
+      const c = (await call("chef", "POST", "/customers", { name: "daten" })).json();
+      const p = (await call("chef", "POST", "/projects", { customerId: c.id, name: "Kino" })).json();
+      expect(p.folder).toBe("daten (Kunde)/Kino");
+      expect(await list()).toEqual([]);
+    });
   });
 });
