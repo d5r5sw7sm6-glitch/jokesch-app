@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -40,10 +40,18 @@ export function safeRelative(rel: string | undefined): string {
   return parts.map(safeName).join("/");
 }
 
+/** Bereich „Daten“: fester Ordner auf oberster Ebene der Freigabe, neben den Kundenordnern der Projekte. */
+export const DATA_FOLDER = "Daten";
+
+/** Hilfsdateien von Windows, macOS, Office und Unraid, die in der App nichts zu suchen haben. */
+const isJunk = (name: string) =>
+  name.startsWith(".") || name.startsWith("~$") ||
+  ["thumbs.db", "desktop.ini", "$recycle.bin", "system volume information"].includes(name.toLowerCase());
+
 const mime: Record<string, string> = {
   ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".heic": "image/heic", ".gif": "image/gif",
   ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4",
-  ".mov": "video/quicktime", ".zip": "application/zip", ".dwg": "application/acad",
+  ".mov": "video/quicktime", ".m4v": "video/x-m4v", ".zip": "application/zip", ".dwg": "application/acad",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
@@ -66,9 +74,48 @@ export class Storage {
     return stat(this.abs(rel)).then(() => true, () => false);
   }
 
+  /**
+   * Prüft einen relativen Pfad aus einer Anfrage und gibt ihn so zurück, wie er auf der Platte heißt.
+   * Über das Netzlaufwerk entstehen Namen, die `safeName` verändern würde (doppelte Leerzeichen, zerlegte
+   * Umlaute vom Mac, sehr lange Namen); vorhandene Einträge behalten deshalb ihren Namen, neue Teile werden bereinigt.
+   */
+  private async resolve(base: string, rel: string | undefined): Promise<string> {
+    const parts = (rel ?? "").split(/[/\\]+/).filter((p) => p !== "" && p !== ".");
+    if (parts.some((p) => p === ".." || p.includes("\0"))) throw new StorageError("Ungültiger Pfad");
+    const out: string[] = [];
+    let missing = false;
+    for (const part of parts) {
+      const dir = path.posix.join(base, ...out);
+      let name = missing ? undefined : await this.entryName(dir, part);
+      if (name === undefined) {
+        missing = true;
+        name = safeName(part);
+      }
+      out.push(name);
+    }
+    return out.join("/");
+  }
+
+  private async entryName(dir: string, wanted: string): Promise<string | undefined> {
+    const info = (name: string) => lstat(this.abs(path.posix.join(dir, name))).catch(() => undefined);
+    let name: string | undefined = wanted;
+    let s = await info(wanted);
+    if (!s) {
+      const nfc = wanted.normalize("NFC");
+      name = (await readdir(this.abs(dir)).catch(() => [])).find((n) => n.normalize("NFC") === nfc);
+      s = name === undefined ? undefined : await info(name);
+    }
+    // Verknüpfungen könnten aus der Freigabe herausführen
+    if (s?.isSymbolicLink()) throw new StorageError("Nicht gefunden", 404);
+    return s ? name : undefined;
+  }
+
   /** Legt "<Kunde>/<Projekt>" mit Unterordnern an und gibt den relativen Pfad zurück. */
   async createProjectFolder(customer: string, project: string, subfolders: string[]): Promise<string> {
-    const base = `${safeName(customer)}/${safeName(project)}`;
+    let top = safeName(customer);
+    // Ein Kunde, der zufällig „Daten“ heißt, darf nicht im für alle sichtbaren Bereich „Daten“ landen
+    if (top.toLowerCase() === DATA_FOLDER.toLowerCase()) top += " (Kunde)";
+    const base = `${top}/${safeName(project)}`;
     let rel = base;
     for (let n = 2; await this.exists(rel); n++) rel = `${base} (${n})`;
     for (const f of subfolders) await mkdir(this.abs(`${rel}/${safeName(f)}`), { recursive: true });
@@ -77,7 +124,8 @@ export class Storage {
   }
 
   async list(projectFolder: string, sub = ""): Promise<FileEntry[]> {
-    const rel = path.posix.join(projectFolder, safeRelative(sub));
+    const inside = await this.resolve(projectFolder, sub);
+    const rel = path.posix.join(projectFolder, inside);
     let entries;
     try {
       entries = await readdir(this.abs(rel), { withFileTypes: true });
@@ -86,11 +134,13 @@ export class Storage {
     }
     const out: FileEntry[] = [];
     for (const e of entries) {
-      if (e.name.startsWith(".")) continue;
-      const s = await stat(this.abs(`${rel}/${e.name}`));
+      if (isJunk(e.name) || e.isSymbolicLink()) continue;
+      // Kann gerade über das Netzlaufwerk umbenannt oder gelöscht worden sein
+      const s = await stat(this.abs(`${rel}/${e.name}`)).catch(() => undefined);
+      if (!s) continue;
       out.push({
         name: e.name,
-        path: path.posix.join(safeRelative(sub), e.name),
+        path: path.posix.join(inside, e.name),
         isFolder: e.isDirectory(),
         size: e.isDirectory() ? 0 : s.size,
         modifiedAt: s.mtime.toISOString(),
@@ -104,7 +154,7 @@ export class Storage {
    * Mit `replace` wird eine vorhandene Datei gleichen Namens ersetzt (z. B. Foto mit Markierungen).
    */
   async save(projectFolder: string, filePath: string, data: Readable, maxBytes: number, replace = false): Promise<FileEntry> {
-    const rel = safeRelative(filePath);
+    const rel = await this.resolve(projectFolder, filePath);
     if (!rel) throw new StorageError("Dateiname fehlt");
     const dir = path.posix.dirname(rel) === "." ? "" : path.posix.dirname(rel);
     const ext = path.posix.extname(rel);
@@ -142,7 +192,7 @@ export class Storage {
   }
 
   async open(projectFolder: string, filePath: string) {
-    const rel = safeRelative(filePath);
+    const rel = await this.resolve(projectFolder, filePath);
     const full = this.abs(path.posix.join(projectFolder, rel));
     const s = await stat(full).catch(() => undefined);
     if (!rel || !s || !s.isFile()) throw new StorageError("Datei nicht gefunden", 404);
@@ -150,7 +200,7 @@ export class Storage {
   }
 
   async remove(projectFolder: string, filePath: string) {
-    const rel = safeRelative(filePath);
+    const rel = await this.resolve(projectFolder, filePath);
     if (!rel) throw new StorageError("Projektordner kann nicht gelöscht werden");
     const full = this.abs(path.posix.join(projectFolder, rel));
     const s = await stat(full).catch(() => undefined);
@@ -159,7 +209,7 @@ export class Storage {
   }
 
   async createFolder(projectFolder: string, folderPath: string) {
-    const rel = safeRelative(folderPath);
+    const rel = await this.resolve(projectFolder, folderPath);
     if (!rel) throw new StorageError("Ordnername fehlt");
     await mkdir(this.abs(path.posix.join(projectFolder, rel)), { recursive: true });
   }
@@ -173,7 +223,7 @@ export class Storage {
         else out.push(e);
       }
     };
-    await walk(safeRelative(sub));
+    await walk(sub);
     return out;
   }
 }

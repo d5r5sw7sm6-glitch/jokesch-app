@@ -26,6 +26,17 @@ Container (Standard) oder eure vorhandene (siehe unten).
 Der Container läuft als `nobody:users` (99:100) und legt Dateien mit offenen Rechten an, wie es
 Unraid für Freigaben erwartet. So können Mitarbeiter dieselben Dateien auch im Büro bearbeiten.
 
+## Als Netzlaufwerk am PC und Mac
+
+- Windows: im Explorer `\\<unraid>\Projekte` eingeben. Mac: im Finder *Gehe zu → Mit Server verbinden*,
+  `smb://<unraid>/Projekte`. Anmelden mit einem Unraid-Benutzer, der Lese-/Schreibrecht auf die Freigabe hat.
+- `Daten/` ist der Bereich **Daten** in der App: hier frei Ordner und Dateien ablegen, beliebig tief.
+  Alle angemeldeten Mitarbeiter sehen ihn; löschen dürfen in der App nur, wer Projekte verwalten darf.
+- `Kunde/Projekt/…` sind die Projektordner. Dateien darin erscheinen in der App unter *Projekt → Dateien*.
+  Kunden- und Projektordner **nicht umbenennen oder verschieben**, sonst findet die App sie nicht mehr.
+- Neue Projekte weiterhin in der App anlegen: ein von Hand angelegter Kundenordner wird kein Projekt.
+- Die App liest einen Ordner beim Öffnen neu ein. Hilfsdateien (`Thumbs.db`, `.DS_Store`, `~$…`) blendet sie aus.
+
 ## Sicherung
 
 - **Projektordner:** die Freigabe `Projekte` in euer normales Unraid-Backup aufnehmen.

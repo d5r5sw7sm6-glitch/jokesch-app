@@ -73,6 +73,7 @@ Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich
 | PUT | `/projects/:id/files?path=Fotos/a.jpg` (Rohdaten, `application/octet-stream`) | Projektmitglieder |
 | POST | `/projects/:id/folders` (`path`) | Projektmitglieder |
 | DELETE | `/projects/:id/files?path=…` | Admin, Projektleiter |
+| GET, PUT, DELETE, POST | `/daten/files`, `/daten/files/content`, `/daten/folders` (wie bei Projekten, Bereich „Daten“) | alle angemeldeten; Löschen nur Admin, Projektleiter |
 | GET / POST | `/projects/:id/shares` (`folder`, `password`, `expiresInDays`) | Admin, Projektleiter |
 | DELETE | `/projects/:id/shares/:shareId` | Admin, Projektleiter |
 | GET | `/chats` (mit `lastMessage`, `unreadCount`), `/projects/:id/chat` | sichtbare Chats |

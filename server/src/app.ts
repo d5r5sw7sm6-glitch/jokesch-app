@@ -5,6 +5,7 @@ import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
 import { HiwCategoryCache, HiwError, type HiwCustomerProvider } from "./hiw.js";
+import { fileRoutes } from "./routes/files.js";
 import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
@@ -16,7 +17,7 @@ import { overtimeRoutes } from "./routes/overtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { userRoutes } from "./routes/users.js";
-import { StorageError, type Storage } from "./storage.js";
+import { DATA_FOLDER, StorageError, type Storage } from "./storage.js";
 
 export function buildApp(opts: {
   db: Db;
@@ -71,6 +72,11 @@ export function buildApp(opts: {
         folders: opts.config.PROJECT_FOLDERS,
         maxUploadBytes,
         publicUrl: opts.config.PUBLIC_URL,
+      });
+      // Bereich „Daten“: Ordner und Dateien ohne Projekt, für alle angemeldeten Mitarbeiter
+      fileRoutes(secured, "/daten", opts.storage, maxUploadBytes, async () => {
+        await opts.storage.createFolder("", DATA_FOLDER);
+        return DATA_FOLDER;
       });
       chatRoutes(secured, opts.db, { maxUploadBytes });
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories));

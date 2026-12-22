@@ -196,6 +196,54 @@ final class DemoUITests: XCTestCase {
 
     // MARK: Dateien
 
+    /// Läuft auf iPhone und iPad (dort Ordnerliste links, Inhalt rechts)
+    func testDaten() {
+        launch()
+        openTab("Projekte")
+        expect("Heimkino Untergeschoss")
+        shot("daten-01-projekte")
+        app.segmentedControls.buttons["Daten"].tap()
+        expect("Vorlagen")
+        expect("Preislisten")
+        expectGone("Heimkino Untergeschoss", "im Bereich Daten")
+        shot("daten-02-uebersicht")
+        element("Vorlagen").tap()
+        expect("Angebot Vorlage.pdf")
+        Thread.sleep(forTimeInterval: 2)
+        shot("daten-03-ordner")
+        element("Briefe").tap()
+        expect("Anschreiben Vorlage.pdf")
+        shot("daten-04-unterordner")
+        element("Anschreiben Vorlage.pdf").tap()
+        Thread.sleep(forTimeInterval: 3)
+        shot("daten-05-pdf")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect("Anschreiben Vorlage.pdf")
+
+        if !app.segmentedControls.buttons["Projekte"].exists {
+            for _ in 0..<2 {
+                app.navigationBars.buttons.firstMatch.tap()
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+        // neuer Ordner auf der obersten Ebene
+        app.navigationBars.buttons["Hinzufügen"].firstMatch.tap()
+        app.buttons["Neuer Ordner"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("Montagevideos")
+        app.alerts.buttons["Anlegen"].tap()
+        expect("Montagevideos")
+        shot("daten-06-neuer-ordner")
+
+        app.segmentedControls.buttons["Projekte"].tap()
+        expect("Heimkino Untergeschoss", "nach dem Zurückschalten")
+        element("Heimkino Untergeschoss").tap()
+        expect("Projekt-Chat")
+        shot("daten-07-projekt")
+    }
+
     func testVorschaubilderUndLoeschen() {
         launch()
         openTab("Projekte")

@@ -35,9 +35,19 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR" \
             -resultBundlePath "$RUNNER_TEMP/demo.xcresult" CODE_SIGNING_ALLOWED=NO \
             | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
+      # Projekte/Daten auch zweispaltig auf dem iPad prüfen
+      - run: |
+          set -o pipefail
+          IPAD=$(xcrun simctl list devices available | grep -m1 "iPad Air" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl bootstatus "$IPAD" -b
+          xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
+            -destination "platform=iOS Simulator,id=$IPAD" -only-testing:JokeschUITests/DemoUITests/testDaten \
+            -resultBundlePath "$RUNNER_TEMP/ipad.xcresult" CODE_SIGNING_ALLOWED=NO \
+            | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
       - if: always()
         run: |
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/demo.xcresult" --output-path "$RUNNER_TEMP/bilder"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ipad.xcresult" --output-path "$RUNNER_TEMP/bilder/ipad" || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
