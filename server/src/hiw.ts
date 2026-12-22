@@ -29,27 +29,49 @@ export function likeEscape(s: string) {
   return s.replace(/[[%_]/g, (c) => `[${c}]`);
 }
 
-/** Suchbegriff in Wörter zerlegen (höchstens 4, je höchstens 40 Zeichen) */
+/** Suchbegriff in Wörter zerlegen (Leerzeichen, Komma oder Semikolon; höchstens 4, je höchstens 40 Zeichen) */
 export function searchWords(query: string) {
-  return query.trim().split(/\s+/).filter(Boolean).slice(0, 4).map((w) => w.slice(0, 40));
+  // ganze Telefonnummer mit Leerzeichen/Strichen („0211 / 123-45“, „+49 211 …“) als eine Nummer
+  if (/^[\d\s/+\-()]+$/.test(query.trim())) {
+    const digits = query.replace(/\D/g, "").replace(/^49(?=\d{6})/, "0").replace(/^0049/, "0");
+    if (digits.length >= 5 && /[\s/\-()+]/.test(query.trim())) return [digits.slice(0, 40)];
+  }
+  return query.trim().split(/[\s,;]+/).filter(Boolean).slice(0, 4).map((w) => w.slice(0, 40));
 }
 
+/** Höchstzahl Treffer je Suche (z. B. rund 70 „Müller“ sollen alle in die Liste passen) */
+export const MAX_RESULTS = 150;
+
 /**
- * SQL für die Suche: jedes Wort muss in Name, Vorname, Firma, Ort oder PLZ vorkommen.
+ * SQL für die Suche: jedes Wort muss in Name, Vorname, Firma, Straße, Ort oder PLZ vorkommen,
+ * Zahlen ab 5 Ziffern auch in einer Telefonnummer.
  * Eine reine Zahl findet zusätzlich die Kundennummer.
+ * Sortierung nach Treffergüte des ersten Worts: Kundennummer, Nachname genau („Müller“),
+ * Nachname beginnt damit („Müller-Lang“), Vorname/Firma beginnt damit, Wortanfang
+ * irgendwo („Familie Müller“), sonst irgendwo enthalten („Baumüller“); danach alphabetisch.
  */
 export function searchSql(words: string[]) {
-  const conds = words.map(
-    (_w, i) => `(NAME LIKE @w${i} OR VORNAME LIKE @w${i} OR FIRMA LIKE @w${i} OR ort LIKE @w${i} OR PLZ LIKE @w${i})`,
-  );
+  // Telefonnummern stehen in HIW uneinheitlich (Leerzeichen, „/“, „-“, „+49“): vor dem Vergleich angleichen
+  const phone = (col: string) =>
+    `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col},' ',''),'/',''),'-',''),'(',''),')',''),'+49','0')`;
+  const conds = words.map((w, i) => {
+    const tel = /^\d{5,}$/.test(w)
+      ? ` OR ${phone("TELEFON1")} LIKE @w${i} OR ${phone("TELEFON2")} LIKE @w${i} OR ${phone("MOBILTEL")} LIKE @w${i}`
+      : "";
+    return `(NAME LIKE @w${i} OR VORNAME LIKE @w${i} OR FIRMA LIKE @w${i} OR ort LIKE @w${i} OR PLZ LIKE @w${i} OR strasse LIKE @w${i}${tel})`;
+  });
   const byNumber = words.length === 1 && /^\d{1,9}$/.test(words[0]!) ? " OR KUNDNR = @nr" : "";
+  const nrRank = byNumber ? "WHEN KUNDNR = @nr THEN 0 " : "";
+  const rank = `CASE ${nrRank}WHEN NAME = @x0 THEN 1 WHEN NAME LIKE @p0 THEN 2
+    WHEN VORNAME LIKE @p0 OR FIRMA LIKE @p0 THEN 3
+    WHEN NAME LIKE @s0 OR FIRMA LIKE @s0 THEN 4 ELSE 5 END`;
   return `SET LOCK_TIMEOUT 3000;
-SELECT TOP 20 KUNDNR, RTRIM(NAME) AS NAME, RTRIM(VORNAME) AS VORNAME, RTRIM(FIRMA) AS FIRMA,
+SELECT TOP ${MAX_RESULTS} KUNDNR, RTRIM(NAME) AS NAME, RTRIM(VORNAME) AS VORNAME, RTRIM(FIRMA) AS FIRMA,
   RTRIM(strasse) AS STRASSE, RTRIM(PLZ) AS PLZ, RTRIM(ort) AS ORT,
   RTRIM(TELEFON1) AS TELEFON1, RTRIM(TELEFON2) AS TELEFON2, RTRIM(MOBILTEL) AS MOBILTEL, RTRIM(EMAIL) AS EMAIL
 FROM dbo.KUNDSTAMM WITH (READCOMMITTED)
 WHERE (${conds.join(" AND ")})${byNumber}
-ORDER BY NAME, VORNAME;`;
+ORDER BY ${rank}, NAME, VORNAME, ort, strasse;`;
 }
 
 const clean = (v: unknown) => {
@@ -103,6 +125,10 @@ export class HiwSqlCustomers implements HiwCustomerProvider {
         const rows: HiwCustomer[] = [];
         const req = new Request(searchSql(words), (err) => (err ? reject(err) : resolve(rows)));
         words.forEach((w, i) => req.addParameter(`w${i}`, TYPES.NVarChar, `%${likeEscape(w)}%`));
+        // für die Sortierung nach Treffergüte (erstes Wort)
+        req.addParameter("x0", TYPES.NVarChar, words[0]);
+        req.addParameter("p0", TYPES.NVarChar, `${likeEscape(words[0]!)}%`);
+        req.addParameter("s0", TYPES.NVarChar, `% ${likeEscape(words[0]!)}%`);
         if (words.length === 1 && /^\d{1,9}$/.test(words[0]!)) req.addParameter("nr", TYPES.Int, Number(words[0]));
         req.on("row", (cols) => {
           const row: Record<string, unknown> = {};

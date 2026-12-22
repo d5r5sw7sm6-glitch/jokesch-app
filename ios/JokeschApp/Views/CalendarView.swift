@@ -21,7 +21,11 @@ struct CalendarView: View {
     @AppStorage("kalender.ansicht") private var modeRaw = CalendarMode.woche.rawValue
     /// iPhone quer: wenig Höhe, daher kompakte Kopfzeile und Raster 8–20 Uhr auf einen Blick
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @State private var anchor = Calendar.jk.startOfDay(for: Date())
+    /// „Heute“ – wird beim Zurückkehren in die App und um Mitternacht nachgeführt,
+    /// sonst stünde die Liste nach einer Nacht im Hintergrund noch beim Vortag
+    @State private var today = Calendar.jk.startOfDay(for: Date())
     @State private var events: [CalendarEvent] = []
     @State private var error: String?
     @State private var draft: NewDraft?
@@ -52,9 +56,9 @@ struct CalendarView: View {
         get { CalendarMode(rawValue: modeRaw) ?? .woche }
     }
 
+    /// Liste ab heute; Termine, die früher begonnen haben und noch laufen, stehen unter „Heute“
     private var days: [Day] {
-        Dictionary(grouping: events) { cal.startOfDay(for: $0.start) }
-            .filter { $0.key >= cal.addDays(-1, to: cal.startOfDay(for: Date())) }
+        Dictionary(grouping: events.filter { $0.end > today || $0.start >= today }) { max(cal.startOfDay(for: $0.start), today) }
             .map { Day(day: $0.key, events: $0.value.sorted { ($0.allDay ? 0 : 1, $0.start) < ($1.allDay ? 0 : 1, $1.start) }) }
             .sorted { $0.day < $1.day }
     }
@@ -141,6 +145,12 @@ struct CalendarView: View {
                      : "„\(e.title)“ wird auch in Google Kalender gelöscht.")
             }
             .task(id: loadKey) { await load() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { followToday() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+                followToday()
+            }
         }
     }
 
@@ -356,7 +366,6 @@ struct CalendarView: View {
     private var range: (from: Date, to: Date) {
         switch mode {
         case .liste:
-            let today = cal.startOfDay(for: Date())
             return (cal.addDays(-1, to: today), cal.addDays(61, to: today))
         case .woche, .plantafel:
             let week = cal.startOfWeek(anchor)
@@ -385,6 +394,14 @@ struct CalendarView: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Neuer Tag: „Heute“ nachführen; wer gerade beim alten Heute war, springt mit
+    private func followToday() {
+        let now = cal.startOfDay(for: Date())
+        guard now != today else { return }
+        if anchor == today { anchor = now }
+        today = now
     }
 
     private func select(_ e: CalendarEvent) { showing = e }
@@ -710,7 +727,7 @@ struct HiwCustomerPicker: View {
                 if let error {
                     Text(error).font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 } else if query.trimmingCharacters(in: .whitespaces).count < 2 {
-                    Text("Name, Firma, Ort, PLZ oder Kundennummer eingeben.")
+                    Text("Name, Firma, Straße, Ort, PLZ, Telefon oder Kundennummer eingeben. Mehrere Wörter grenzen ein, z. B. „Müller Bahnhof“.")
                         .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 } else if results.isEmpty && !searching {
                     Text("Kein Kunde gefunden.").font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
@@ -731,6 +748,11 @@ struct HiwCustomerPicker: View {
                         }
                     }
                     .listRowBackground(Color.jkSurface)
+                }
+                // Server liefert höchstens 150 Treffer (beste zuerst)
+                if results.count >= 150 {
+                    Text("Es gibt noch mehr Treffer. Bitte genauer suchen, z. B. mit Vorname, Straße oder Ort.")
+                        .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 }
             }
             .overlay { if searching && results.isEmpty { ProgressView() } }
