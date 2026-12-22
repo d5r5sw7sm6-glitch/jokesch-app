@@ -81,6 +81,69 @@ describe.skipIf(!url)("API", () => {
     expect((await login("eva", "eva-passwort")).statusCode).toBe(403);
   });
 
+  describe("Werkstattleiter", () => {
+    let wl: string;
+    beforeEach(async () => {
+      const r = await call("chef", "POST", "/users", { username: "wl", displayName: "WL", role: "werkstattleiter", password: "wl-passwort" });
+      expect(r.statusCode).toBe(201);
+      wl = r.json().id;
+      tokens.wl = (await login("wl", "wl-passwort")).json().token;
+    });
+    const all = (on: boolean) => ({
+      canSeeAllProjects: on, canManageProjects: on, canEditCalendar: on, canManageUsers: on,
+      canViewOvertime: on, canApproveOvertime: on, canBookTimeOff: on,
+    });
+
+    it("darf anfangs alles wie ein Admin, einzelne Funktionen lassen sich abschalten", async () => {
+      expect((await call("wl", "GET", "/me")).json()).toMatchObject({ role: "werkstattleiter", ...all(true) });
+      const customer = (await call("wl", "POST", "/customers", { name: "Familie W" })).json();
+      const max = await userId("max");
+      const p = (await call("chef", "POST", "/projects", { customerId: customer.id, name: "Kino" })).json();
+      const members = (memberIds: string[]) => call("wl", "PUT", `/projects/${p.id}/members`, { allMembers: false, memberIds });
+      expect((await call("wl", "GET", "/projects")).json()).toHaveLength(1);
+      expect((await members([max])).json().memberIds).toHaveLength(2);
+      expect((await call("wl", "POST", "/projects", { customerId: customer.id, name: "Garten", memberIds: [max] })).json().memberIds).toHaveLength(2);
+
+      // nicht mehr alle Projekte: nur noch eigene, und dort bleibt er selbst Mitglied
+      await call("chef", "PATCH", `/users/${wl}`, { canSeeAllProjects: false });
+      expect((await members([max])).statusCode).toBe(404);
+      await call("chef", "PUT", `/projects/${p.id}/members`, { allMembers: false, memberIds: [wl] });
+      expect((await members([max])).json().memberIds).toContain(wl);
+
+      await call("chef", "PATCH", `/users/${wl}`, { canManageProjects: false, canManageUsers: false });
+      expect((await members([max])).statusCode).toBe(403);
+      expect((await call("wl", "POST", "/customers", { name: "X" })).statusCode).toBe(403);
+      expect((await call("wl", "POST", "/projects", { customerId: customer.id, name: "X" })).statusCode).toBe(403);
+      expect((await call("wl", "GET", `/projects/${p.id}/shares`)).statusCode).toBe(403);
+      expect((await call("wl", "DELETE", `/projects/${p.id}/files?path=x`)).statusCode).toBe(403);
+      expect((await call("wl", "PATCH", `/users/${max}`, { displayName: "M" })).statusCode).toBe(403);
+    });
+
+    it("verwaltet Mitarbeiter, aber keine Admins und Werkstattleiter", async () => {
+      const [chef, max] = [await userId("chef"), await userId("max")];
+      expect((await call("wl", "PATCH", `/users/${max}`, { role: "projektleiter", canViewOvertime: true })).statusCode).toBe(200);
+      expect((await call("wl", "POST", `/users/${max}/password`, { password: "neu-gesetzt" })).statusCode).toBe(200);
+      expect((await call("wl", "POST", "/users", { username: "neu", displayName: "N", password: "12345678" })).statusCode).toBe(201);
+      for (const role of ["admin", "werkstattleiter"]) {
+        expect((await call("wl", "PATCH", `/users/${max}`, { role })).statusCode).toBe(403);
+        expect((await call("wl", "POST", "/users", { username: "yy", displayName: "Y", role, password: "12345678" })).statusCode).toBe(403);
+      }
+      for (const id of [chef, wl]) {
+        expect((await call("wl", "PATCH", `/users/${id}`, { displayName: "Z" })).statusCode).toBe(403);
+        expect((await call("wl", "POST", `/users/${id}/password`, { password: "uebernommen" })).statusCode).toBe(403);
+      }
+    });
+
+    it("bekommt die Funktionen mit der Rolle und verliert sie mit ihr", async () => {
+      const max = await userId("max");
+      const patch = async (body: object) => (await call("chef", "PATCH", `/users/${max}`, body)).json();
+      expect(await patch({ role: "werkstattleiter", canManageUsers: false })).toMatchObject({ ...all(true), canManageUsers: false });
+      // Rolle unverändert mitgeschickt: Schalter bleiben, wie sie sind
+      expect(await patch({ role: "werkstattleiter", notifyOvertime: true })).toMatchObject({ canManageUsers: false, notifyOvertime: true });
+      expect(await patch({ role: "mitarbeiter" })).toMatchObject({ ...all(false), notifyOvertime: false });
+    });
+  });
+
   it("setzt Passwörter: selbst und durch den Admin", async () => {
     expect((await call("max", "POST", "/me/password", { current: "falsch", new: "neues-passwort" })).statusCode).toBe(400);
     expect((await call("max", "POST", "/me/password", { current: "max-passwort", new: "neues-passwort" })).statusCode).toBe(200);

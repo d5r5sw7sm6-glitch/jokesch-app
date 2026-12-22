@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { requireRole } from "../auth.js";
+import { managesProjects, requireRight, seesAllProjects } from "../auth.js";
 import type { Db } from "../db.js";
 
 const cols = (t = "") => `${t}id, ${t}name, ${t}contact_name AS "contactName", ${t}email, ${t}phone,
@@ -19,10 +19,10 @@ const body = z.object({
 });
 
 export function customerRoutes(app: FastifyInstance, db: Db) {
-  /** Admins sehen alle Kunden, alle anderen nur Kunden ihrer sichtbaren Projekte. */
+  /** Wer Projekte verwalten oder alle sehen darf, sieht alle Kunden, alle anderen nur Kunden ihrer sichtbaren Projekte. */
   app.get("/customers", async (req) => {
     const r =
-      req.user.role === "admin" || req.user.role === "projektleiter"
+      managesProjects(req.user) || seesAllProjects(req.user)
         ? await db.query(`SELECT ${columns} FROM customers ORDER BY name`)
         : await db.query(
             `SELECT DISTINCT ${cols("c.")} FROM customers c
@@ -34,7 +34,7 @@ export function customerRoutes(app: FastifyInstance, db: Db) {
     return r.rows;
   });
 
-  const manage = { preHandler: requireRole("admin", "projektleiter") };
+  const manage = { preHandler: requireRight(managesProjects) };
 
   app.post("/customers", manage, async (req, reply) => {
     const b = body.parse(req.body);

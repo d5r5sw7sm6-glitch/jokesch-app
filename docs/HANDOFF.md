@@ -18,7 +18,7 @@ Web-Version fürs Büro:
 - Kunden-Links: Kunden sehen einzelne, freigegebene Ordner ohne eigenes App-Konto
 - Chat pro Projekt und ein Firmen-Chat
 - Gemeinsamer Kalender (Entscheidung: Google Kalender, ein geteilter Kalender „Firma“)
-- Benutzer und Rollen (Admin, Projektleiter, Mitarbeiter)
+- Benutzer und Rollen (Admin, Werkstattleiter, Projektleiter, Mitarbeiter)
 - Später gewünscht: Anbindung an die Warenwirtschaft **HIW** (Kundendaten, HIW-Kalender)
 
 Oberfläche, Fehlermeldungen, Commits und Doku sind **auf Deutsch**.
@@ -72,7 +72,7 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 - Automatischer Projektordner `Kunde/Projekt/{Fotos,Dokumente,Pläne,Kunde}`.
 - Dateien hochladen, ansehen, herunterladen; löschen nur Projektleiter/Admin.
 - Kunden-Links auf einen Ordner, optional mit Passwort und Ablaufdatum, zurückziehbar.
-- Mitglieder eines Projekts legt nur der Admin fest.
+- Mitglieder eines Projekts legen Admins und Werkstattleiter fest.
 - iPad-Layout zweispaltig (Liste links, Detail rechts), Querformat auf dem iPad.
 - **Demo-Modus** in der App („Demo ansehen“, `DemoStore.swift`): funktioniert ohne Server.
 
@@ -153,7 +153,7 @@ Neue Farben oder Schriften nur in `Theme.swift` ergänzen, nicht in einzelnen Vi
 - **Kalender: Google Kalender** statt eigenem CalDAV-Server, und zwar **derselbe Kalender, den
   der HIW-Sync** auf dem HIW-Server nutzt (Entscheidung 21.12.2026). Kein Google-Login für Mitarbeiter.
 - **Kunden bekommen kein App-Konto**, sondern Links auf einzelne Ordner.
-- **Rollen:** Admin, Projektleiter, Mitarbeiter. Mitarbeiter sehen nur Kunden ihrer Projekte.
+- **Rollen:** Admin, Werkstattleiter (wie Admin, Funktionen einzeln abschaltbar, siehe README), Projektleiter, Mitarbeiter. Mitarbeiter sehen nur Kunden ihrer Projekte.
 - **Verteilung an Mitarbeiter per TestFlight**, sobald der Server läuft.
 - **Repository öffentlich** (Wunsch des Inhabers), daher strikt keine Geheimnisse einchecken.
 

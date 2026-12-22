@@ -18,7 +18,7 @@ den der HIW-Kalender-Sync** auf dem HIW-Server abgleicht. Dadurch gilt:
 - In der App angelegte Termine tragen den Ersteller in `extendedProperties.private`
   (`app_user_id`, `app_user_name`). Die HIW-Nummer (`hiw_nr`) setzt nur der HIW-Sync.
 - Rechte: Alle sehen alle Termine und dürfen neue anlegen. Mitarbeiter ändern und löschen nur
-  eigene App-Termine; Admins und Projektleiter alle, auch HIW-Termine.
+  eigene App-Termine; Admins, Projektleiter und Werkstattleiter (Funktion „Alle Termine ändern“) alle, auch HIW-Termine.
 
 ## Einrichtung auf Unraid
 

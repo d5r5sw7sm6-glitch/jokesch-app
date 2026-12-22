@@ -71,7 +71,8 @@ final class AuthStore {
 
     private func loadUser() async {
         do {
-            user = try await APIClient(auth: self).me()
+            let me = try await APIClient(auth: self).me()
+            if me != user { user = me }
             state = .signedIn
         } catch APIError.notSignedIn, APIError.http(401, _), APIError.http(403, _) {
             signOut()
