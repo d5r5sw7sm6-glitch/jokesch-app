@@ -597,7 +597,8 @@ private struct HorizontalScrollTracker: ViewModifier {
             content.onScrollGeometryChange(for: CGFloat.self) { geo in
                 max(0, geo.contentOffset.x + geo.contentInsets.leading)
             } action: { _, new in
-                if abs(new - x) > 0.5 { x = new }
+                // ohne Schwelle: beim Ausrollen kommen Schritte von 1/3 pt
+                x = new
             }
         } else {
             content
