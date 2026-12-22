@@ -512,6 +512,8 @@ struct BoardView: View {
                         }
                     }
                     .padding(.vertical, 8)
+                    // alle Zellen einer Zeile gleich hoch, damit die feste Namensspalte ganz deckt
+                    .fixedSize(horizontal: false, vertical: true)
                     ForEach(people, id: \.self) { person in
                         row(person)
                     }
@@ -565,6 +567,7 @@ struct BoardView: View {
                 .overlay(alignment: .leading) { Rectangle().fill(Color.jkLine).frame(width: 1) }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
     }
 }
