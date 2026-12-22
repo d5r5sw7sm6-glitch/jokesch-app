@@ -105,10 +105,14 @@ struct CalendarView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 4)
                     } else {
-                        modePicker
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: 560)
+                        // „Aktualisieren“ steht hier statt oben: Dort reicht der Platz neben Logo und Glocke nicht
+                        HStack(spacing: 12) {
+                            modePicker
+                            reloadButton
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: 560)
                         if mode != .liste {
                             periodControls(wide: wide, dense: false)
                                 .padding(.horizontal, 16)
@@ -138,9 +142,7 @@ struct CalendarView: View {
             .navigationBarTitleDisplayMode(.inline)
             .jkLogoToolbar()
             .toolbar {
-                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-                    .accessibilityLabel("Aktualisieren")
-                    .disabled(loading)
+                if verticalSizeClass == .compact { reloadButton }
                 if error == nil || mode != .liste {
                     Button { draft = NewDraft() } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Termin")
                 }
@@ -193,6 +195,12 @@ struct CalendarView: View {
     /// Platz für die Ganztags-Zeile über dem Raster (quer), damit 8–20 Uhr trotzdem ganz sichtbar sind
     private var allDayReserve: CGFloat {
         shown.contains { $0.allDay } ? 26 : 0
+    }
+
+    private var reloadButton: some View {
+        Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+            .accessibilityLabel("Aktualisieren")
+            .disabled(loading)
     }
 
     private var modePicker: some View {
