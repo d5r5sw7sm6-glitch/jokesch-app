@@ -194,6 +194,27 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    // MARK: Untere Leiste
+
+    /// Ab iOS 26 steht „Mehr“ rechts in einer eigenen Blase, abgesetzt von den übrigen Reitern
+    func testUntereLeiste() throws {
+        launch()
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad hat die Leiste oben")
+        for tab in ["Content", "Chat", "Kalender", "Kunden", "Mehr"] {
+            openTab(tab)
+            shot("leiste-\(tab)")
+        }
+        XCTAssertFalse(app.tabBars.buttons["Projekte"].exists)
+        let kunden = app.buttons["Kunden"].firstMatch.frame, mehr = app.buttons["Mehr"].firstMatch.frame
+        if #available(iOS 26.0, *) {
+            XCTAssertGreaterThan(mehr.minX, kunden.maxX, "„Mehr“ ist nicht abgesetzt")
+            XCTAssertEqual(mehr.width, mehr.height, accuracy: 12, "„Mehr“ ist nicht rund")
+        }
+        expect("Darstellung")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        shot("leiste-quer")
+    }
+
     // MARK: Neuigkeiten
 
     private var bell: XCUIElement { app.buttons["Neuigkeiten"].firstMatch }
@@ -204,7 +225,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(bell.waitForExistence(timeout: 10), "Glocke fehlt")
         let before = bell.label
         XCTAssertTrue(before.contains("nur für dich") && before.hasSuffix("3 für alle"), before)
-        for tab in ["Projekte", "Chat", "Kalender", "Kunden", "Mehr"] {
+        for tab in ["Content", "Chat", "Kalender", "Kunden", "Mehr"] {
             openTab(tab)
             XCTAssertTrue(bell.waitForExistence(timeout: 10) && bell.isHittable, "Glocke fehlt in \(tab)")
             shot("neu-01-\(tab)")
@@ -234,7 +255,7 @@ final class DemoUITests: XCTestCase {
     /// Läuft auf iPhone und iPad (dort Ordnerliste links, Inhalt rechts)
     func testDaten() {
         launch()
-        openTab("Projekte")
+        openTab("Content")
         expect("Heimkino Untergeschoss")
         shot("daten-01-projekte")
         app.segmentedControls.buttons["Daten"].tap()
@@ -284,7 +305,7 @@ final class DemoUITests: XCTestCase {
     /// Teilen-Menü: PDF aus der Vorschau an „Jokesch“ schicken und in einem Projektordner speichern
     func testTeilen() {
         launch()
-        openTab("Projekte")
+        openTab("Content")
         app.segmentedControls.buttons["Daten"].tap()
         element("Vorlagen").tap()
         // nicht der Reiter „Jokesch“ der App selbst, sondern die Zelle in der App-Reihe des Teilen-Menüs
@@ -327,7 +348,7 @@ final class DemoUITests: XCTestCase {
 
     func testVorschaubilderUndLoeschen() {
         launch()
-        openTab("Projekte")
+        openTab("Content")
         element("Heimkino Untergeschoss").tap()
         let files = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dateien'")).firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 10))
