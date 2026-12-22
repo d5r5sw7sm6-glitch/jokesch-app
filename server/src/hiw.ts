@@ -266,6 +266,12 @@ export function googleColorId(hex: string | null): string | undefined {
   return best[0];
 }
 
+/** „#RRGGBB“ zur Google-Terminfarbe (colorId 1–11) */
+export function googleColorHex(id: string | null | undefined): string | null {
+  const c = GOOGLE_COLORS.find((g) => g[0] === id);
+  return c ? "#" + c.slice(1).map((x) => (x as number).toString(16).padStart(2, "0")).join("").toUpperCase() : null;
+}
+
 /** Hält die Unterkategorien 10 Minuten vor, damit nicht jeder neue Termin HIW abfragt. */
 export class HiwCategoryCache {
   private cached: { list: HiwCategory[]; until: number } | null = null;

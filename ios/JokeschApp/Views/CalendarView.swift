@@ -548,7 +548,7 @@ struct EventRow: View {
                 }
             }
             .frame(width: 70, alignment: .trailing)
-            RoundedRectangle(cornerRadius: 2).fill(Color.jkBlue).frame(width: 3)
+            RoundedRectangle(cornerRadius: 2).fill(event.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(event.boardTitle).font(JKFont.medium(15))
                 if let person = event.boardPerson {

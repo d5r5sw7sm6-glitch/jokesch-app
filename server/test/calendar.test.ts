@@ -156,7 +156,7 @@ class MemoryCalendar implements CalendarProvider {
       start: i.start, end: i.end, allDay: !!i.allDay,
       location: i.location ?? null, description: i.description ?? null,
       createdBy: by.name, createdById: by.id, hiwNr: null, hiwKategorie: i.hiwKategorie?.nr ?? null,
-      origin: "online", htmlLink: null,
+      colorId: null, origin: "online", htmlLink: null,
     };
     this.events.set(e.id, e);
     return e;
@@ -276,6 +276,17 @@ describe.skipIf(!url)("Kalender-API", () => {
     expect((await call("max", "POST", "/calendar/events", { title: "X", start, end, hiwKategorie: 5 })).statusCode).toBe(400);
     // eva hat keine Farbe: Titel bleibt
     expect((await call("eva", "POST", "/calendar/events", { title: "Termin", start, end })).json()).toMatchObject({ title: "Termin", hiwKategorie: null });
+
+    // Anzeigefarbe: aus der Nummer, aus „[Name]“ (Termine aus HIW), sonst Google-Farbe, sonst keine
+    expect(own.color).toBe("#0080FF");
+    const fromGoogle = await cal.create({ title: "[Werkstatt] Abholung", start, end }, { id: "", name: "" });
+    const plain = await cal.create({ title: "Nur Google", start, end }, { id: "", name: "" });
+    plain.colorId = "11";
+    const painted = (await call("eva", "GET", "/calendar/events")).json() as { id: string; color: string | null }[];
+    const colorOf = (id: string) => painted.find((e) => e.id === id)?.color;
+    expect([colorOf(fromGoogle.id), colorOf(plain.id), colorOf(none.id)]).toEqual(["#FF00FF", "#D50000", null]);
+    cal.events.delete(fromGoogle.id);
+    cal.events.delete(plain.id);
 
     // ändern: neue Farbe tauscht das Präfix, auch ohne neuen Titel
     const moved = await call("max", "PATCH", `/calendar/events/${own.id}`, { hiwKategorie: 10002 });
