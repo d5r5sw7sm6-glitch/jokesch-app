@@ -526,7 +526,10 @@ struct BoardView: View {
                 )
             }
             .coordinateSpace(name: "board")
+            // iOS 18+: Scrollposition direkt; iOS 17: über die Lage des Inhalts (Rückfall)
+            .modifier(HorizontalScrollTracker(x: $scrollX))
             .onPreferenceChange(BoardOffsetKey.self) { minX in
+                if #available(iOS 18.0, *) { return }
                 let x = max(0, -minX)
                 if abs(x - scrollX) > 0.5 { scrollX = x }
             }
@@ -562,7 +565,7 @@ struct BoardView: View {
                 }
                 .padding(3)
                 .frame(width: dayWidth, alignment: .top)
-                .frame(minHeight: 44, alignment: .top)
+                .frame(minHeight: 44, maxHeight: .infinity, alignment: .top)
                 .background(cal.isDateInToday(day) ? Color.jkBlue.opacity(0.05) : Color.clear)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.jkLine).frame(width: 1) }
             }
@@ -583,6 +586,22 @@ private struct StickyColumn: ViewModifier {
             }
             .offset(x: x)
             .zIndex(1)
+    }
+}
+
+/// Meldet, wie weit eine ScrollView seitlich geschoben ist (ab iOS 18 zuverlässig beim Schieben)
+private struct HorizontalScrollTracker: ViewModifier {
+    @Binding var x: CGFloat
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geo in
+                max(0, geo.contentOffset.x + geo.contentInsets.leading)
+            } action: { _, new in
+                if abs(new - x) > 0.5 { x = new }
+            }
+        } else {
+            content
+        }
     }
 }
 
