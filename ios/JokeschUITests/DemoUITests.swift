@@ -287,18 +287,27 @@ final class DemoUITests: XCTestCase {
         openTab("Projekte")
         app.segmentedControls.buttons["Daten"].tap()
         element("Vorlagen").tap()
-        element("Angebot Vorlage.pdf").tap()
-        // Der Teilen-Knopf wandert beim Laden der PDF von oben nach unten; erst danach tippen
-        _ = app.buttons["Suchen"].waitForExistence(timeout: 20)
-        Thread.sleep(forTimeInterval: 1)
-        let share = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'share' OR label IN {'Teilen', 'Share'}")).firstMatch
-        XCTAssertTrue(share.waitForExistence(timeout: 20), "Teilen-Knopf der Vorschau fehlt")
-        share.tap()
         // nicht der Reiter „Jokesch“ der App selbst, sondern die Zelle in der App-Reihe des Teilen-Menüs
         let target = app.cells.matching(NSPredicate(format: "label == 'Jokesch'")).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 20), "„Jokesch“ fehlt im Teilen-Menü")
+        // Die PDF-Vorschau bleibt im Simulator manchmal weiß und öffnet dann kein Teilen-Menü: Datei neu öffnen
+        for attempt in 1...3 {
+            element("Angebot Vorlage.pdf").tap()
+            // Der Teilen-Knopf wandert beim Laden der PDF von oben nach unten; erst danach tippen
+            _ = app.buttons["Suchen"].waitForExistence(timeout: 20)
+            Thread.sleep(forTimeInterval: 1)
+            let share = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'share' OR label IN {'Teilen', 'Share'}")).firstMatch
+            XCTAssertTrue(share.waitForExistence(timeout: 20), "Teilen-Knopf der Vorschau fehlt")
+            share.tap()
+            if target.waitForExistence(timeout: 20) || attempt == 3 { break }
+            shot("teilen-00-versuch-\(attempt)-ohne-menue")
+            app.navigationBars.buttons.firstMatch.tap()
+            expect("Angebot Vorlage.pdf")
+        }
+        XCTAssertTrue(target.exists, "„Jokesch“ fehlt im Teilen-Menü")
         shot("teilen-01-menue")
         target.tap()
+        // Der erste Start der Erweiterung dauert auf einem frischen Simulator länger als 10 Sekunden
+        _ = app.staticTexts["Wohin speichern?"].waitForExistence(timeout: 40)
         expect("Wohin speichern?")
         expect("Angebot Vorlage")
         expect("Heimkino Untergeschoss")
