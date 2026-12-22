@@ -9,3 +9,5 @@ DerivedData/
 secrets/
 *service_account*.json
 *.p8
+ios/JokeschTeilen/Info.plist
+ios/**/*.entitlements

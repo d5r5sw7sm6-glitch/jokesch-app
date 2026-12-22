@@ -23,11 +23,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-    # Mitteilungen (Apple Push); TestFlight und App Store stellen beim Signieren selbst auf „production“ um
-    entitlements:
-      path: JokeschApp/JokeschApp.entitlements
-      properties:
-        aps-environment: development
     info:
       path: JokeschApp/Info.plist
       properties:
@@ -56,8 +51,62 @@ targets:
         NSMicrophoneUsageDescription: Damit du Überstunden einsprechen kannst.
         NSSpeechRecognitionUsageDescription: Damit aus deiner Sprache ein Überstunden-Eintrag wird.
         NSLocationWhenInUseUsageDescription: Damit du deinen Standort im Chat teilen kannst.
+    entitlements:
+      path: JokeschApp/JokeschApp.entitlements
+      properties:
+        # Eigene Gruppe der App zuerst: dort liegt die Anmeldung schon immer
+        keychain-access-groups: [$(AppIdentifierPrefix)de.jokesch.app]
+        # Mitteilungen (Apple Push); TestFlight und App Store stellen beim Signieren selbst auf „production“ um
+        aps-environment: development
+    dependencies:
+      - target: JokeschTeilen
     scheme:
       testTargets: [JokeschUITests]
+  # „Jokesch“ im Teilen-Menü anderer Apps
+  JokeschTeilen:
+    type: app-extension
+    platform: iOS
+    sources:
+      - JokeschTeilen
+      - JokeschApp/App/AppConfig.swift
+      - JokeschApp/Auth/Keychain.swift
+      - JokeschApp/Theme/Theme.swift
+      - JokeschApp/Resources/Fonts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.jokesch.app.teilen
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: JokeschTeilen/Info.plist
+      properties:
+        CFBundleDisplayName: Jokesch
+        CFBundleDevelopmentRegion: de
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts:
+          - Poppins-Light.ttf
+          - Poppins-Regular.ttf
+          - Poppins-Medium.ttf
+          - Poppins-SemiBold.ttf
+          - Poppins-ExtraBold.ttf
+        AppServerURL: $(APP_SERVER_URL)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 50
+              NSExtensionActivationSupportsImageWithMaxCount: 50
+              NSExtensionActivationSupportsMovieWithMaxCount: 50
+    entitlements:
+      path: JokeschTeilen/JokeschTeilen.entitlements
+      properties:
+        # Anmeldung der App mitbenutzen
+        keychain-access-groups: [$(AppIdentifierPrefix)de.jokesch.app]
   JokeschUITests:
     type: bundle.ui-testing
     platform: iOS

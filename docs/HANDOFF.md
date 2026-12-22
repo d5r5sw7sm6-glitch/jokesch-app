@@ -92,6 +92,9 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 
 - **Neuigkeiten und Mitteilungen** (Server + App): Glocke, Zahl am App-Symbol, Apple Push, siehe
   [mitteilungen.md](mitteilungen.md).
+- **Teilen aus anderen Apps** (`ios/JokeschTeilen`): „Jokesch“ im Teilen-Menü von Fotos, Dateien, Mail usw. speichert
+  bis zu 50 Dateien (je höchstens 500 MB) in einem Projektordner oder unter „Daten“. Eigene kleine Erweiterung mit
+  eigenem Server-Zugang; die Anmeldung liest sie aus dem gemeinsamen Schlüsselbund.
 
 **Noch nicht begonnen:**
 
