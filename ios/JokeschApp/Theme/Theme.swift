@@ -156,5 +156,3 @@ extension View {
             .background(Color.jkBackground.ignoresSafeArea())
     }
 }
-
-// Kleines Jokesch-Logo oben links in der Navigationsleiste der Hauptseiten
