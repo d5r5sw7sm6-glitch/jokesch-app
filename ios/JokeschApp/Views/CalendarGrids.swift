@@ -196,7 +196,7 @@ struct TimelineGrid: View {
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 4).padding(.vertical, 3)
-                                .background(Color.jkBlue.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
+                                .background(e.tint.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
                                 .contentShape(Rectangle())
                                 .onTapGesture { onSelect(e) }
                         }
@@ -299,7 +299,7 @@ private struct EventBlock: View {
     var body: some View {
         // Text immer oben im Termin, auch bei langen Terminen
         HStack(alignment: .top, spacing: 0) {
-            Rectangle().fill(Color.jkBlue).frame(width: 3)
+            Rectangle().fill(event.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(event.boardTitle)
                     .font(JKFont.medium(compact ? 10 : 11))
@@ -317,7 +317,7 @@ private struct EventBlock: View {
                 if let person = event.boardPerson, height >= 66 {
                     Text(person)
                         .font(JKFont.light(compact ? 9 : 10))
-                        .foregroundStyle(Color.jkBlue)
+                        .foregroundStyle(Color.jkMuted)
                         .lineLimit(1)
                 }
                 if let place = event.location, !place.isEmpty, height >= 110 {
@@ -331,8 +331,10 @@ private struct EventBlock: View {
             Spacer(minLength: 0)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.jkBlue.opacity(0.22))
+        .background(event.tint.opacity(0.22))
         .clipShape(RoundedRectangle(cornerRadius: 5))
+        // feiner Rand, damit auch Weiß (hell) oder Schwarz (dunkel) sichtbar bleibt
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.jkLine, lineWidth: 0.5))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -435,15 +437,15 @@ struct MonthGrid: View {
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 3).padding(.vertical, 1)
-                            .background(Color.jkBlue.opacity(e.allDay ? 0.35 : 0.18), in: RoundedRectangle(cornerRadius: 4))
+                            .background(e.tint.opacity(e.allDay ? 0.35 : 0.18), in: RoundedRectangle(cornerRadius: 4))
                     }
                     if dayEvents.count > 3 {
                         Text("+\(dayEvents.count - 3)").font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
                     }
                 } else {
                     HStack(spacing: 3) {
-                        ForEach(0..<min(dayEvents.count, 3), id: \.self) { _ in
-                            Circle().fill(Color.jkBlue).frame(width: 5, height: 5)
+                        ForEach(dayEvents.prefix(3)) { e in
+                            Circle().fill(e.tint).frame(width: 5, height: 5)
                         }
                     }
                     .frame(height: 5)
@@ -557,8 +559,11 @@ struct BoardView: View {
                             Text(e.boardTitle).font(JKFont.medium(11)).lineLimit(2)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(4)
-                        .background(Color.jkBlue.opacity(e.allDay ? 0.32 : 0.18), in: RoundedRectangle(cornerRadius: 6))
+                        .padding(.vertical, 4).padding(.leading, 9).padding(.trailing, 4)
+                        .background(e.tint.opacity(e.allDay ? 0.32 : 0.18), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(e.tint).frame(width: 3).padding(.vertical, 3) }
+                        // feiner Rand, damit auch Weiß (hell) oder Schwarz (dunkel) sichtbar bleibt
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.jkLine, lineWidth: 0.5))
                         .contentShape(Rectangle())
                         .onTapGesture { onSelect(e) }
                     }

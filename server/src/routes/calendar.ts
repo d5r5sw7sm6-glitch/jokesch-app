@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { stripPrefix, type CalendarEvent, type CalendarProvider } from "../calendar.js";
-import type { HiwCategory, HiwCategoryCache } from "../hiw.js";
+import { googleColorHex, type HiwCategory, type HiwCategoryCache } from "../hiw.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -58,6 +58,27 @@ async function category(req: FastifyRequest, nr: number | null, categories: HiwC
   return found;
 }
 
+/** „[Name]“ am Titelanfang (so schreibt der Abgleich die HIW-Unterkategorie in den Titel) */
+const prefixName = (title: string) => title.match(/^\s*\[([^\]]+)\]/)?.[1]?.trim().toLowerCase();
+
+/**
+ * Anzeigefarbe für die App: Farbe der HIW-Unterkategorie (über die Nummer oder „[Name]“ im Titel),
+ * sonst die Google-Terminfarbe, sonst null (App-Standard).
+ */
+async function colorizer(categories: HiwCategoryCache) {
+  // HIW nicht erreichbar: dann eben nur Google-Farben
+  const list = categories.available ? await categories.list().catch(() => [] as HiwCategory[]) : [];
+  const byNr = new Map(list.map((c) => [c.nr, c.color]));
+  const byName = new Map(list.map((c) => [c.name.toLowerCase(), c.color]));
+  return (e: CalendarEvent): CalendarEvent => {
+    const name = prefixName(e.title);
+    const color = (e.hiwKategorie !== null ? byNr.get(e.hiwKategorie) : undefined)
+      ?? (name ? byName.get(name) : undefined)
+      ?? googleColorHex(e.colorId);
+    return { ...e, color: color ?? null };
+  };
+}
+
 export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider | null, categories: HiwCategoryCache) {
   // Wird in einem eigenen Plugin-Bereich registriert, der Hook gilt also nur für die Kalender-Routen
   app.addHook("preHandler", async (_req, reply) => {
@@ -74,7 +95,8 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const to = q.to ? new Date(q.to) : new Date(from.getTime() + 61 * DAY);
     if (to <= from) return reply.code(400).send({ error: "„to“ muss nach „from“ liegen" });
     if (to.getTime() - from.getTime() > 400 * DAY) return reply.code(400).send({ error: "Zeitraum zu groß (max. 400 Tage)" });
-    return (await cal().list(from, to)).map((e) => ({ ...e, editable: mayEdit(req, e) }));
+    const [events, paint] = await Promise.all([cal().list(from, to), colorizer(categories)]);
+    return events.map((e) => ({ ...paint(e), editable: mayEdit(req, e) }));
   });
 
   app.post("/calendar/events", async (req, reply) => {
@@ -86,7 +108,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
       { ...b, ...(cat || hiwKategorie === null ? { hiwKategorie: cat } : {}) },
       { id: req.user.id, name: req.user.displayName },
     );
-    return reply.code(201).send({ ...e, editable: true });
+    return reply.code(201).send({ ...(await colorizer(categories))(e), editable: true });
   });
 
   app.patch<{ Params: { id: string } }>("/calendar/events/:id", async (req, reply) => {
@@ -106,7 +128,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     }
     // Ganztägig bleibt ganztägig, solange nichts anderes geschickt wird
     const e = await cal().update(id, { ...rest, ...change, allDay: b.allDay ?? existing.allDay });
-    return { ...e, editable: true };
+    return { ...(await colorizer(categories))(e), editable: true };
   });
 
   app.delete<{ Params: { id: string } }>("/calendar/events/:id", async (req, reply) => {

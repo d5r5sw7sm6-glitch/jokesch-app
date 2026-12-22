@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 enum Role: String, Codable, CaseIterable, Identifiable {
     case admin, projektleiter, mitarbeiter
@@ -448,6 +449,10 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
     var hiwNr: String?
     /// In der App gewählte Farbe in HIW (Unterkategorie); der Titel trägt dann „[Name] “ davor
     var hiwKategorie: Int?
+    /// Anzeigefarbe „#RRGGBB“ vom Server (Farbe aus HIW, sonst Google-Farbe)
+    var color: String?
+    /// Farbe für Balken und Hintergrund im Kalender; ohne Farbe das App-Blau
+    var tint: Color { Color(hexString: color) ?? Color.jkBlue }
     /// Herkunft laut Server: "hiw" oder "online"
     var origin: String?
     /// Kennzeichnung für die Anzeige: „HIW“ oder „Online“
@@ -467,7 +472,7 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
     }
 
     private enum Keys: String, CodingKey {
-        case id, title, start, end, allDay, location, description, createdBy, hiwNr, hiwKategorie, origin, editable
+        case id, title, start, end, allDay, location, description, createdBy, hiwNr, hiwKategorie, color, origin, editable
     }
 
     init(from decoder: Decoder) throws {
@@ -489,6 +494,7 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
         createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
         hiwNr = try c.decodeIfPresent(String.self, forKey: .hiwNr)
         hiwKategorie = try c.decodeIfPresent(Int.self, forKey: .hiwKategorie)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
         editable = try c.decodeIfPresent(Bool.self, forKey: .editable) ?? false
     }

@@ -26,6 +26,10 @@ export interface CalendarEvent {
   hiwNr: string | null;
   /** HIW-Unterkategorie (bestimmt die Farbe in HIW), wenn sie in der App gewählt wurde */
   hiwKategorie: number | null;
+  /** Google-Terminfarbe (colorId 1–11), z. B. vom Abgleich aus der HIW-Farbe gesetzt */
+  colorId: string | null;
+  /** Anzeigefarbe „#RRGGBB“ (Farbe aus HIW, sonst Google-Farbe); setzt die Kalender-Route */
+  color?: string | null;
   /** Wo der Termin ursprünglich angelegt wurde: „hiw“ (vom HIW-Sync aus HIW übernommen) oder „online“ (App oder Google) */
   origin: "hiw" | "online";
   htmlLink: string | null;
@@ -108,6 +112,7 @@ export function toEvent(g: GEvent, serviceEmail?: string): CalendarEvent {
     createdById: priv.app_user_id ?? null,
     hiwNr: priv.hiw_nr ?? null,
     hiwKategorie: /^\d+$/.test(priv.hiw_kategorie ?? "") ? Number(priv.hiw_kategorie) : null,
+    colorId: g.colorId ?? null,
     origin: fromHiw ? "hiw" : "online",
     htmlLink: g.htmlLink ?? null,
   };

@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import {
+  googleColorHex,
   googleColorId,
   hiwColor,
   HiwCategoryCache,
@@ -31,6 +32,8 @@ describe("HIW-Farben", () => {
     };
     for (const [hex, id] of Object.entries(expected)) expect([hex, googleColorId(hex)]).toEqual([hex, id]);
     expect(googleColorId(null)).toBeUndefined();
+    expect(googleColorHex("7")).toBe("#039BE5");
+    expect(googleColorHex(null)).toBeNull();
   });
 
   it("fragt HIW nur alle paar Minuten nach den Farben", async () => {

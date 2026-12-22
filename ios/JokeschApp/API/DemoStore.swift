@@ -110,6 +110,10 @@ final class DemoStore {
         ]
         // Beispiele für Termine, die aus HIW kommen
         for id in ["e2", "e4", "e6"] { if let i = events.firstIndex(where: { $0.id == id }) { events[i].origin = "hiw" } }
+        // Beispielfarben wie aus HIW
+        for (id, color) in [("e2", "#FF8040"), ("e4", "#0080FF"), ("e6", "#FF00FF"), ("e7", "#00C060")] {
+            if let i = events.firstIndex(where: { $0.id == id }) { events[i].color = color }
+        }
         refreshChatPreviews()
     }
 
@@ -298,6 +302,7 @@ final class DemoStore {
         var ev = CalendarEvent(id: id, title: title, start: start, end: end, allDay: e.allDay, location: e.location,
                                description: e.description, attendees: [me.displayName], createdBy: me.displayName)
         ev.hiwKategorie = cat?.nr
+        ev.color = cat?.color
         return ev
     }
 
