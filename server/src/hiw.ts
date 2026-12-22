@@ -39,8 +39,11 @@ export function searchWords(query: string) {
   return query.trim().split(/[\s,;]+/).filter(Boolean).slice(0, 4).map((w) => w.slice(0, 40));
 }
 
-/** Höchstzahl Treffer je Suche (z. B. rund 70 „Müller“ sollen alle in die Liste passen) */
-export const MAX_RESULTS = 150;
+/**
+ * Höchstzahl Treffer je Suche (in HIW gibt es z. B. über 230 Einträge mit „Müller“).
+ * Geliefert wird einer mehr, damit die App erkennt, dass es noch weitere gibt.
+ */
+export const MAX_RESULTS = 300;
 
 /**
  * SQL für die Suche: jedes Wort muss in Name, Vorname, Firma, Straße, Ort oder PLZ vorkommen,
@@ -53,7 +56,7 @@ export const MAX_RESULTS = 150;
 export function searchSql(words: string[]) {
   // Telefonnummern stehen in HIW uneinheitlich (Leerzeichen, „/“, „-“, „+49“): vor dem Vergleich angleichen
   const phone = (col: string) =>
-    `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col},' ',''),'/',''),'-',''),'(',''),')',''),'+49','0')`;
+    `REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col},' ',''),'/',''),'-',''),'(',''),')',''),'+49','0'),'0049','0')`;
   const conds = words.map((w, i) => {
     const tel = /^\d{5,}$/.test(w)
       ? ` OR ${phone("TELEFON1")} LIKE @w${i} OR ${phone("TELEFON2")} LIKE @w${i} OR ${phone("MOBILTEL")} LIKE @w${i}`
@@ -66,7 +69,7 @@ export function searchSql(words: string[]) {
     WHEN VORNAME LIKE @p0 OR FIRMA LIKE @p0 THEN 3
     WHEN NAME LIKE @s0 OR FIRMA LIKE @s0 THEN 4 ELSE 5 END`;
   return `SET LOCK_TIMEOUT 3000;
-SELECT TOP ${MAX_RESULTS} KUNDNR, RTRIM(NAME) AS NAME, RTRIM(VORNAME) AS VORNAME, RTRIM(FIRMA) AS FIRMA,
+SELECT TOP ${MAX_RESULTS + 1} KUNDNR, RTRIM(NAME) AS NAME, RTRIM(VORNAME) AS VORNAME, RTRIM(FIRMA) AS FIRMA,
   RTRIM(strasse) AS STRASSE, RTRIM(PLZ) AS PLZ, RTRIM(ort) AS ORT,
   RTRIM(TELEFON1) AS TELEFON1, RTRIM(TELEFON2) AS TELEFON2, RTRIM(MOBILTEL) AS MOBILTEL, RTRIM(EMAIL) AS EMAIL
 FROM dbo.KUNDSTAMM WITH (READCOMMITTED)

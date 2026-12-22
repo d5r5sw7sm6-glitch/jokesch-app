@@ -211,7 +211,7 @@ final class APIClient {
         if let demo { demo.events.removeAll { $0.id == id }; return }
         let _: OK = try await send("DELETE", "calendar/events/\(id)")
     }
-    /// Kunden aus HIW suchen (Name, Firma, Straße, Ort, PLZ oder Kundennummer), höchstens 150 Treffer, beste zuerst
+    /// Kunden aus HIW suchen (Name, Firma, Straße, Ort, PLZ oder Kundennummer), höchstens 300 Treffer (plus einer als Zeichen für „mehr“), beste zuerst
     func hiwCustomers(matching query: String) async throws -> [HiwCustomer] {
         if let demo { return demo.hiwCustomers(matching: query) }
         return try await send("GET", "hiw/customers", query: ["q": query])

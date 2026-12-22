@@ -732,7 +732,7 @@ struct HiwCustomerPicker: View {
                 } else if results.isEmpty && !searching {
                     Text("Kein Kunde gefunden.").font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 }
-                ForEach(results) { c in
+                ForEach(results.prefix(300)) { c in
                     Button {
                         onPick(c)
                         dismiss()
@@ -749,8 +749,8 @@ struct HiwCustomerPicker: View {
                     }
                     .listRowBackground(Color.jkSurface)
                 }
-                // Server liefert höchstens 150 Treffer (beste zuerst)
-                if results.count >= 150 {
+                // Server liefert höchstens 300 Treffer (beste zuerst) und einen mehr, wenn es weitere gibt
+                if results.count > 300 {
                     Text("Es gibt noch mehr Treffer. Bitte genauer suchen, z. B. mit Vorname, Straße oder Ort.")
                         .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 }
