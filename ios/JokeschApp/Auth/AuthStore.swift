@@ -52,6 +52,7 @@ final class AuthStore {
             // Sitzung auch auf dem Server beenden (ohne auf die Antwort zu warten)
             Task { await APIClient.logout(token: token) }
         }
+        if !isDemo { PushCenter.shared.stop() }
         isDemo = false
         token = nil
         user = nil

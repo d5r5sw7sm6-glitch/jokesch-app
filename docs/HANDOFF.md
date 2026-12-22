@@ -90,9 +90,12 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   App oder im Browser (`/freigabe`), E-Mail an Freigebende, Einzelrechte je Person, Excel. Regeln und
   Einrichtung des Postfachs: [ueberstunden.md](ueberstunden.md).
 
+- **Neuigkeiten und Mitteilungen** (Server + App): Glocke, Zahl am App-Symbol, Apple Push, siehe
+  [mitteilungen.md](mitteilungen.md).
+
 **Noch nicht begonnen:**
 
-- Push-Benachrichtigungen (APNs) für neue Chat-Nachrichten, später ggf. WebSocket statt Abfrage
+- ggf. WebSocket statt Abfrage im offenen Chat
 - Web-Version fürs Büro (`web/`, geplant als Phase 5)
 - HIW-Anbindung (vom Inhaber vorerst zurückgestellt)
 - Server-Betrieb auf Unraid (vom Inhaber auf später verschoben), danach Verteilung per TestFlight

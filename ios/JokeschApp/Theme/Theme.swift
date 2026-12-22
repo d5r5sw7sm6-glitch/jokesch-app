@@ -16,6 +16,9 @@ extension Color {
     /// Akzent: im Hellen dunkleres Blau, damit Text auf Weiß lesbar bleibt
     static let jkBlue = Color(dark: 0x4FA8E4, light: 0x1C74B3)
 
+    /// „Nur für dich“ in den Neuigkeiten, mit weißer Schrift lesbar
+    static let jkPersonal = Color(dark: 0xD9661F, light: 0xB84E0E)
+
     init(hex: UInt32) {
         self.init(uiColor: UIColor(hex: hex))
     }
@@ -176,6 +179,7 @@ extension View {
 }
 
 // Kleines Jokesch-Logo oben links in der Navigationsleiste der Hauptseiten
+/// Logo oben links und Glocke mit den Neuigkeiten oben rechts, in allen Reitern gleich
 struct JKLogoToolbar: ViewModifier {
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// In der schmalen Seitenleiste des iPads fehlt der Platz für Logo, Titel und Knöpfe
@@ -185,7 +189,7 @@ struct JKLogoToolbar: ViewModifier {
         // Auf dem iPad (breite Seitenleiste) bleibt der Platz für Titel und Knöpfe
         // Die Seitenspalte selbst meldet .compact, daher zusätzlich aufs iPad prüfen
         if inSidebar && (sizeClass == .regular || UIDevice.current.userInterfaceIdiom == .pad) {
-            content
+            content.toolbar { ToolbarItem(placement: .topBarTrailing) { NewsBell() } }
         } else {
             withLogo(content)
         }
@@ -200,6 +204,7 @@ struct JKLogoToolbar: ViewModifier {
             } else {
                 ToolbarItem(placement: .topBarLeading) { logo }
             }
+            ToolbarItem(placement: .topBarTrailing) { NewsBell() }
         }
     }
 

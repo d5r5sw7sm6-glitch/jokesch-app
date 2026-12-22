@@ -36,6 +36,12 @@ const schema = z.object({
   SMTP_FROM: z.string().trim().optional(),
   /** Datei mit dem Passwort des Postfachs (im Container, z. B. /secrets/smtp_password) */
   SMTP_PASSWORD_FILE: z.string().trim().optional(),
+  /** Mitteilungen ans iPhone (Apple Push): .p8-Schlüssel aus dem Entwicklerkonto, siehe docs/mitteilungen.md */
+  APNS_KEY_FILE: z.string().trim().optional(),
+  APNS_KEY_ID: z.string().trim().optional(),
+  APNS_TEAM_ID: z.string().trim().default("2DAZJ2Z5A5"),
+  /** Bundle-ID der App */
+  APNS_TOPIC: z.string().trim().default("de.jokesch.app"),
   /** Maximale Dateigröße beim Hochladen in MB */
   MAX_UPLOAD_MB: z.coerce.number().default(500),
 });

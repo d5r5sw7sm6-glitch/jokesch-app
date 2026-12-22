@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct JokeschApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var auth: AuthStore
     @State private var api: APIClient
 

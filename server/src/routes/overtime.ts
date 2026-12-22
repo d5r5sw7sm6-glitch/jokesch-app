@@ -3,6 +3,7 @@ import { z } from "zod";
 import { managesUsers, requireRight as need } from "../auth.js";
 import type { Db } from "../db.js";
 import type { Mailer } from "../mail.js";
+import type { News } from "../news.js";
 import {
   accountOf, accounts, bookTimeOff, canApprove, canBook, canView, createEntry, decide, deleteBooking, deleteEntry,
   entriesInRange, entriesOf, openFor, recentlyDecided, setStart, updateEntry, type OvertimeRow,
@@ -34,9 +35,10 @@ export const decisionBody = z.object({
 });
 
 /** Überstunden und Freizeit: eintragen (jeder für sich), Übersicht, Freigabe und Buchungen (je nach Recht). */
-export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mailer | null; publicUrl?: string }) {
-  /** E-Mail im Hintergrund: Der Eintrag ist gespeichert, auch wenn das Postfach gerade nicht erreichbar ist. */
+export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mailer | null; publicUrl?: string; news: News }) {
+  /** Mitteilung und E-Mail im Hintergrund: Der Eintrag ist gespeichert, auch wenn das Postfach gerade nicht erreichbar ist. */
   function notify(e: OvertimeRow) {
+    opts.news.overtimeRequest(e);
     const { mailer } = opts;
     if (!mailer) return;
     void (async () => {
@@ -77,6 +79,7 @@ export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mai
 
   app.delete<{ Params: { id: string } }>("/overtime/:id", async (req) => {
     await deleteEntry(db, req.user, req.params.id);
+    opts.news.requestsChanged();
     return { ok: true };
   });
 
@@ -86,8 +89,11 @@ export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mai
     decided: await recentlyDecided(db),
   }));
 
-  app.post<{ Params: { id: string } }>("/overtime/:id/decision", { preHandler: need(canApprove) }, async (req) =>
-    decide(db, req.user, req.params.id, decisionBody.parse(req.body)));
+  app.post<{ Params: { id: string } }>("/overtime/:id/decision", { preHandler: need(canApprove) }, async (req) => {
+    const e = await decide(db, req.user, req.params.id, decisionBody.parse(req.body));
+    opts.news.overtimeDecided(e, req.user.id);
+    return e;
+  });
 
   // Übersicht; wer buchen darf, braucht sie ebenfalls
   const overview = need((u) => canView(u) || canBook(u));
@@ -106,7 +112,9 @@ export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mai
   // Buchungen des Büros
   app.post("/overtime/bookings", { preHandler: need(canBook) }, async (req, reply) => {
     const b = z.object({ userId: z.string().uuid(), date: day, minutes, note: text(1000) }).parse(req.body);
-    return reply.code(201).send(await bookTimeOff(db, req.user, b));
+    const e = await bookTimeOff(db, req.user, b);
+    opts.news.overtimeDecided(e, req.user.id);
+    return reply.code(201).send(e);
   });
   app.delete<{ Params: { id: string } }>("/overtime/bookings/:id", { preHandler: need(canBook) }, async (req) => {
     await deleteBooking(db, req.user, req.params.id);

@@ -2,7 +2,10 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { editsCalendar } from "../auth.js";
 import { stripPrefix, type CalendarEvent, type CalendarProvider } from "../calendar.js";
+import { differs, forgetEvent, rememberEvent, type EventChange } from "../calendar-watch.js";
+import type { Db } from "../db.js";
 import { googleColorHex, type HiwCategory, type HiwCategoryCache } from "../hiw.js";
+import type { News } from "../news.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -79,7 +82,7 @@ async function colorizer(categories: HiwCategoryCache) {
   };
 }
 
-export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider | null, categories: HiwCategoryCache) {
+export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider | null, categories: HiwCategoryCache, db: Db, news: News) {
   // Wird in einem eigenen Plugin-Bereich registriert, der Hook gilt also nur für die Kalender-Routen
   app.addHook("preHandler", async (_req, reply) => {
     if (!calendar) {
@@ -87,6 +90,19 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     }
   });
   const cal = () => calendar!;
+
+  /** Stand merken und den anderen melden. Der Termin steht schon in Google, ein Fehler hier darf ihn nicht scheitern lassen. */
+  async function announce(req: FastifyRequest, change: EventChange) {
+    try {
+      if (change.type === "abgesagt") await forgetEvent(db, change.event.id);
+      else await rememberEvent(db, change.event);
+    } catch (e) {
+      req.log.error(e);
+    }
+    if (change.before && !differs(change.before, change.event)) return;
+    // Nachträge zu vergangenen Terminen sind keine Neuigkeit
+    if (Date.parse(change.event.end) > Date.now()) news.calendar([change], req.user.id);
+  }
 
   /** Termine im Zeitraum (Standard: ab gestern bis 60 Tage voraus, höchstens 400 Tage am Stück) */
   app.get("/calendar/events", async (req, reply) => {
@@ -108,6 +124,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
       { ...b, ...(cat || hiwKategorie === null ? { hiwKategorie: cat } : {}) },
       { id: req.user.id, name: req.user.displayName },
     );
+    await announce(req, { type: "neu", event: e });
     return reply.code(201).send({ ...(await colorizer(categories))(e), editable: true });
   });
 
@@ -117,6 +134,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const existing = await cal().get(id);
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht ändern" });
+    const before = { ...existing };
     const { hiwKategorie, ...rest } = b;
     let change = {};
     if (existing.origin === "hiw" && hiwKategorie !== undefined && hiwKategorie !== existing.hiwKategorie) {
@@ -128,6 +146,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     }
     // Ganztägig bleibt ganztägig, solange nichts anderes geschickt wird
     const e = await cal().update(id, { ...rest, ...change, allDay: b.allDay ?? existing.allDay });
+    await announce(req, { type: "geaendert", event: e, before });
     return { ...(await colorizer(categories))(e), editable: true };
   });
 
@@ -137,6 +156,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht löschen" });
     await cal().remove(id);
+    await announce(req, { type: "abgesagt", event: existing });
     return { ok: true };
   });
 }

@@ -11,8 +11,10 @@ import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
 import { customerRoutes } from "./routes/customers.js";
 import type { Mailer } from "./mail.js";
+import { News } from "./news.js";
 import { OvertimeError } from "./overtime.js";
 import { approvalPages } from "./routes/approval-public.js";
+import { newsRoutes } from "./routes/news.js";
 import { overtimeRoutes } from "./routes/overtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
@@ -29,9 +31,12 @@ export function buildApp(opts: {
   hiw?: HiwCustomerProvider | null;
   /** E-Mail-Versand; null = kein Postfach eingerichtet */
   mailer?: Mailer | null;
+  /** Neuigkeiten und Mitteilungen; fehlt = ohne Mitteilungen ans iPhone */
+  news?: News;
   logger?: boolean;
 }) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true });
+  const news = opts.news ?? new News(opts.db);
   const maxUploadBytes = opts.config.MAX_UPLOAD_MB * 1024 * 1024;
 
   // Datei-Uploads kommen als Rohdaten und werden direkt auf die Platte gestreamt
@@ -59,7 +64,7 @@ export function buildApp(opts: {
   const login = createLogin(opts.db);
   const categories = new HiwCategoryCache(opts.hiw ?? null);
   publicShareRoutes(app, opts.db, opts.storage);
-  approvalPages(app, opts.db, login, opts.config.PUBLIC_URL);
+  approvalPages(app, opts.db, login, news, opts.config.PUBLIC_URL);
 
   app.register(async (api) => {
     authRoutes(api, login);
@@ -72,15 +77,17 @@ export function buildApp(opts: {
         folders: opts.config.PROJECT_FOLDERS,
         maxUploadBytes,
         publicUrl: opts.config.PUBLIC_URL,
+        news,
       });
       // Bereich „Daten“: Ordner und Dateien ohne Projekt, für alle angemeldeten Mitarbeiter
       fileRoutes(secured, "/daten", opts.storage, maxUploadBytes, async () => {
         await opts.storage.createFolder("", DATA_FOLDER);
         return DATA_FOLDER;
       });
-      chatRoutes(secured, opts.db, { maxUploadBytes });
-      secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories));
-      overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL });
+      chatRoutes(secured, opts.db, { maxUploadBytes, news });
+      newsRoutes(secured, opts.db, news);
+      secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories, opts.db, news));
+      overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL, news });
       hiwRoutes(secured, opts.hiw ?? null, categories);
     });
   }, { prefix: "/api" });

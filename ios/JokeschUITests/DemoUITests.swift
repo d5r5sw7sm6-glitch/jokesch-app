@@ -194,6 +194,41 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    // MARK: Neuigkeiten
+
+    private var bell: XCUIElement { app.buttons["Neuigkeiten"].firstMatch }
+
+    /// Läuft auf iPhone und iPad
+    func testNeuigkeiten() {
+        launch()
+        XCTAssertTrue(bell.waitForExistence(timeout: 10), "Glocke fehlt")
+        let before = bell.label
+        XCTAssertTrue(before.contains("nur für dich") && before.hasSuffix("3 für alle"), before)
+        for tab in ["Projekte", "Chat", "Kalender", "Kunden", "Mehr"] {
+            openTab(tab)
+            XCTAssertTrue(bell.waitForExistence(timeout: 10) && bell.isHittable, "Glocke fehlt in \(tab)")
+            shot("neu-01-\(tab)")
+        }
+        bell.tap()
+        expect("Nur für dich")
+        expect("Verstärker tauschen")
+        expect("Anträge warten auf dich")
+        expect("Neues für alle")
+        shot("neu-02-liste")
+
+        // Zeile antippen öffnet den Chat; Termine gelten danach als gelesen
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Heimkino Untergeschoss'")).firstMatch.tap()
+        expect("Kalibrierung mache ich übermorgen.", "nach dem Antippen der Neuigkeit")
+        shot("neu-03-chat")
+        openTab("Mehr")
+        let after = NSPredicate(format: "label ENDSWITH '1 für alle'")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: after, object: bell)], timeout: 10), .completed, bell.label)
+        bell.tap()
+        expect("Firmen-Chat")
+        expectGone("Verstärker tauschen", "nach dem Lesen")
+        shot("neu-04-gelesen")
+    }
+
     // MARK: Dateien
 
     /// Läuft auf iPhone und iPad (dort Ordnerliste links, Inhalt rechts)

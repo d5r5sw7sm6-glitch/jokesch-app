@@ -143,11 +143,38 @@ final class APIClient {
         if let demo {
             demo.markRead(chatId)
             unreadTotal = demo.unreadTotal
+            news = demo.news
             return
         }
         do { let _: OK = try await send("POST", "chats/\(chatId)/read") } catch {}
         _ = try? await chats()
+        await refreshNews()
     }
+
+    // MARK: Neuigkeiten (Glocke und Zahl am App-Symbol)
+
+    private(set) var news = NewsList()
+
+    func refreshNews() async {
+        if let demo { news = demo.news; return }
+        guard let fresh: NewsList = try? await send("GET", "news"), auth.state == .signedIn else { return }
+        news = fresh
+        PushCenter.shared.setBadge(fresh.total)
+    }
+    func markNewsRead(_ ids: [String]) async {
+        if let demo {
+            demo.readNews.formUnion(ids)
+        } else {
+            do { let _: OK = try await send("POST", "news/read", ["ids": ids]) } catch {}
+        }
+        await refreshNews()
+    }
+    /// Dieses Gerät bekommt ab jetzt die Mitteilungen des angemeldeten Benutzers
+    func registerDevice(token: String, sandbox: Bool) async {
+        struct Device: Encodable { let token: String; let sandbox: Bool }
+        do { let _: OK = try await send("POST", "devices", Device(token: token, sandbox: sandbox)) } catch {}
+    }
+
     func sendMessage(_ body: String, attachments: [ChatAttachment] = [], location: ChatLocation? = nil,
                      to chatId: String) async throws -> ChatMessage {
         if let demo {
@@ -157,6 +184,7 @@ final class APIClient {
                 try? await Task.sleep(for: .seconds(6))
                 demo.simulateReply(in: chatId)
                 self?.unreadTotal = demo.unreadTotal
+                self?.news = demo.news
             }
             return sent
         }

@@ -42,6 +42,7 @@ jobs:
           xcrun simctl bootstatus "$IPAD" -b
           xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
             -destination "platform=iOS Simulator,id=$IPAD" -only-testing:JokeschUITests/DemoUITests/testDaten \
+            -only-testing:JokeschUITests/DemoUITests/testNeuigkeiten \
             -resultBundlePath "$RUNNER_TEMP/ipad.xcresult" CODE_SIGNING_ALLOWED=NO \
             | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
       - if: always()
