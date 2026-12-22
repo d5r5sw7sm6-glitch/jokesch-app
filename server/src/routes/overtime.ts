@@ -1,6 +1,6 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { requireRole, type AppUser } from "../auth.js";
+import { managesUsers, requireRight as need } from "../auth.js";
 import type { Db } from "../db.js";
 import type { Mailer } from "../mail.js";
 import {
@@ -35,10 +35,6 @@ export const decisionBody = z.object({
 
 /** Überstunden und Freizeit: eintragen (jeder für sich), Übersicht, Freigabe und Buchungen (je nach Recht). */
 export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mailer | null; publicUrl?: string }) {
-  const need = (allowed: (u: AppUser) => boolean) => async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!allowed(req.user)) return reply.code(403).send({ error: "Keine Berechtigung" });
-  };
-
   /** E-Mail im Hintergrund: Der Eintrag ist gespeichert, auch wenn das Postfach gerade nicht erreichbar ist. */
   function notify(e: OvertimeRow) {
     const { mailer } = opts;
@@ -122,7 +118,7 @@ export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mai
   });
 
   /** Test-E-Mail an einen Mitarbeiter; Fehler des Postfachs werden angezeigt statt nur protokolliert. */
-  app.post("/overtime/mail-test", { preHandler: requireRole("admin") }, async (req, reply) => {
+  app.post("/overtime/mail-test", { preHandler: need(managesUsers) }, async (req, reply) => {
     const { userId } = z.object({ userId: z.string().uuid() }).parse(req.body);
     if (!opts.mailer) return reply.code(503).send({ error: "Das Postfach für E-Mails ist auf dem Server noch nicht eingerichtet." });
     const to = (await db.query("SELECT email FROM users WHERE id = $1", [userId])).rows[0]?.email as string | undefined;

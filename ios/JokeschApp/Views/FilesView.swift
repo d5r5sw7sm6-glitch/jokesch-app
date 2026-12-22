@@ -19,7 +19,7 @@ struct FilesView: View {
     @State private var deleting: ProjectFile?
 
     private var title: String { path.isEmpty ? "Dateien" : (path as NSString).lastPathComponent }
-    private var canDelete: Bool { auth.user?.role.canManageProjects == true }
+    private var canDelete: Bool { auth.user?.managesProjects == true }
 
     var body: some View {
         List {

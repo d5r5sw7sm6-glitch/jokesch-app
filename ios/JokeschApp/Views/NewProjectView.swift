@@ -75,8 +75,8 @@ struct NewProjectView: View {
                 ContactsSection(contacts: $contacts, editing: $editingContact)
                     .listRowBackground(Color.jkSurface)
 
-                // Mitglieder legt nur der Admin fest
-                if auth.user?.role == .admin {
+                // Mitglieder legen nur Admins und Werkstattleiter fest
+                if auth.user?.managesMembers == true {
                 Section {
                     Toggle("Alle Mitarbeiter", isOn: $allMembers)
                     if !allMembers {
