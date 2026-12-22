@@ -160,7 +160,7 @@ Neue Farben oder Schriften nur in `Theme.swift` ergänzen, nicht in einzelnen Vi
   der HIW-Sync** auf dem HIW-Server nutzt (Entscheidung 21.12.2026). Kein Google-Login für Mitarbeiter.
 - **Kunden bekommen kein App-Konto**, sondern Links auf einzelne Ordner.
 - **Rollen:** Admin, Werkstattleiter (wie Admin, Funktionen einzeln abschaltbar, siehe README), Projektleiter, Mitarbeiter. Mitarbeiter sehen nur Kunden ihrer Projekte.
-- **Verteilung an Mitarbeiter per TestFlight**, sobald der Server läuft.
+- **Verteilung an Mitarbeiter per TestFlight**, Ablauf in [testflight.md](testflight.md).
 - **Repository öffentlich** (Wunsch des Inhabers), daher strikt keine Geheimnisse einchecken.
 
 ## 7. Regeln für Änderungen

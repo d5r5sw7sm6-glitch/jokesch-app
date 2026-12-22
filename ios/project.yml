@@ -44,6 +44,8 @@ targets:
           - Poppins-SemiBold.ttf
           - Poppins-ExtraBold.ttf
         AppServerURL: $(APP_SERVER_URL)
+        # nur HTTPS und iOS-Funktionen, daher keine Ausfuhr-Erklärung bei jedem Upload
+        ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: Fotos direkt beim Kunden aufnehmen und ins Projekt hochladen.

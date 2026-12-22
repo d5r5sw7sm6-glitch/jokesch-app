@@ -1,0 +1,37 @@
+# Verteilung an Mitarbeiter mit TestFlight
+
+Gebaut wird auf dem Mac des Inhabers. Xcode muss dort im Team „Jokesch GmbH“ angemeldet sein
+(Xcode › Settings › Accounts).
+
+## Einmalig
+
+1. In [App Store Connect](https://appstoreconnect.apple.com/apps) die App anlegen: Plattform iOS,
+   Hauptsprache Deutsch, Bundle-ID `de.jokesch.app`, SKU `jokesch-app`. Der Name muss im ganzen
+   App Store frei sein, auf dem iPhone steht trotzdem „Jokesch“.
+2. Alle Mitarbeiter sind interne Tester (Entscheidung 22.12.2026), dadurch entfällt Apples Prüfung.
+   Jeden unter „Benutzer und Zugriff“ mit der Rolle „Marketing“ einladen, ohne Zusatzrechte und nur
+   mit Zugriff auf diese App. Die Einladung gilt 3 Tage. Wer die Firma verlässt, wird dort entfernt.
+3. Unter „TestFlight“ eine interne Gruppe mit automatischer Verteilung anlegen und alle hinzufügen.
+   Erst danach verschickt TestFlight die eigentliche Einladung zur App. Die erste E-Mail (Apple
+   Developer) macht den Mitarbeiter nur zum Benutzer des Kontos.
+
+## Neue Version
+
+```bash
+cd ios
+./testflight.sh               # nur bauen und prüfen
+./testflight.sh --hochladen   # bauen und zu App Store Connect hochladen
+```
+
+Ohne `xcodegen` im Suchpfad: `XCODEGEN=/pfad/zu/xcodegen ./testflight.sh`.
+Die Build-Nummer entsteht aus Datum und Uhrzeit. Eine TestFlight-Version läuft 90 Tage, spätestens
+dann muss eine neue hochgeladen sein.
+
+## Hinweise
+
+- `ITSAppUsesNonExemptEncryption` steht auf „nein“: Die App nutzt nur HTTPS und Funktionen von iOS.
+  Kommt eigene Verschlüsselung dazu, muss das neu geprüft werden.
+- `PrivacyInfo.xcprivacy` nennt Schnittstellen, für die Apple einen Grund verlangt (UserDefaults,
+  Dateidatum). Bei neuen Schnittstellen dieser Art ergänzen.
+- Die App ist per Xcode installiert und per TestFlight dieselbe App: Eine ersetzt die andere,
+  Anmeldung und Einstellungen bleiben.
