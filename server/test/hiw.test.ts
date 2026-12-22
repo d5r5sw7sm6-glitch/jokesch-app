@@ -24,7 +24,7 @@ describe("HIW-Kundensuche", () => {
     expect(sql).not.toContain("O'Brien");
     expect(sql).toContain("@w0");
     expect(sql).toContain("@w1");
-    expect(sql).toContain("TOP 150");
+    expect(sql).toContain("TOP 301");
     // genauer Nachname zuerst, dann Nachname beginnt damit, dann alphabetisch
     expect(sql).toMatch(/ORDER BY CASE WHEN NAME = @x0 THEN 1 WHEN NAME LIKE @p0 THEN 2[\s\S]*END, NAME, VORNAME, ort, strasse;/);
     expect(sql).toContain("strasse LIKE @w0");

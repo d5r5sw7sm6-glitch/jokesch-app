@@ -8,8 +8,8 @@ Die App ändert in HIW nichts direkt; Termine kommen über den bestehenden Googl
 - Der App-Server liest Kunden **nur lesend** aus der HIW-Datenbank (`rendite`, Tabelle `dbo.KUNDSTAMM`).
 - Verwendete Spalten: `KUNDNR`, `NAME`, `VORNAME`, `FIRMA`, `strasse`, `PLZ`, `ort`, `TELEFON1`, `TELEFON2`, `MOBILTEL`, `EMAIL`
   (char-Felder werden mit `RTRIM` gekürzt). Keine Kreditlimits, Zahlungsbedingungen oder Sperren.
-- Suche: jedes Wort muss in Name, Vorname, Firma, Ort oder PLZ vorkommen; eine reine Zahl findet auch die Kundennummer.
-  Suche in Name, Vorname, Firma, Straße, Ort, PLZ, bei Zahlen ab 5 Ziffern auch Telefon (Trennzeichen und +49 angeglichen); Wörter durch Leerzeichen oder Komma getrennt. Höchstens 150 Treffer, sortiert nach Treffergüte (Nachname genau, beginnt mit …, Wortanfang, enthalten), `LOCK_TIMEOUT` 3 s, nur Parameter im SQL.
+- Suche: jedes Wort muss vorkommen; eine reine Zahl findet auch die Kundennummer.
+  Suche in Name, Vorname, Firma, Straße, Ort, PLZ, bei Zahlen ab 5 Ziffern auch Telefon (Trennzeichen, +49 und 0049 angeglichen); Wörter durch Leerzeichen oder Komma getrennt. Höchstens 300 Treffer (der Server liefert einen mehr, dann zeigt die App „mehr Treffer“), sortiert nach Treffergüte (Nachname genau, beginnt mit …, Wortanfang, enthalten), `LOCK_TIMEOUT` 3 s, nur Parameter im SQL.
 - Route: `GET /api/hiw/customers?q=…` (angemeldet, ab 2 Zeichen). Ohne Einrichtung antwortet sie mit 503.
 
 ### Einrichtung

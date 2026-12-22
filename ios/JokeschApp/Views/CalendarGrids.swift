@@ -473,6 +473,8 @@ struct BoardView: View {
     private let cal = Calendar.jk
     private let nameWidth: CGFloat = 104
     static let unassigned = "Ohne Zuordnung"
+    /// Wie weit seitlich geschoben ist: die Namensspalte bleibt dadurch links stehen
+    @State private var scrollX: CGFloat = 0
 
     private var people: [String] {
         let names = Set(events.filter { e in days.contains { e.touches($0) } }
@@ -499,6 +501,8 @@ struct BoardView: View {
                     HStack(spacing: 0) {
                         Text("Mitarbeiter").font(JKFont.light(11)).foregroundStyle(Color.jkMuted)
                             .frame(width: nameWidth, alignment: .leading).padding(.leading, 8)
+                            .frame(maxHeight: .infinity)
+                            .modifier(StickyColumn(x: scrollX))
                         ForEach(days, id: \.self) { day in
                             let today = cal.isDateInToday(day)
                             Text("\(JKDate.weekdayShort(day)) \(JKDate.dayNumber(day)).")
@@ -508,11 +512,26 @@ struct BoardView: View {
                         }
                     }
                     .padding(.vertical, 8)
+                    // alle Zellen einer Zeile gleich hoch, damit die feste Namensspalte ganz deckt
+                    .fixedSize(horizontal: false, vertical: true)
                     ForEach(people, id: \.self) { person in
                         row(person)
                     }
                 }
                 .padding(.bottom, 12)
+                .background(
+                    GeometryReader { g in
+                        Color.clear.preference(key: BoardOffsetKey.self, value: g.frame(in: .named("board")).minX)
+                    }
+                )
+            }
+            .coordinateSpace(name: "board")
+            // iOS 18+: Scrollposition direkt; iOS 17: über die Lage des Inhalts (Rückfall)
+            .modifier(HorizontalScrollTracker(x: $scrollX))
+            .onPreferenceChange(BoardOffsetKey.self) { minX in
+                if #available(iOS 18.0, *) { return }
+                let x = max(0, -minX)
+                if abs(x - scrollX) > 0.5 { scrollX = x }
             }
         }
     }
@@ -527,6 +546,8 @@ struct BoardView: View {
                 .frame(width: nameWidth, alignment: .leading)
                 .padding(.leading, 8)
                 .padding(.vertical, 6)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .modifier(StickyColumn(x: scrollX))
             ForEach(days, id: \.self) { day in
                 VStack(spacing: 3) {
                     ForEach(mine.on(day)) { e in
@@ -544,13 +565,50 @@ struct BoardView: View {
                 }
                 .padding(3)
                 .frame(width: dayWidth, alignment: .top)
-                .frame(minHeight: 44, alignment: .top)
+                .frame(minHeight: 44, maxHeight: .infinity, alignment: .top)
                 .background(cal.isDateInToday(day) ? Color.jkBlue.opacity(0.05) : Color.clear)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.jkLine).frame(width: 1) }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
     }
+}
+
+/// Hält eine Spalte beim seitlichen Schieben links fest (deckend, über den Tagen)
+private struct StickyColumn: ViewModifier {
+    let x: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .background(Color.jkBackground)
+            .overlay(alignment: .trailing) {
+                if x > 0 { Rectangle().fill(Color.jkLine).frame(width: 1) }
+            }
+            .offset(x: x)
+            .zIndex(1)
+    }
+}
+
+/// Meldet, wie weit eine ScrollView seitlich geschoben ist (ab iOS 18 zuverlässig beim Schieben)
+private struct HorizontalScrollTracker: ViewModifier {
+    @Binding var x: CGFloat
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geo in
+                max(0, geo.contentOffset.x + geo.contentInsets.leading)
+            } action: { _, new in
+                // ohne Schwelle: beim Ausrollen kommen Schritte von 1/3 pt
+                x = new
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct BoardOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 // MARK: - Telefonnummern im Termintext

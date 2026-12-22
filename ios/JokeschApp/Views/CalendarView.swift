@@ -56,6 +56,16 @@ struct CalendarView: View {
         get { CalendarMode(rawValue: modeRaw) ?? .woche }
     }
 
+    /// Wischen wechselt Woche/Monat – nicht in der Liste, nicht in der Übersicht (dort wird seitlich
+    /// zu den weiteren Tagen geschoben, Wochenwechsel über die Pfeile) und nicht in der gezoomten Woche.
+    private var swipeChangesPeriod: Bool {
+        switch mode {
+        case .liste, .plantafel: return false
+        case .woche: return !weekZoomed
+        case .monat: return true
+        }
+    }
+
     /// Liste ab heute; Termine, die früher begonnen haben und noch laufen, stehen unter „Heute“
     private var days: [Day] {
         Dictionary(grouping: events.filter { $0.end > today || $0.start >= today }) { max(cal.startOfDay(for: $0.start), today) }
@@ -102,7 +112,7 @@ struct CalendarView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .simultaneousGesture(swipe(wide: wide), including: (mode == .liste || (mode == .woche && weekZoomed)) ? .subviews : .all)
+                .simultaneousGesture(swipe(wide: wide), including: swipeChangesPeriod ? .all : .subviews)
             }
             .jkScreen()
             .navigationTitle("Kalender")
@@ -732,7 +742,7 @@ struct HiwCustomerPicker: View {
                 } else if results.isEmpty && !searching {
                     Text("Kein Kunde gefunden.").font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 }
-                ForEach(results) { c in
+                ForEach(results.prefix(300)) { c in
                     Button {
                         onPick(c)
                         dismiss()
@@ -749,8 +759,8 @@ struct HiwCustomerPicker: View {
                     }
                     .listRowBackground(Color.jkSurface)
                 }
-                // Server liefert höchstens 150 Treffer (beste zuerst)
-                if results.count >= 150 {
+                // Server liefert höchstens 300 Treffer (beste zuerst) und einen mehr, wenn es weitere gibt
+                if results.count > 300 {
                     Text("Es gibt noch mehr Treffer. Bitte genauer suchen, z. B. mit Vorname, Straße oder Ort.")
                         .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 }
