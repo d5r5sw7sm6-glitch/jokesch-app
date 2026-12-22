@@ -30,30 +30,33 @@ struct FilesView: View {
     var body: some View {
         List(selection: selection) {
             if let section { ProjectsSectionPicker(section: section) }
-            if let error {
-                Text(error).font(JKFont.light(13)).foregroundStyle(.red).listRowBackground(Color.clear)
-            }
-            if let busy {
-                HStack(spacing: 10) { ProgressView(); Text(busy).font(JKFont.light(14)) }
-                    .listRowBackground(Color.jkSurface)
-            }
-            ForEach(files) { f in
-                Group {
-                    if f.isFolder, selection != nil {
-                        NavigationLink(value: f.path) { row(f) }
-                    } else if f.isFolder {
-                        NavigationLink { FilesView(areaId: areaId, path: f.path) } label: { row(f) }
-                    } else {
-                        Button { Task { await open(f) } } label: { row(f) }
-                            .buttonStyle(.plain)
-                            .selectionDisabled()
-                    }
+            // Eigener Abschnitt, damit die Karte unter dem Umschalter oben runde Ecken und Abstand hat
+            Section {
+                if let error {
+                    Text(error).font(JKFont.light(13)).foregroundStyle(.red).listRowBackground(Color.clear)
                 }
-                .listRowBackground(selection?.wrappedValue == f.path ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
-                .swipeActions {
-                    if canDelete {
-                        Button("Löschen", role: .destructive) { deleting = f }
-                            .tint(.red)
+                if let busy {
+                    HStack(spacing: 10) { ProgressView(); Text(busy).font(JKFont.light(14)) }
+                        .listRowBackground(Color.jkSurface)
+                }
+                ForEach(files) { f in
+                    Group {
+                        if f.isFolder, selection != nil {
+                            NavigationLink(value: f.path) { row(f) }
+                        } else if f.isFolder {
+                            NavigationLink { FilesView(areaId: areaId, path: f.path) } label: { row(f) }
+                        } else {
+                            Button { Task { await open(f) } } label: { row(f) }
+                                .buttonStyle(.plain)
+                                .selectionDisabled()
+                        }
+                    }
+                    .listRowBackground(selection?.wrappedValue == f.path ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
+                    .swipeActions {
+                        if canDelete {
+                            Button("Löschen", role: .destructive) { deleting = f }
+                                .tint(.red)
+                        }
                     }
                 }
             }
