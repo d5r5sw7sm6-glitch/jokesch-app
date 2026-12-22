@@ -1,0 +1,10 @@
+[Unit]
+Description=Jokesch App-Server alle 5 Minuten auf neue Version prüfen
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

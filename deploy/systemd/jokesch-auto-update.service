@@ -1,0 +1,8 @@
+[Unit]
+Description=Jokesch App-Server: neue Version von GitHub automatisch einspielen
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/jokesch/src/deploy/auto-update.sh
+TimeoutStartSec=20min
