@@ -492,16 +492,7 @@ final class APIClient {
     }
 
     private func request(_ method: String, _ path: String, query: [String: String]) async throws -> URLRequest {
-        var url = base.appending(path: path)
-        if !query.isEmpty {
-            url.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) })
-            // iOS lässt „+“ stehen, der Server liest es als Leerzeichen: „Plan + Skizze.pdf“ wäre sonst nicht zu öffnen
-            if var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-                url = parts.url ?? url
-            }
-        }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: base.appending(path: path).withQuery(query))
         req.httpMethod = method
         req.setValue("Bearer \(try await auth.accessToken())", forHTTPHeaderField: "Authorization")
         return req

@@ -11,3 +11,14 @@ enum AppConfig {
         return url
     }
 }
+
+extension URL {
+    /// Hängt Parameter an. iOS lässt „+“ stehen, der Server liest es aber als Leerzeichen:
+    /// „Plan + Skizze.pdf“ wäre sonst nicht zu öffnen.
+    func withQuery(_ query: [String: String]) -> URL {
+        guard !query.isEmpty, var parts = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
+        parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.url ?? self
+    }
+}

@@ -1,6 +1,14 @@
 import Foundation
 import Security
 
+/// Gespeicherte Anmeldung. Die Teilen-Erweiterung liest sie aus derselben Schlüsselbund-Gruppe (siehe project.yml).
+struct StoredSession: Codable {
+    let token: String
+    static let key = "session"
+    /// Merker für den Demo-Modus, damit auch „Teilen“ dort nur Beispieldaten zeigt
+    static let demoKey = "demo"
+}
+
 /// Speichert die Anmeldung sicher im Schlüsselbund des iPhones.
 enum Keychain {
     private static let service = "de.jokesch.app"

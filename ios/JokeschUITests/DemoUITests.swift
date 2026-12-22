@@ -244,6 +244,38 @@ final class DemoUITests: XCTestCase {
         shot("daten-07-projekt")
     }
 
+    /// Teilen-Menü: PDF aus der Vorschau an „Jokesch“ schicken und in einem Projektordner speichern
+    func testTeilen() {
+        launch()
+        openTab("Projekte")
+        app.segmentedControls.buttons["Daten"].tap()
+        element("Vorlagen").tap()
+        element("Angebot Vorlage.pdf").tap()
+        let share = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'share' OR label IN {'Teilen', 'Share'}")).firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 20), "Teilen-Knopf der Vorschau fehlt")
+        share.tap()
+        // nicht der Reiter „Jokesch“ der App selbst, sondern die Zelle in der App-Reihe des Teilen-Menüs
+        let target = app.cells.matching(NSPredicate(format: "label == 'Jokesch'")).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 20), "„Jokesch“ fehlt im Teilen-Menü")
+        shot("teilen-01-menue")
+        target.tap()
+        expect("Wohin speichern?")
+        expect("Angebot Vorlage")
+        expect("Heimkino Untergeschoss")
+        shot("teilen-02-ziel")
+        app.staticTexts["Lichtsteuerung"].firstMatch.tap()
+        let documents = app.staticTexts["Dokumente"].firstMatch
+        XCTAssertTrue(documents.waitForExistence(timeout: 10))
+        shot("teilen-03-projekt")
+        documents.tap()
+        let save = app.buttons["In „Dokumente“ speichern"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        expect("Gespeichert")
+        shot("teilen-04-gespeichert")
+        expectGone("Wohin speichern?")
+    }
+
     func testVorschaubilderUndLoeschen() {
         launch()
         openTab("Projekte")
