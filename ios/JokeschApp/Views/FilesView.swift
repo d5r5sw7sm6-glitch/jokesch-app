@@ -43,6 +43,7 @@ struct FilesView: View {
                 .swipeActions {
                     if canDelete {
                         Button("Löschen", role: .destructive) { deleting = f }
+                            .tint(.red)
                     }
                 }
             }

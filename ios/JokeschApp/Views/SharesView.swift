@@ -51,6 +51,7 @@ struct SharesView: View {
                 .listRowBackground(Color.jkSurface)
                 .swipeActions {
                     Button("Zurückziehen", role: .destructive) { revoking = s }
+                        .tint(.red)
                 }
             }
         }

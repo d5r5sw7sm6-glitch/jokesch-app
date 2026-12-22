@@ -14,6 +14,8 @@ struct CustomersView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { searchField }
+                    .listRowBackground(Color.jkSurface)
                 if trimmed.count < 2 {
                     if !recent.isEmpty {
                         Section {
@@ -63,8 +65,7 @@ struct CustomersView: View {
             .jkScreen()
             .navigationTitle("Kunden")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, Straße, Ort oder Telefon")
-            .autocorrectionDisabled()
+            .scrollDismissesKeyboard(.immediately)
             .navigationDestination(for: HiwCustomer.self) { c in
                 CustomerDetailView(customer: c) { recent = RecentCustomers.load() }
             }
@@ -72,6 +73,22 @@ struct CustomersView: View {
             .task(id: query) { await search() }
             .onAppear { recent = RecentCustomers.load() }
             .task { await refreshTiers() }
+        }
+    }
+
+    /// Eigenes Suchfeld in der Liste: Mit `.searchable` war beim ersten Öffnen entweder das Feld verborgen oder der Titel klein
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.jkMuted)
+            TextField("Name, Straße, Ort oder Telefon", text: $query)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.jkMuted) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Suche löschen")
+            }
         }
     }
 
