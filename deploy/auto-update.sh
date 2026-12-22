@@ -44,17 +44,49 @@ if ! git merge-base --is-ancestor "$old" "$new"; then
   exit 1
 fi
 
-# Prüfungen auf GitHub (Servertests) müssen fertig und grün sein
-checks="$(curl -fsS -H 'Accept: application/vnd.github+json' \
-  "https://api.github.com/repos/$REPO/commits/$new/check-runs?per_page=100" || true)"
-if [ -z "$checks" ]; then log "WARTE $new: GitHub nicht erreichbar"; exit 0; fi
-pending="$(printf '%s' "$checks" | jq '[.check_runs[] | select(.status != "completed")] | length')"
-bad="$(printf '%s' "$checks" | jq '[.check_runs[] | select(.conclusion != null and (.conclusion | IN("success","skipped","neutral") | not))] | length')"
-if [ "$pending" != "0" ]; then exit 0; fi
-if [ "$bad" != "0" ]; then
-  log "ÜBERSPRUNGEN $new: Prüfungen auf GitHub nicht grün"
-  echo "$new" >>"$failed_file"
-  exit 1
+# Hat sich am Server etwas geändert? Sonst nur den Stand nachziehen (z. B. App- oder Doku-Änderungen)
+if [ "$(git rev-parse "$old:server")" = "$(git rev-parse "$new:server")" ] \
+   && git diff --quiet "$old" "$new" -- 'docker-compose*.yml'; then
+  git merge -q --ff-only "origin/$BRANCH"
+  log "OK $new: keine Server-Änderung, nur Stand nachgezogen"
+  exit 0
+fi
+
+# Servertests auf GitHub: Lauf von server.yml suchen, der genau diesen Server-Code getestet hat
+# (server.yml läuft nur bei Änderungen unter server/, daher Vergleich über den Inhalt des Ordners)
+want_tree="$(git rev-parse "$new:server")"
+runs="$(curl -fsS -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$REPO/actions/workflows/server.yml/runs?branch=$BRANCH&event=push&per_page=20" || true)"
+if [ -z "$runs" ]; then log "WARTE $new: GitHub nicht erreichbar"; exit 0; fi
+verdict=""
+while IFS=$'\t' read -r sha status conclusion; do
+  [ -n "$sha" ] || continue
+  tree="$(git rev-parse "$sha:server" 2>/dev/null || true)"
+  if [ "$tree" = "$want_tree" ]; then
+    if [ "$status" != "completed" ]; then verdict="laeuft"
+    elif [ "$conclusion" = "success" ]; then verdict="gruen"
+    else verdict="rot"; fi
+    break
+  fi
+done < <(printf '%s' "$runs" | jq -r '.workflow_runs[] | [.head_sha, .status, (.conclusion // "")] | @tsv')
+case "$verdict" in
+  gruen) ;;
+  rot)
+    log "ÜBERSPRUNGEN $new: Servertests auf GitHub sind rot"
+    echo "$new" >>"$failed_file"
+    exit 1 ;;
+  *) exit 0 ;;   # Tests laufen noch oder es gibt noch keinen Lauf: beim nächsten Mal wieder schauen
+esac
+
+# Datenbank-Änderungen und geänderte Compose-Dateien warten auf Boss' Ja:
+# Freigabe = Commit-Nummer in ~/jokesch/logs/auto-update.freigabe
+if [ -n "$(git diff --name-only "$old" "$new" -- server/migrations 'docker-compose*.yml')" ] \
+   && ! grep -qx "$new" "$LOGDIR/auto-update.freigabe" 2>/dev/null; then
+  if ! grep -qx "$new" "$LOGDIR/auto-update.wartet" 2>/dev/null; then
+    log "WARTET $new: ändert die Datenbank oder Compose-Dateien, braucht Freigabe (echo $new > $LOGDIR/auto-update.freigabe)"
+    echo "$new" >"$LOGDIR/auto-update.wartet"
+  fi
+  exit 0
 fi
 
 stamp="$(date +%Y%m%d-%H%M%S)"
