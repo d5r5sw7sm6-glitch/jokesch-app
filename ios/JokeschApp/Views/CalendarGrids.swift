@@ -473,6 +473,8 @@ struct BoardView: View {
     private let cal = Calendar.jk
     private let nameWidth: CGFloat = 104
     static let unassigned = "Ohne Zuordnung"
+    /// Wie weit seitlich geschoben ist: die Namensspalte bleibt dadurch links stehen
+    @State private var scrollX: CGFloat = 0
 
     private var people: [String] {
         let names = Set(events.filter { e in days.contains { e.touches($0) } }
@@ -499,6 +501,8 @@ struct BoardView: View {
                     HStack(spacing: 0) {
                         Text("Mitarbeiter").font(JKFont.light(11)).foregroundStyle(Color.jkMuted)
                             .frame(width: nameWidth, alignment: .leading).padding(.leading, 8)
+                            .frame(maxHeight: .infinity)
+                            .modifier(StickyColumn(x: scrollX))
                         ForEach(days, id: \.self) { day in
                             let today = cal.isDateInToday(day)
                             Text("\(JKDate.weekdayShort(day)) \(JKDate.dayNumber(day)).")
@@ -513,6 +517,16 @@ struct BoardView: View {
                     }
                 }
                 .padding(.bottom, 12)
+                .background(
+                    GeometryReader { g in
+                        Color.clear.preference(key: BoardOffsetKey.self, value: g.frame(in: .named("board")).minX)
+                    }
+                )
+            }
+            .coordinateSpace(name: "board")
+            .onPreferenceChange(BoardOffsetKey.self) { minX in
+                let x = max(0, -minX)
+                if abs(x - scrollX) > 0.5 { scrollX = x }
             }
         }
     }
@@ -527,6 +541,8 @@ struct BoardView: View {
                 .frame(width: nameWidth, alignment: .leading)
                 .padding(.leading, 8)
                 .padding(.vertical, 6)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .modifier(StickyColumn(x: scrollX))
             ForEach(days, id: \.self) { day in
                 VStack(spacing: 3) {
                     ForEach(mine.on(day)) { e in
@@ -551,6 +567,25 @@ struct BoardView: View {
         }
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
     }
+}
+
+/// Hält eine Spalte beim seitlichen Schieben links fest (deckend, über den Tagen)
+private struct StickyColumn: ViewModifier {
+    let x: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .background(Color.jkBackground)
+            .overlay(alignment: .trailing) {
+                if x > 0 { Rectangle().fill(Color.jkLine).frame(width: 1) }
+            }
+            .offset(x: x)
+            .zIndex(1)
+    }
+}
+
+private struct BoardOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 // MARK: - Telefonnummern im Termintext
