@@ -28,12 +28,12 @@ jobs:
           ID=$(xcrun simctl list devices available | grep -m1 "iPhone 17 (" | grep -oE "[0-9A-F-]{36}")
           xcrun simctl bootstatus "$ID" -b
           echo "SIMULATOR=$ID" >> "$GITHUB_ENV"
-      # nur Simulator, daher ohne Signatur; Demo-Modus, kein Server und keine echten Daten
+      # nur Simulator, daher nur lokale Signatur (die Teilen-Erweiterung braucht den gemeinsamen Schlüsselbund); Demo-Modus, kein Server und keine echten Daten
       - run: |
           set -o pipefail
           xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
             -destination "platform=iOS Simulator,id=$SIMULATOR" \
-            -resultBundlePath "$RUNNER_TEMP/demo.xcresult" CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/demo.xcresult" CODE_SIGN_IDENTITY=- \
             | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
       # Projekte/Daten auch zweispaltig auf dem iPad prüfen
       - run: |
@@ -42,7 +42,7 @@ jobs:
           xcrun simctl bootstatus "$IPAD" -b
           xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
             -destination "platform=iOS Simulator,id=$IPAD" -only-testing:JokeschUITests/DemoUITests/testDaten \
-            -resultBundlePath "$RUNNER_TEMP/ipad.xcresult" CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/ipad.xcresult" CODE_SIGN_IDENTITY=- \
             | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
       - if: always()
         run: |

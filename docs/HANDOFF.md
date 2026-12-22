@@ -90,6 +90,10 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   App oder im Browser (`/freigabe`), E-Mail an Freigebende, Einzelrechte je Person, Excel. Regeln und
   Einrichtung des Postfachs: [ueberstunden.md](ueberstunden.md).
 
+- **Teilen aus anderen Apps** (`ios/JokeschTeilen`): „Jokesch“ im Teilen-Menü von Fotos, Dateien, Mail usw. speichert
+  bis zu 50 Dateien (je höchstens 500 MB) in einem Projektordner oder unter „Daten“. Eigene kleine Erweiterung mit
+  eigenem Server-Zugang; die Anmeldung liest sie aus dem gemeinsamen Schlüsselbund.
+
 **Noch nicht begonnen:**
 
 - Push-Benachrichtigungen (APNs) für neue Chat-Nachrichten, später ggf. WebSocket statt Abfrage
