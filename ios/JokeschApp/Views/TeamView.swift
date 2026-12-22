@@ -10,6 +10,12 @@ struct TeamView: View {
     @State private var resetFor: AppUser?
     @State private var rightsFor: AppUser?
     @State private var colorFor: AppUser?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Sehr große Schrift: Rolle und Schalter untereinander, damit die Rolle nicht umbricht
+    private var roleRow: AnyLayout {
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
+    }
 
     /// Admins und Werkstattleiter ändert nur ein Admin
     private func locked(_ u: AppUser) -> Bool { auth.user?.role != .admin && u.role.isAdminOnly }
@@ -52,22 +58,29 @@ struct TeamView: View {
                             .accessibilityLabel("Weitere Aktionen für \(u.displayName)")
                         }
                     }
-                    HStack {
+                    roleRow {
                         Picker("Rolle", selection: Binding(get: { u.role }, set: { r in update(u, UserUpdate(role: r)) })) {
                             ForEach(Role.allCases.filter { auth.user?.role == .admin || !$0.isAdminOnly || $0 == u.role }) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.menu)
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         Toggle("Aktiv", isOn: Binding(get: { u.active }, set: { a in update(u, UserUpdate(active: a)) }))
                             .labelsHidden()
                     }
                     .disabled(u.id == auth.user?.id || locked(u))
                     if u.role == .werkstattleiter && !locked(u) {
-                        Button { rightsFor = u } label: { Label("Funktionen freischalten", systemImage: "switch.2") }
-                            .font(JKFont.medium(14))
-                            .buttonStyle(.borderless)
+                        Button { rightsFor = u } label: {
+                            Label("Funktionen freischalten", systemImage: "switch.2")
+                                .lineLimit(nil)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(JKFont.medium(14))
+                        .buttonStyle(.borderless)
                     }
                 }
+                // Trennlinie in jeder Zeile gleich weit links, auch unter dem Knopf mit Symbol
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .listRowBackground(Color.jkSurface)
             }
         }
