@@ -99,8 +99,11 @@ export class Storage {
     return out.sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, "de"));
   }
 
-  /** Speichert eine Datei; gibt es den Namen schon, wird " (2)" usw. angehängt. */
-  async save(projectFolder: string, filePath: string, data: Readable, maxBytes: number): Promise<FileEntry> {
+  /**
+   * Speichert eine Datei; gibt es den Namen schon, wird " (2)" usw. angehängt.
+   * Mit `replace` wird eine vorhandene Datei gleichen Namens ersetzt (z. B. Foto mit Markierungen).
+   */
+  async save(projectFolder: string, filePath: string, data: Readable, maxBytes: number, replace = false): Promise<FileEntry> {
     const rel = safeRelative(filePath);
     if (!rel) throw new StorageError("Dateiname fehlt");
     const dir = path.posix.dirname(rel) === "." ? "" : path.posix.dirname(rel);
@@ -108,7 +111,12 @@ export class Storage {
     const stem = path.posix.basename(rel, ext);
     await mkdir(this.abs(path.posix.join(projectFolder, dir)), { recursive: true });
     let name = `${stem}${ext}`;
-    for (let n = 2; await this.exists(path.posix.join(projectFolder, dir, name)); n++) name = `${stem} (${n})${ext}`;
+    if (replace) {
+      const existing = await stat(this.abs(path.posix.join(projectFolder, dir, name))).catch(() => undefined);
+      if (existing?.isDirectory()) throw new StorageError("Dort liegt ein Ordner", 409);
+    } else {
+      for (let n = 2; await this.exists(path.posix.join(projectFolder, dir, name)); n++) name = `${stem} (${n})${ext}`;
+    }
     const target = path.posix.join(projectFolder, dir, name);
     const tmp = this.abs(path.posix.join(projectFolder, dir, `.upload-${randomBytes(6).toString("hex")}`));
     let size = 0;

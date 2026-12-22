@@ -4,16 +4,32 @@ import SwiftUI
 /// Dateien (Fotos, PDFs …) ansehen und bearbeiten. Anders als `.quickLookPreview` meldet diese Ansicht
 /// Änderungen (z. B. Markierungen auf einem Foto) zurück, damit die App sie wieder auf den Server lädt,
 /// statt dass iOS „In Dateien sichern“ anbietet.
-/// Zielpfad für eine bearbeitete Datei: Das Original bleibt, die Fassung mit Markierungen
-/// kommt daneben als „Name bearbeitet.jpg“ (der Server hängt bei Bedarf „(2)“ usw. an).
-/// `ext`: Endung der bearbeiteten Datei, falls sie anders ist als das Original (RAW wird als JPEG gezeigt).
-func editedCopyPath(for serverPath: String, ext newExt: String? = nil) -> String {
+/// Wohin eine bearbeitete Datei (z. B. Foto mit Zeichnung) auf dem Server gespeichert wird.
+/// Gleiches Format wie das Original: das Original wird überschrieben (Boss-Wunsch).
+/// Anderes Format (RAW wird als JPEG gezeigt und bearbeitet): neue Datei „Name.jpg“ daneben,
+/// damit keine JPEG-Daten unter der Endung .dng landen.
+struct EditedTarget: Equatable {
+    let path: String
+    let replace: Bool
+}
+
+func editedTarget(for serverPath: String, ext newExt: String) -> EditedTarget {
     let ns = serverPath as NSString
-    let ext = newExt.flatMap { $0.isEmpty ? nil : $0 } ?? ns.pathExtension
+    func family(_ e: String) -> String {
+        switch e.lowercased() {
+        case "jpg", "jpeg": return "jpeg"
+        case "heic", "heif": return "heic"
+        case "tif", "tiff": return "tiff"
+        default: return e.lowercased()
+        }
+    }
+    if newExt.isEmpty || ns.pathExtension.isEmpty || family(newExt) == family(ns.pathExtension) {
+        return EditedTarget(path: serverPath, replace: true)
+    }
     let stem = (ns.lastPathComponent as NSString).deletingPathExtension
     let dir = ns.deletingLastPathComponent
-    let name = ext.isEmpty ? "\(stem) bearbeitet" : "\(stem) bearbeitet.\(ext)"
-    return dir.isEmpty ? name : "\(dir)/\(name)"
+    let name = "\(stem).\(newExt)"
+    return EditedTarget(path: dir.isEmpty ? name : "\(dir)/\(name)", replace: false)
 }
 
 struct PreviewRequest: Identifiable {
@@ -71,6 +87,22 @@ struct QuickLookSheet: UIViewControllerRepresentable {
             guard let url = previewItem.previewItemURL, let path = parent.request.serverPaths[url] else { return }
             let onEdited = parent.onEdited
             DispatchQueue.main.async { onEdited(url, path) }
+        }
+
+        /// Manche Formate (z. B. HEIC vom iPhone) kann die Vorschau nicht an Ort und Stelle ändern.
+        /// Dann legt sie eine bearbeitete Kopie an einer eigenen Stelle ab; die holen wir hier ab.
+        func previewController(_ controller: QLPreviewController, didSaveEditedCopyOf previewItem: QLPreviewItem,
+                               at modifiedContentsURL: URL) {
+            guard let url = previewItem.previewItemURL, let path = parent.request.serverPaths[url] else { return }
+            // sofort lesen: die Kopie ist nur kurz verfügbar
+            let access = modifiedContentsURL.startAccessingSecurityScopedResource()
+            defer { if access { modifiedContentsURL.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: modifiedContentsURL) else { return }
+            let ext = modifiedContentsURL.pathExtension.isEmpty ? url.pathExtension : modifiedContentsURL.pathExtension
+            let local = url.deletingPathExtension().appendingPathExtension("bearbeitet").appendingPathExtension(ext)
+            guard (try? data.write(to: local, options: .atomic)) != nil else { return }
+            let onEdited = parent.onEdited
+            DispatchQueue.main.async { onEdited(local, path) }
         }
     }
 }

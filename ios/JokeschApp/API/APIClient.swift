@@ -331,10 +331,13 @@ final class APIClient {
         return try await raw("GET", "projects/\(projectId)/files/content", query: ["path": path])
     }
 
+    /// `replace`: vorhandene Datei gleichen Namens ersetzen (sonst hängt der Server „(2)“ an)
     @discardableResult
-    func upload(_ data: Data, to projectId: String, path: String) async throws -> ProjectFile {
+    func upload(_ data: Data, to projectId: String, path: String, replace: Bool = false) async throws -> ProjectFile {
         if let demo { return demo.saveFile(projectId, path, data) }
-        let body = try await raw("PUT", "projects/\(projectId)/files", query: ["path": path], body: data)
+        var query = ["path": path]
+        if replace { query["replace"] = "1" }
+        let body = try await raw("PUT", "projects/\(projectId)/files", query: query, body: data)
         return try JSONDecoder().decode(ProjectFile.self, from: body)
     }
 

@@ -210,13 +210,19 @@ extension ProjectDetailView {
         photoPreview = PreviewRequest(urls: urls, start: start, serverPaths: paths)
     }
 
-    /// Bearbeitetes Foto (Markierungen) als Kopie neben dem Original auf den Server
+    /// Bearbeitetes Foto (Zeichnung) auf den Server: ersetzt das Original, bei anderem Format neue Datei daneben
     fileprivate func saveEditedPhoto(_ url: URL, to serverPath: String) async {
         do {
             let data = try Data(contentsOf: url)
-            let file = try await api.upload(data, to: project.id, path: editedCopyPath(for: serverPath, ext: url.pathExtension))
-            photos.insert(ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date()), at: 0)
-            photoError = "Bearbeitete Fassung gespeichert: \((file.path as NSString).lastPathComponent)"
+            let target = editedTarget(for: serverPath, ext: url.pathExtension)
+            let file = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
+            let photo = ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
+            if let i = photos.firstIndex(where: { $0.id == file.path }) {
+                photos[i] = photo
+            } else {
+                photos.insert(photo, at: 0)
+            }
+            photoError = "Zeichnung gespeichert: \((file.path as NSString).lastPathComponent)"
         } catch {
             photoError = "Speichern fehlgeschlagen: \(error.localizedDescription)"
         }

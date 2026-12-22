@@ -121,13 +121,15 @@ struct FilesView: View {
         }
     }
 
-    /// Bearbeitete Datei (z. B. Markierungen auf einem Foto) als Kopie neben dem Original auf den Server
+    /// Bearbeitete Datei (z. B. Zeichnung auf einem Foto) auf den Server: ersetzt das Original,
+    /// bei anderem Format (RAW als JPEG bearbeitet) neue Datei daneben
     private func saveEdited(_ url: URL, to serverPath: String) async {
         busy = "Änderungen werden gespeichert …"
         defer { busy = nil }
         do {
             let data = try Data(contentsOf: url)
-            _ = try await api.upload(data, to: project.id, path: editedCopyPath(for: serverPath, ext: url.pathExtension))
+            let target = editedTarget(for: serverPath, ext: url.pathExtension)
+            _ = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
             error = nil
             await load()
         } catch {

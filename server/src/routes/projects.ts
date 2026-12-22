@@ -178,7 +178,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     return p.folder;
   }
 
-  type FileReq = { Params: { id: string }; Querystring: { path?: string } };
+  type FileReq = { Params: { id: string }; Querystring: { path?: string; replace?: string } };
 
   /** Inhalt eines Ordners im Projekt, z. B. ?path=Fotos */
   app.get<FileReq>("/projects/:id/files", async (req, reply) => {
@@ -199,14 +199,18 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
       .send(f.stream);
   });
 
-  /** Datei hochladen: Rohdaten als application/octet-stream, Ziel in ?path=Fotos/bild.jpg */
+  /**
+   * Datei hochladen: Rohdaten als application/octet-stream, Ziel in ?path=Fotos/bild.jpg.
+   * ?replace=1 ersetzt eine vorhandene Datei (bearbeitetes Foto), sonst wird „(2)“ angehängt.
+   */
   app.put<FileReq>("/projects/:id/files", { bodyLimit: opts.maxUploadBytes }, async (req, reply) => {
     const folder = await projectFolder(req, reply);
     if (!folder) return;
     if (!req.body || typeof (req.body as { pipe?: unknown }).pipe !== "function") {
       return reply.code(415).send({ error: "Bitte als application/octet-stream senden" });
     }
-    const entry = await storage.save(folder, req.query.path ?? "", req.body as import("node:stream").Readable, opts.maxUploadBytes);
+    const replace = req.query.replace === "1" || req.query.replace === "true";
+    const entry = await storage.save(folder, req.query.path ?? "", req.body as import("node:stream").Readable, opts.maxUploadBytes, replace);
     return reply.code(201).send(entry);
   });
 
