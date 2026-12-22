@@ -339,10 +339,16 @@ struct CalendarView: View {
         HStack(spacing: dense ? 8 : 12) {
             Button { step(-1, wide: wide) } label: { Image(systemName: "chevron.left") }
                 .accessibilityLabel("Zurück")
-            Text(periodTitle(wide: wide))
-                .font(dense ? JKFont.medium(13) : JKFont.semibold(16))
-                .foregroundStyle(dense ? Color.jkMuted : Color.jkText)
-                .lineLimit(1).minimumScaleFactor(0.8)
+            // die längste Schreibweise, die neben „Nur meine“ und „Heute“ passt
+            ViewThatFits(in: .horizontal) {
+                Text(periodTitle(wide: wide)).lineLimit(1)
+                Text(shortPeriodTitle(wide: wide)).lineLimit(1)
+                Text(shortPeriodTitle(wide: wide)).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity)
+            }
+            .font(dense ? JKFont.medium(13) : JKFont.semibold(16))
+            .foregroundStyle(dense ? Color.jkMuted : Color.jkText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(periodTitle(wide: wide))
             Button { step(1, wide: wide) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel("Weiter")
             if loading { ProgressView().controlSize(.small) }
@@ -415,6 +421,20 @@ struct CalendarView: View {
         }
     }
 
+    /// Kurzform: „KW 52 · 22.–24.12.“ oder „Dez. 2026“
+    private func shortPeriodTitle(wide: Bool) -> String {
+        switch mode {
+        case .liste: return ""
+        case .monat: return anchor.formatted(.dateTime.month(.abbreviated).year().locale(JKDate.de))
+        case .woche, .plantafel:
+            let shown = mode == .woche ? weekDays(wide: wide) : cal.days(from: cal.startOfWeek(anchor), count: 7)
+            let first = shown.first ?? anchor, last = shown.last ?? anchor
+            func part(_ c: Calendar.Component, _ d: Date) -> Int { cal.component(c, from: d) }
+            let month = part(.month, first) == part(.month, last) ? "" : "\(part(.month, first))."
+            return "KW \(part(.weekOfYear, first)) · \(part(.day, first)).\(month)–\(part(.day, last)).\(part(.month, last))."
+        }
+    }
+
     // MARK: Laden
 
     /// Geladener Zeitraum. Ändert er sich, lädt die Ansicht neu.
@@ -453,6 +473,8 @@ struct CalendarView: View {
         if onlyMine, me == nil { me = try? await api.me() }
         do {
             events = try await api.events(from: r.from, to: r.to)
+            // Farbe nachführen, falls ein Admin sie inzwischen geändert oder entfernt hat
+            if onlyMine, let fresh = try? await api.me() { me = fresh }
             error = nil
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
