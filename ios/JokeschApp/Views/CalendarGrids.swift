@@ -333,6 +333,8 @@ private struct EventBlock: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(event.tint.opacity(0.22))
         .clipShape(RoundedRectangle(cornerRadius: 5))
+        // feiner Rand, damit auch Weiß (hell) oder Schwarz (dunkel) sichtbar bleibt
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.jkLine, lineWidth: 0.5))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -557,9 +559,11 @@ struct BoardView: View {
                             Text(e.boardTitle).font(JKFont.medium(11)).lineLimit(2)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(4)
+                        .padding(.vertical, 4).padding(.leading, 9).padding(.trailing, 4)
                         .background(e.tint.opacity(e.allDay ? 0.32 : 0.18), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(e.tint).frame(width: 3).padding(.vertical, 3) }
+                        // feiner Rand, damit auch Weiß (hell) oder Schwarz (dunkel) sichtbar bleibt
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.jkLine, lineWidth: 0.5))
                         .contentShape(Rectangle())
                         .onTapGesture { onSelect(e) }
                     }
