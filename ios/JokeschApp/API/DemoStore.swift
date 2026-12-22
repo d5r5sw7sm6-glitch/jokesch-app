@@ -7,7 +7,8 @@ final class DemoStore {
 
     var me: AppUser { users.first { $0.id == Self.demoUser.id } ?? Self.demoUser }
     private static let demoUser = AppUser(id: "u-me", username: "demo", displayName: "Du (Demo)",
-                     email: "demo@jokesch.de", role: .admin, active: true)
+                     email: "demo@jokesch.de", role: .admin, active: true,
+                     hiwKategorie: 3, hiwKategorieName: "Service", hiwKategorieFarbe: "#FF8040")
 
     var users: [AppUser]
     var customers: [Customer]
@@ -97,7 +98,7 @@ final class DemoStore {
             CalendarEvent(id: "e2", title: "[Max Keller] Beamer kalibrieren", start: at(2, 10), end: at(2, 13), location: "Villa B",
                           description: "Kunde: Familie Beispiel, Musterallee 12, 40212 Düsseldorf, Tel. 0211/5550123",
                           projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
-            CalendarEvent(id: "e3", title: "Beratung Showroom", start: at(0, 15), end: at(0, 16), location: "Showroom Oberkassel",
+            CalendarEvent(id: "e3", title: "[Service] Beratung Showroom", start: at(0, 15), end: at(0, 16), location: "Showroom Oberkassel",
                           projectName: nil, attendees: ["Du (Demo)"]),
             CalendarEvent(id: "e4", title: "[Tim Becker] Screens montieren", start: at(3, 8), end: at(3, 11), location: "Praxis am Rhein",
                           projectName: "Digital Signage Wartezimmer", attendees: ["Sara Yilmaz", "Tim Becker"]),
@@ -105,13 +106,14 @@ final class DemoStore {
                           projectName: nil, attendees: ["Alle"]),
             CalendarEvent(id: "e6", title: "[Max Keller] Kabel einziehen", start: at(0, 8), end: at(0, 12), location: "Villa B",
                           projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
+            CalendarEvent(id: "e8", title: "[Service] Verstärker tauschen", start: at(1, 13), end: at(1, 15), location: "Haus K"),
             CalendarEvent(id: "e7", title: "[Sara Yilmaz] Urlaub", start: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!,
                           end: cal.date(byAdding: .day, value: 3, to: cal.startOfDay(for: now))!, allDay: true),
         ]
         // Beispiele für Termine, die aus HIW kommen
         for id in ["e2", "e4", "e6"] { if let i = events.firstIndex(where: { $0.id == id }) { events[i].origin = "hiw" } }
         // Beispielfarben wie aus HIW
-        for (id, color) in [("e2", "#FF8040"), ("e4", "#0080FF"), ("e6", "#FF00FF"), ("e7", "#00C060")] {
+        for (id, color) in [("e2", "#C0C000"), ("e3", "#FF8040"), ("e8", "#FF8040"), ("e4", "#0080FF"), ("e6", "#FF00FF"), ("e7", "#00C060")] {
             if let i = events.firstIndex(where: { $0.id == id }) { events[i].color = color }
         }
         refreshChatPreviews()

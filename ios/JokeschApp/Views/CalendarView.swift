@@ -27,6 +27,10 @@ struct CalendarView: View {
     /// sonst stünde die Liste nach einer Nacht im Hintergrund noch beim Vortag
     @State private var today = Calendar.jk.startOfDay(for: Date())
     @State private var events: [CalendarEvent] = []
+    /// Schalter „Nur meine“, gilt in allen Ansichten und bleibt gemerkt
+    @AppStorage("kalender.nurMeine") private var onlyMine = false
+    @State private var me: AppUser?
+    @State private var missingColor = false
     @State private var error: String?
     @State private var draft: NewDraft?
     @State private var editing: CalendarEvent?
@@ -52,6 +56,15 @@ struct CalendarView: View {
         var id: Date { day }
     }
 
+    /// Der Filter greift nur, wenn bekannt ist, welche Farbe der Benutzer in HIW hat
+    private var filtered: Bool { onlyMine && me?.hiwCategory != nil }
+
+    /// Termine, die gerade angezeigt werden
+    private var shown: [CalendarEvent] {
+        guard onlyMine, let me, let person = me.hiwCategory else { return events }
+        return events.filter { EventConflicts.isOwn($0, person: person, displayName: me.displayName) }
+    }
+
     private var mode: CalendarMode {
         get { CalendarMode(rawValue: modeRaw) ?? .woche }
     }
@@ -68,7 +81,7 @@ struct CalendarView: View {
 
     /// Liste ab heute; Termine, die früher begonnen haben und noch laufen, stehen unter „Heute“
     private var days: [Day] {
-        Dictionary(grouping: events.filter { $0.end > today || $0.start >= today }) { max(cal.startOfDay(for: $0.start), today) }
+        Dictionary(grouping: shown.filter { $0.end > today || $0.start >= today }) { max(cal.startOfDay(for: $0.start), today) }
             .map { Day(day: $0.key, events: $0.value.sorted { ($0.allDay ? 0 : 1, $0.start) < ($1.allDay ? 0 : 1, $1.start) }) }
             .sorted { $0.day < $1.day }
     }
@@ -87,6 +100,7 @@ struct CalendarView: View {
                                 .controlSize(.small)
                                 .frame(maxWidth: 300)
                             if mode != .liste { periodControls(wide: wide, dense: true) }
+                            else { Spacer(minLength: 0); mineToggle }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 4)
@@ -97,6 +111,11 @@ struct CalendarView: View {
                             .frame(maxWidth: 560)
                         if mode != .liste {
                             periodControls(wide: wide, dense: false)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 6)
+                        }
+                        else {
+                            HStack { Spacer(); mineToggle }
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 6)
                         }
@@ -144,6 +163,11 @@ struct CalendarView: View {
                                 onDelete: e.editable ? { showing = nil; deleting = e } : nil)
                     .presentationDetents([.medium, .large])
             }
+            .alert("Noch keine Farbe hinterlegt", isPresented: $missingColor) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Die App erkennt deine Termine an deiner Farbe im HIW-Kalender. Ein Admin stellt sie unter „Mehr“ bei „Mitarbeiter und Rollen“ ein.")
+            }
             .alert("Termin löschen?", isPresented: Binding(
                 get: { deleting != nil }, set: { if !$0 { deleting = nil } }
             ), presenting: deleting) { e in
@@ -168,7 +192,7 @@ struct CalendarView: View {
 
     /// Platz für die Ganztags-Zeile über dem Raster (quer), damit 8–20 Uhr trotzdem ganz sichtbar sind
     private var allDayReserve: CGFloat {
-        events.contains { $0.allDay } ? 26 : 0
+        shown.contains { $0.allDay } ? 26 : 0
     }
 
     private var modePicker: some View {
@@ -178,6 +202,25 @@ struct CalendarView: View {
         .pickerStyle(.segmented)
     }
 
+    /// Schalter „Nur meine“: zeigt in jeder Ansicht nur die Termine des angemeldeten Benutzers
+    private var mineToggle: some View {
+        Button { Task { await toggleMine() } } label: {
+            HStack(spacing: 5) {
+                Image(systemName: filtered ? "checkmark" : "person")
+                    .font(.system(size: 11, weight: .bold))
+                Text("Nur meine").font(JKFont.medium(13)).lineLimit(1)
+            }
+            .foregroundStyle(filtered ? Color.white : Color.jkText)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(filtered ? Color.jkBlue : Color.jkSurface2, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Nur meine Termine")
+        .accessibilityAddTraits(filtered ? .isSelected : [])
+    }
+
     @ViewBuilder private func content(wide: Bool, width: CGFloat, hourHeight: CGFloat = 52, dense: Bool = false) -> some View {
         switch mode {
         case .liste:
@@ -185,7 +228,7 @@ struct CalendarView: View {
         case .woche:
             // mit zwei Fingern wie ein Foto vergrößern, gezoomt mit einem Finger verschieben
             ZoomContainer(isZoomed: $weekZoomed, resetToken: weekZoomReset) {
-                TimelineGrid(days: weekDays(wide: wide), events: events, hourHeight: hourHeight, dense: dense,
+                TimelineGrid(days: weekDays(wide: wide), events: shown, hourHeight: hourHeight, dense: dense,
                              onSelect: select) { start in
                     draft = NewDraft(start: start)
                 }
@@ -210,7 +253,7 @@ struct CalendarView: View {
             .onChange(of: anchor) { _, _ in weekZoomReset += 1 }
             .onDisappear { weekZoomed = false }
         case .monat:
-            let grid = MonthGrid(anchor: anchor, events: events, showTitles: wide) { anchor = $0 }
+            let grid = MonthGrid(anchor: anchor, events: shown, showTitles: wide) { anchor = $0 }
             if wide {
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView { grid.padding(.horizontal, 8) }
@@ -224,7 +267,7 @@ struct CalendarView: View {
                 }
             }
         case .plantafel:
-            BoardView(days: cal.days(from: cal.startOfWeek(anchor), count: 7), events: events,
+            BoardView(days: cal.days(from: cal.startOfWeek(anchor), count: 7), events: shown,
                       width: width, onSelect: select)
         }
     }
@@ -256,7 +299,8 @@ struct CalendarView: View {
         .overlay {
             if loaded && days.isEmpty && error == nil {
                 ContentUnavailableView("Keine Termine", systemImage: "calendar",
-                                       description: Text("In den nächsten zwei Monaten steht nichts im Kalender."))
+                                       description: Text(filtered ? "In den nächsten zwei Monaten steht für dich nichts im Kalender."
+                                                         : "In den nächsten zwei Monaten steht nichts im Kalender."))
             }
         }
         .refreshable { await load() }
@@ -270,7 +314,7 @@ struct CalendarView: View {
     }
 
     private var dayRows: some View {
-        let dayEvents = events.on(anchor)
+        let dayEvents = shown.on(anchor)
         return VStack(alignment: .leading, spacing: 10) {
             Text(dayTitle(anchor)).font(JKFont.semibold(15)).foregroundStyle(Color.jkBlue)
             if dayEvents.isEmpty {
@@ -302,7 +346,8 @@ struct CalendarView: View {
             Button { step(1, wide: wide) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel("Weiter")
             if loading { ProgressView().controlSize(.small) }
-            Spacer()
+            Spacer(minLength: 4)
+            mineToggle
             Button("Heute") { anchor = cal.startOfDay(for: Date()) }
                 .font(JKFont.medium(dense ? 13 : 14))
                 .disabled(isTodayVisible(wide: wide))
@@ -392,10 +437,20 @@ struct CalendarView: View {
         return "\(r.from.timeIntervalSince1970)-\(r.to.timeIntervalSince1970)"
     }
 
+    /// Ein: nur die eigenen Termine zeigen. Die Farbe wird dabei neu geholt, falls ein Admin sie geändert hat.
+    private func toggleMine() async {
+        if filtered { onlyMine = false; return }
+        if let fresh = try? await api.me() { me = fresh }
+        guard let me else { return }
+        if me.hiwCategory == nil { missingColor = true } else { onlyMine = true }
+    }
+
     private func load() async {
         let r = range
         loading = true
         defer { loading = false; loaded = true }
+        // vor den Terminen, sonst blitzen beim Öffnen kurz alle auf
+        if onlyMine, me == nil { me = try? await api.me() }
         do {
             events = try await api.events(from: r.from, to: r.to)
             error = nil
