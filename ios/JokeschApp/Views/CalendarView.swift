@@ -56,6 +56,16 @@ struct CalendarView: View {
         get { CalendarMode(rawValue: modeRaw) ?? .woche }
     }
 
+    /// Wischen wechselt Woche/Monat – nicht in der Liste, nicht in der Übersicht (dort wird seitlich
+    /// zu den weiteren Tagen geschoben, Wochenwechsel über die Pfeile) und nicht in der gezoomten Woche.
+    private var swipeChangesPeriod: Bool {
+        switch mode {
+        case .liste, .plantafel: return false
+        case .woche: return !weekZoomed
+        case .monat: return true
+        }
+    }
+
     /// Liste ab heute; Termine, die früher begonnen haben und noch laufen, stehen unter „Heute“
     private var days: [Day] {
         Dictionary(grouping: events.filter { $0.end > today || $0.start >= today }) { max(cal.startOfDay(for: $0.start), today) }
@@ -102,7 +112,7 @@ struct CalendarView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .simultaneousGesture(swipe(wide: wide), including: (mode == .liste || (mode == .woche && weekZoomed)) ? .subviews : .all)
+                .simultaneousGesture(swipe(wide: wide), including: swipeChangesPeriod ? .all : .subviews)
             }
             .jkScreen()
             .navigationTitle("Kalender")
