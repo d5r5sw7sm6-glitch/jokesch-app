@@ -62,6 +62,7 @@ struct CustomersView: View {
             .jkReadableWidth()
             .jkScreen()
             .navigationTitle("Kunden")
+            .navigationBarTitleDisplayMode(.large)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, Straße, Ort oder Telefon")
             .autocorrectionDisabled()
             .navigationDestination(for: HiwCustomer.self) { c in
@@ -154,6 +155,11 @@ struct CustomerDetailView: View {
     @State private var filter = ""
     @State private var newEvent = false
     @State private var eventSaved = false
+    @FocusState private var filterFocused: Bool
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// Großer Knopf unten nur hochkant und ohne Tastatur; sonst oben in der Leiste
+    private var bigButton: Bool { verticalSizeClass != .compact && !filterFocused }
 
     /// Ohne Antwort vom Server: was die Suche schon geliefert hat
     private var contact: HiwCustomerDetail {
@@ -169,6 +175,12 @@ struct CustomerDetailView: View {
             let text = "\(i.fabrikat ?? "") \(i.bezeichnung)".lowercased()
             return words.allSatisfy { text.contains($0) }
         }
+    }
+
+    private var countText: String {
+        let total = more ? "\(items.count)+" : "\(items.count)"
+        if !filter.trimmingCharacters(in: .whitespaces).isEmpty { return "\(filtered.count) von \(total)" }
+        return items.count == 1 && !more ? "1 Position" : "\(total) Positionen"
     }
 
     /// Nach Jahr gruppiert, neueste zuerst (der Server liefert schon sortiert)
@@ -189,9 +201,11 @@ struct CustomerDetailView: View {
                     Text("Kunden-Nr. \(String(contact.kundnr)) · aus HIW").font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                 }
                 .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
                 actions
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
 
@@ -223,6 +237,8 @@ struct CustomerDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").foregroundStyle(Color.jkMuted)
                         TextField("Gerät oder Fabrikat", text: $filter)
+                            .focused($filterFocused)
+                            .submitLabel(.done)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                         if !filter.isEmpty {
@@ -240,7 +256,7 @@ struct CustomerDetailView: View {
                     Text("Kartei").font(JKFont.semibold(14)).foregroundStyle(Color.jkMuted)
                     Spacer()
                     if !items.isEmpty {
-                        Text(more ? "\(items.count)+ Positionen" : items.count == 1 ? "1 Position" : "\(items.count) Positionen")
+                        Text(countText)
                             .font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                     }
                 }
@@ -279,18 +295,13 @@ struct CustomerDetailView: View {
         .navigationTitle(contact.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            Button { newEvent = true } label: {
-                Label(eventSaved ? "Termin eingetragen" : "Termin für diesen Kunden",
-                      systemImage: eventSaved ? "checkmark" : "calendar.badge.plus")
-                    .font(JKFont.semibold(16))
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(.white)
-                    .background(Color.jkBlue, in: Capsule())
+            if bigButton { eventButton }
+        }
+        .toolbar {
+            if !bigButton {
+                Button { newEvent = true } label: { Image(systemName: eventSaved ? "checkmark" : "calendar.badge.plus") }
+                    .accessibilityLabel("Termin für diesen Kunden")
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
-            .jkReadableWidth()
         }
         .sheet(isPresented: $newEvent) {
             EventFormView(event: nil, customer: contact.asCustomer) { input in
@@ -307,6 +318,21 @@ struct CustomerDetailView: View {
     }
 
     // MARK: Teile
+
+    private var eventButton: some View {
+            Button { newEvent = true } label: {
+                Label(eventSaved ? "Termin eingetragen" : "Termin für diesen Kunden",
+                      systemImage: eventSaved ? "checkmark" : "calendar.badge.plus")
+                    .font(JKFont.semibold(16))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(.white)
+                    .background(Color.jkBlue, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .jkReadableWidth()
+    }
 
     private var actions: some View {
         let phone = contact.mobil ?? contact.telefon1 ?? contact.telefon2
