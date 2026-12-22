@@ -447,11 +447,13 @@ final class DemoStore {
 
     let demoHiwCustomers = [
         HiwCustomer(kundnr: 10234, name: "Familie Beispiel", strasse: "Musterallee 12", plz: "40212", ort: "Düsseldorf",
-                    telefon: "0211 5550123"),
+                    telefon: "0211 5550123", stufe: .silber),
         HiwCustomer(kundnr: 10871, name: "Erika Mustermann", strasse: "Am Beispielweg 3", plz: "40489", ort: "Düsseldorf",
-                    mobil: "0170 5550199", email: "erika@example.com"),
+                    mobil: "0170 5550199", email: "erika@example.com", stufe: .bronze),
         HiwCustomer(kundnr: 11502, name: "Max Muster", firma: "Musterbau GmbH", strasse: "Industriestraße 40", plz: "41460",
-                    ort: "Neuss", telefon: "02131 555010"),
+                    ort: "Neuss", telefon: "02131 555010", stufe: .gold),
+        HiwCustomer(kundnr: 12019, name: "Jonas Muster", strasse: "Kirchplatz 7", plz: "40593", ort: "Düsseldorf",
+                    mobil: "0170 5550144"),
     ]
 
     /// Kundenseite im Demo: Straße und Hausnummer aus der Adresse getrennt
@@ -467,7 +469,7 @@ final class DemoStore {
         let person = parts.count == 2 && parts[0] != "Familie"
         return HiwCustomerDetail(kundnr: c.kundnr, name: person ? parts[1] : c.name, vorname: person ? parts[0] : nil, firma: c.firma,
                                  strasse: street, hausnummer: number, plz: c.plz, ort: c.ort,
-                                 telefon1: c.telefon, telefon2: c.kundnr == 11502 ? "02131 555011" : nil, mobil: c.mobil, email: c.email)
+                                 telefon1: c.telefon, telefon2: c.kundnr == 11502 ? "02131 555011" : nil, mobil: c.mobil, email: c.email, stufe: c.stufe)
     }
 
     /// Erfundene Kartei: Fernseher, Soundbar, Montage …

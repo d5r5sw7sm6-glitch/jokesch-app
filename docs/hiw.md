@@ -64,3 +64,14 @@ Die Verbindung fordert Verschlüsselung an und vertraut dem selbst ausgestellten
 - Das Lesekonto darf dafür nur diese Spalten lesen: `KUNDSTAMM` (`strassenname`, `hausnummer`), `RECHBUCH` (`RECHNR`,
   `KUNDNR`), `VERKAUF` (`RECHNR`, `NR`, `ART`, `VDATUM`, `FABRIKAT`, `MENGE`), `VERKAUFINFO` (`RECHNR`, `NR`, `BEZ`),
   `VERKAUFREF` (`RECHNR`, `NR`, `REFRECHNR`, `REFNR`). Keine Preise, keine Schreibrechte.
+
+## Kundenstufen Gold, Silber, Bronze
+
+- Grenzen nach Brutto-Umsatz der letzten 10 Jahre (rollierend): Gold ab 100.000 €, Silber ab 30.000 €, Bronze ab
+  10.000 €. Es zählen nur Rechnungen (`RECHBUCH`, Belegart R, Gutschriften ziehen ab), keine Angebote oder Aufträge.
+- Gerechnet wird nachts auf dem HIW-Server. Das Ergebnis steht in `HIW_AI.hiw.kunden_stufe` (`kundnr`, `stufe`:
+  1 Bronze, 2 Silber, 3 Gold; Kunden ohne Stufe fehlen). Das Lesekonto darf nur diese Tabelle lesen und bekommt
+  weiterhin keine Beträge.
+- Die API liefert `stufe` (`gold`, `silber`, `bronze` oder `null`) in der Suche und auf der Kundenseite;
+  `GET /api/hiw/customers/stufen?nr=1,2,3` frischt „Zuletzt angesehen“ auf. Der Server merkt sich die Stufen 10 Minuten.
+  Fehlt die Tabelle, bleibt `stufe` leer und alles andere funktioniert weiter.

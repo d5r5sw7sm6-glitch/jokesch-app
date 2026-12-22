@@ -1,14 +1,18 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { HiwCategoryCache, HiwCustomerProvider } from "../hiw.js";
+import { HiwTierCache, type HiwCategoryCache, type HiwCustomerProvider } from "../hiw.js";
 
 const searchQuery = z.object({ q: z.string().trim().max(120).default("") });
 const kundnrParam = z.object({ kundnr: z.coerce.number().int().min(1).max(2147483647) });
 const karteiQuery = z.object({ offset: z.coerce.number().int().min(0).max(100000).default(0) });
+/** „1,2,3“: Kundennummern, höchstens 50 */
+const tierQuery = z.object({ nr: z.string().regex(/^\d{1,9}(,\d{1,9}){0,49}$/, "Ungültige Kundennummern") });
 const notReady = "Der Kundenstamm aus HIW ist auf dem Server noch nicht eingerichtet.";
 
 /** Kundensuche in HIW, z. B. beim Anlegen eines Termins. Nur lesen. */
 export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null, categories?: HiwCategoryCache) {
+  const tiers = new HiwTierCache(hiw, (m) => app.log.warn(m));
+
   /** Farben (Unterkategorien) des HIW-Kalenders, z. B. für die Auswahl beim Benutzer und beim Termin */
   app.get("/hiw/categories", async (_req, reply) => {
     if (!categories?.available) {
@@ -21,7 +25,13 @@ export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null,
     if (!hiw) return reply.code(503).send({ error: "Die HIW-Kundensuche ist auf dem Server noch nicht eingerichtet." });
     const { q } = searchQuery.parse(req.query);
     if (q.length < 2) return [];
-    return hiw.search(q);
+    return tiers.add(await hiw.search(q));
+  });
+
+  /** Stufen für schon bekannte Kunden (Liste „Zuletzt angesehen“): ?nr=1,2,3 */
+  app.get("/hiw/customers/stufen", async (req) => {
+    const { nr } = tierQuery.parse(req.query);
+    return tiers.add(nr.split(",").map((n) => ({ kundnr: Number(n) })));
   });
 
   /** Kundenseite: alle Kontaktfelder eines Kunden */
@@ -30,7 +40,7 @@ export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null,
     const { kundnr } = kundnrParam.parse(req.params);
     const c = await hiw.customer(kundnr);
     if (!c) return reply.code(404).send({ error: "Diesen Kunden gibt es in HIW nicht." });
-    return c;
+    return (await tiers.add([c]))[0];
   });
 
   /** Kartei eines Kunden (Rechnungen und Lieferscheine), neueste zuerst, seitenweise */
