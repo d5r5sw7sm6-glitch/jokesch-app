@@ -251,6 +251,9 @@ final class DemoUITests: XCTestCase {
         app.segmentedControls.buttons["Daten"].tap()
         element("Vorlagen").tap()
         element("Angebot Vorlage.pdf").tap()
+        // Der Teilen-Knopf wandert beim Laden der PDF von oben nach unten; erst danach tippen
+        _ = app.buttons["Suchen"].waitForExistence(timeout: 20)
+        Thread.sleep(forTimeInterval: 1)
         let share = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'share' OR label IN {'Teilen', 'Share'}")).firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 20), "Teilen-Knopf der Vorschau fehlt")
         share.tap()

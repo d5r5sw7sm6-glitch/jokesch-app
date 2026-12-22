@@ -52,7 +52,7 @@ struct ShareView: View {
         ContentUnavailableView {
             Label("Nicht angemeldet", systemImage: "person.crop.circle.badge.exclamationmark")
         } description: {
-            Text("Bitte öffne zuerst die Jokesch-App und melde dich an.")
+            Text("Bitte öffne zuerst die Jokesch-App und melde dich an.").font(JKFont.light(15))
         } actions: {
             Button("Schließen") { model.close() }
         }
