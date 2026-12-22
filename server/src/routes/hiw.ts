@@ -3,6 +3,9 @@ import { z } from "zod";
 import type { HiwCategoryCache, HiwCustomerProvider } from "../hiw.js";
 
 const searchQuery = z.object({ q: z.string().trim().max(120).default("") });
+const kundnrParam = z.object({ kundnr: z.coerce.number().int().min(1).max(2147483647) });
+const karteiQuery = z.object({ offset: z.coerce.number().int().min(0).max(100000).default(0) });
+const notReady = "Der Kundenstamm aus HIW ist auf dem Server noch nicht eingerichtet.";
 
 /** Kundensuche in HIW, z. B. beim Anlegen eines Termins. Nur lesen. */
 export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null, categories?: HiwCategoryCache) {
@@ -19,5 +22,22 @@ export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null,
     const { q } = searchQuery.parse(req.query);
     if (q.length < 2) return [];
     return hiw.search(q);
+  });
+
+  /** Kundenseite: alle Kontaktfelder eines Kunden */
+  app.get("/hiw/customers/:kundnr", async (req, reply) => {
+    if (!hiw?.customer) return reply.code(503).send({ error: notReady });
+    const { kundnr } = kundnrParam.parse(req.params);
+    const c = await hiw.customer(kundnr);
+    if (!c) return reply.code(404).send({ error: "Diesen Kunden gibt es in HIW nicht." });
+    return c;
+  });
+
+  /** Kartei eines Kunden (Rechnungen und Lieferscheine), neueste zuerst, seitenweise */
+  app.get("/hiw/customers/:kundnr/kartei", async (req, reply) => {
+    if (!hiw?.kartei) return reply.code(503).send({ error: notReady });
+    const { kundnr } = kundnrParam.parse(req.params);
+    const { offset } = karteiQuery.parse(req.query);
+    return hiw.kartei(kundnr, offset);
   });
 }

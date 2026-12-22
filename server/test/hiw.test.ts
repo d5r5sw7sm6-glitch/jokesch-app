@@ -5,6 +5,9 @@ import {
   googleColorId,
   hiwColor,
   HiwCategoryCache,
+  KARTEI_SQL,
+  toCustomerDetail,
+  toKarteiItem,
   likeEscape,
   searchSql,
   searchWords,
@@ -103,5 +106,59 @@ describe("HIW-Kundensuche", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()[0].name).toBe("Erika Muster");
     expect(seen).toEqual(["Muster"]);
+  });
+});
+
+describe("HIW-Kundenseite und Kartei", () => {
+  it("trennt Straßenname und Hausnummer", () => {
+    const row = { KUNDNR: 5, NAME: "Muster", VORNAME: "Erika", FIRMA: "", STRASSENNAME: "Musterallee", HAUSNUMMER: "12a", STRASSE: "Musterallee 12a",
+      PLZ: "40210", ORT: "Düsseldorf", TELEFON1: "0211 1", TELEFON2: "", MOBILTEL: "0170 2", EMAIL: "e@example.com" };
+    expect(toCustomerDetail(row)).toEqual({ kundnr: 5, name: "Muster", vorname: "Erika", firma: null, strasse: "Musterallee", hausnummer: "12a",
+      plz: "40210", ort: "Düsseldorf", telefon1: "0211 1", telefon2: null, mobil: "0170 2", email: "e@example.com" });
+    // Nummer steckt im Straßennamen oder nur die berechnete Straße ist da
+    expect(toCustomerDetail({ ...row, STRASSENNAME: "Weg 3", HAUSNUMMER: "" })).toMatchObject({ strasse: "Weg 3", hausnummer: null });
+    expect(toCustomerDetail({ ...row, STRASSENNAME: null, HAUSNUMMER: "9" })).toMatchObject({ strasse: "Musterallee 12a", hausnummer: null });
+  });
+
+  it("liest Kartei-Positionen", () => {
+    const d = new Date(Date.UTC(2026, 10, 28));
+    expect(toKarteiItem({ DATUM: d, FABRIKAT: "Sonos", BEZ: "Sonos Arc  Soundbar", MENGE: 1, ART: "R" }))
+      .toEqual({ datum: "2026-11-28", fabrikat: "Sonos", bezeichnung: "Arc Soundbar", menge: 1, art: "R" });
+    // Fabrikat nur abschneiden, wenn danach ein neues Wort beginnt
+    expect(toKarteiItem({ DATUM: d, FABRIKAT: "LG", BEZ: "LGA Kabel", MENGE: 2, ART: "L" }).bezeichnung).toBe("LGA Kabel");
+    expect(toKarteiItem({ DATUM: d, FABRIKAT: "Sony", BEZ: "Sony", MENGE: 1, ART: "R" }).bezeichnung).toBe("Sony");
+    // Rückgabe negativ, Arbeitszeit mit Komma, ohne Fabrikat
+    expect(toKarteiItem({ DATUM: null, FABRIKAT: "", BEZ: "Arbeitszeit", MENGE: 1.5000000001, ART: "R" }))
+      .toEqual({ datum: null, fabrikat: null, bezeichnung: "Arbeitszeit", menge: 1.5, art: "R" });
+    expect(toKarteiItem({ DATUM: d, FABRIKAT: "X", BEZ: "Rückgabe", MENGE: -1, ART: "R" }).menge).toBe(-1);
+  });
+
+  it("zeigt abgerechnete Lieferscheine nur als Rechnung und lädt seitenweise", () => {
+    expect(KARTEI_SQL).toContain("r.KUNDNR = @nr");
+    expect(KARTEI_SQL).toContain("v.ART IN ('R','L')");
+    expect(KARTEI_SQL).toContain("x.REFRECHNR = v.RECHNR AND x.REFNR = v.NR AND re.ART = 'R'");
+    expect(KARTEI_SQL).toMatch(/ORDER BY v.VDATUM DESC[\s\S]*OFFSET @off ROWS FETCH NEXT 201 ROWS ONLY;$/);
+    // keine Preise
+    expect(KARTEI_SQL).not.toMatch(/PREIS|\*/i);
+  });
+
+  it("Routen: Kunde, 404, Kartei mit offset, 503 ohne Einrichtung", async () => {
+    const off = Fastify();
+    hiwRoutes(off, { search: async () => [] });
+    expect((await off.inject({ url: "/hiw/customers/5" })).statusCode).toBe(503);
+    expect((await off.inject({ url: "/hiw/customers/5/kartei" })).statusCode).toBe(503);
+
+    const offsets: number[] = [];
+    const on = Fastify();
+    hiwRoutes(on, {
+      search: async () => [],
+      customer: async (nr) => (nr === 5 ? toCustomerDetail({ KUNDNR: 5, NAME: "Muster" }) : null),
+      kartei: async (_nr, offset) => (offsets.push(offset), { items: [], more: false }),
+    });
+    expect((await on.inject({ url: "/hiw/customers/5" })).json()).toMatchObject({ kundnr: 5, name: "Muster" });
+    expect((await on.inject({ url: "/hiw/customers/6" })).statusCode).toBe(404);
+    expect((await on.inject({ url: "/hiw/customers/5/kartei" })).json()).toEqual({ items: [], more: false });
+    await on.inject({ url: "/hiw/customers/5/kartei?offset=200" });
+    expect(offsets).toEqual([0, 200]);
   });
 });

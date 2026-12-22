@@ -633,14 +633,19 @@ enum PhoneLinks {
         return pattern.matches(in: text, range: ns).compactMap { m in
             guard let r = Range(m.range, in: text) else { return nil }
             let raw = String(text[r])
-            var digits = raw.filter(\.isNumber)
-            guard digits.count >= 6 else { return nil }
-            if raw.hasPrefix("+") { digits = "+" + digits }
-            else if digits.hasPrefix("00") { digits = "+" + digits.dropFirst(2) }
-            else if digits.hasPrefix("0") { digits = "+49" + digits.dropFirst() }
-            guard let url = URL(string: "tel:\(digits)") else { return nil }
+            guard let url = url(for: raw) else { return nil }
             return Match(range: r, text: raw.trimmingCharacters(in: .whitespaces), url: url)
         }
+    }
+
+    /// Nummer im internationalen Format für die Telefon-App („tel:“) oder SMS („sms:“)
+    static func url(for raw: String, scheme: String = "tel") -> URL? {
+        var digits = raw.filter(\.isNumber)
+        guard digits.count >= 6 else { return nil }
+        if raw.trimmingCharacters(in: .whitespaces).hasPrefix("+") { digits = "+" + digits }
+        else if digits.hasPrefix("00") { digits = "+" + digits.dropFirst(2) }
+        else if digits.hasPrefix("0") { digits = "+49" + digits.dropFirst() }
+        return URL(string: "\(scheme):\(digits)")
     }
 
     /// Text mit antippbaren Nummern (öffnet die eingestellte Telefon-App, z. B. Placetel)

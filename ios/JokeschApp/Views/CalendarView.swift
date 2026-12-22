@@ -614,9 +614,16 @@ struct EventFormView: View {
     /// Farbe wählbar bei neuen Terminen und bei Terminen, die nicht aus HIW kommen
     private var canChooseColor: Bool { event == nil || event?.originLabel != "HIW" }
 
-    init(event: CalendarEvent?, defaultStart: Date? = nil, onSave: @escaping (EventInput) async throws -> Void) {
+    /// customer: neuer Termin für diesen HIW-Kunden (Adresse und Kundennummer schon eingetragen)
+    init(event: CalendarEvent?, defaultStart: Date? = nil, customer: HiwCustomer? = nil,
+         onSave: @escaping (EventInput) async throws -> Void) {
         self.event = event
         self.onSave = onSave
+        if event == nil, let customer {
+            _customer = State(initialValue: customer)
+            _notes = State(initialValue: customer.noteBlock)
+            _location = State(initialValue: customer.address ?? "")
+        }
         if event == nil, let defaultStart {
             _start = State(initialValue: defaultStart)
             _end = State(initialValue: defaultStart.addingTimeInterval(3600))

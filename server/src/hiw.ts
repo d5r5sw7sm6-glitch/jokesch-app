@@ -22,10 +22,50 @@ export interface HiwCategory {
   color: string | null;
 }
 
+/** Ein Kunde mit allen Kontaktfeldern für die Kundenseite der App */
+export interface HiwCustomerDetail {
+  kundnr: number;
+  name: string | null;
+  vorname: string | null;
+  firma: string | null;
+  /** Straßenname ohne Hausnummer (bei alten Kunden steht die Nummer manchmal mit darin) */
+  strasse: string | null;
+  hausnummer: string | null;
+  plz: string | null;
+  ort: string | null;
+  telefon1: string | null;
+  telefon2: string | null;
+  mobil: string | null;
+  email: string | null;
+}
+
+/** Eine Position aus der Kartei eines Kunden (Rechnungen und Lieferscheine) */
+export interface HiwKarteiItem {
+  /** „JJJJ-MM-TT“ */
+  datum: string | null;
+  fabrikat: string | null;
+  /** „Bezeichnung Verkauf“, ohne das Fabrikat vorne */
+  bezeichnung: string;
+  /** Rückgaben sind negativ, Arbeitszeit auch mit Komma */
+  menge: number | null;
+  /** R = Rechnung, L = Lieferschein */
+  art: string;
+}
+
+export interface HiwKarteiPage {
+  items: HiwKarteiItem[];
+  /** true, wenn es noch ältere Positionen gibt (nachladen mit offset) */
+  more: boolean;
+}
+
 export interface HiwCustomerProvider {
   search(query: string): Promise<HiwCustomer[]>;
   /** Wählbare Unterkategorien (Farben) des HIW-Kalenders */
   categories?(): Promise<HiwCategory[]>;
+  /** Ein Kunde mit allen Kontaktfeldern; null, wenn es die Nummer nicht gibt */
+  customer?(kundnr: number): Promise<HiwCustomerDetail | null>;
+  /** Kartei des Kunden, neueste zuerst, KARTEI_PAGE Positionen ab offset */
+  kartei?(kundnr: number, offset: number): Promise<HiwKarteiPage>;
 }
 
 export class HiwError extends Error {
@@ -106,6 +146,79 @@ export function toCustomer(row: Record<string, unknown>): HiwCustomer {
     telefon: clean(row.TELEFON1) ?? clean(row.TELEFON2),
     mobil: clean(row.MOBILTEL),
     email: clean(row.EMAIL),
+  };
+}
+
+/** Ein Kunde mit allen Kontaktfeldern. Das Lesekonto darf nur die genannten Spalten lesen. */
+export const CUSTOMER_SQL = `SET LOCK_TIMEOUT 3000;
+SELECT KUNDNR, RTRIM(NAME) AS NAME, RTRIM(VORNAME) AS VORNAME, RTRIM(FIRMA) AS FIRMA,
+  RTRIM(strassenname) AS STRASSENNAME, RTRIM(hausnummer) AS HAUSNUMMER, RTRIM(strasse) AS STRASSE,
+  RTRIM(PLZ) AS PLZ, RTRIM(ort) AS ORT,
+  RTRIM(TELEFON1) AS TELEFON1, RTRIM(TELEFON2) AS TELEFON2, RTRIM(MOBILTEL) AS MOBILTEL, RTRIM(EMAIL) AS EMAIL
+FROM dbo.KUNDSTAMM WITH (READCOMMITTED)
+WHERE KUNDNR = @nr;`;
+
+export function toCustomerDetail(row: Record<string, unknown>): HiwCustomerDetail {
+  const hausnummer = clean(row.HAUSNUMMER);
+  return {
+    kundnr: Number(row.KUNDNR),
+    name: clean(row.NAME),
+    vorname: clean(row.VORNAME),
+    firma: clean(row.FIRMA),
+    // strasse ist in HIW aus Straßenname und Hausnummer berechnet; nur wenn der Name fehlt, die ganze Straße nehmen
+    strasse: clean(row.STRASSENNAME) ?? clean(row.STRASSE),
+    hausnummer: clean(row.STRASSENNAME) ? hausnummer : null,
+    plz: clean(row.PLZ),
+    ort: clean(row.ORT),
+    telefon1: clean(row.TELEFON1),
+    telefon2: clean(row.TELEFON2),
+    mobil: clean(row.MOBILTEL),
+    email: clean(row.EMAIL),
+  };
+}
+
+/** Positionen je Abruf; Kunden mit mehr laden in der App ältere nach */
+export const KARTEI_PAGE = 200;
+
+/**
+ * Kartei eines Kunden wie in HIW: Positionen aus Rechnungen (R) und Lieferscheinen (L), neueste zuerst.
+ * Ein Lieferschein, der schon abgerechnet ist (Verweis aus einer Rechnungsposition), erscheint nur als Rechnung.
+ * Einer mehr als KARTEI_PAGE, damit man sieht, ob es weitere gibt.
+ */
+export const KARTEI_SQL = `SET LOCK_TIMEOUT 3000;
+SELECT v.VDATUM AS DATUM, RTRIM(v.FABRIKAT) AS FABRIKAT, RTRIM(vi.BEZ) AS BEZ, v.MENGE AS MENGE, v.ART AS ART
+FROM dbo.RECHBUCH r WITH (READCOMMITTED)
+JOIN dbo.VERKAUF v WITH (READCOMMITTED) ON v.RECHNR = r.RECHNR
+JOIN dbo.VERKAUFINFO vi WITH (READCOMMITTED) ON vi.RECHNR = v.RECHNR AND vi.NR = v.NR
+WHERE r.KUNDNR = @nr AND v.ART IN ('R','L')
+  AND NOT (v.ART = 'L' AND EXISTS (
+    SELECT 1 FROM dbo.VERKAUFREF x WITH (READCOMMITTED)
+    JOIN dbo.VERKAUF re WITH (READCOMMITTED) ON re.RECHNR = x.RECHNR AND re.NR = x.NR
+    WHERE x.REFRECHNR = v.RECHNR AND x.REFNR = v.NR AND re.ART = 'R'))
+ORDER BY v.VDATUM DESC, v.RECHNR DESC, v.NR
+OFFSET @off ROWS FETCH NEXT ${KARTEI_PAGE + 1} ROWS ONLY;`;
+
+/** Datum aus SQL Server (tedious liefert UTC) als „JJJJ-MM-TT“ */
+function isoDate(v: unknown) {
+  if (!(v instanceof Date) || Number.isNaN(v.getTime())) return null;
+  return v.toISOString().slice(0, 10);
+}
+
+export function toKarteiItem(row: Record<string, unknown>): HiwKarteiItem {
+  const fabrikat = clean(row.FABRIKAT);
+  let bez = clean(row.BEZ)?.replace(/\s+/g, " ") ?? "";
+  // Die Bezeichnung beginnt oft mit dem Fabrikat („Sonos Arc“ bei Fabrikat „Sonos“): das steht schon daneben
+  if (fabrikat && bez.toLowerCase().startsWith(fabrikat.toLowerCase()) && /^[\s,:\-–]/.test(bez.slice(fabrikat.length))) {
+    const rest = bez.slice(fabrikat.length).replace(/^[\s,:\-–]+/, "");
+    if (rest) bez = rest;
+  }
+  const n = typeof row.MENGE === "number" ? row.MENGE : Number(row.MENGE);
+  return {
+    datum: isoDate(row.DATUM),
+    fabrikat,
+    bezeichnung: bez,
+    menge: row.MENGE == null || !Number.isFinite(n) ? null : Math.round(n * 1000) / 1000,
+    art: clean(row.ART) ?? "",
   };
 }
 
@@ -198,6 +311,45 @@ export class HiwSqlCustomers implements HiwCustomerProvider {
       });
     } catch (e) {
       throw new HiwError(502, `HIW-Farben nicht lesbar: ${(e as Error).message}`, userMessage);
+    } finally {
+      conn.close();
+    }
+  }
+
+  /** Kunde mit allen Kontaktfeldern (nur lesen) */
+  async customer(kundnr: number): Promise<HiwCustomerDetail | null> {
+    const rows = await this.query(CUSTOMER_SQL, { nr: kundnr }, toCustomerDetail, "Der Kunde ist gerade nicht aus HIW abrufbar.");
+    return rows[0] ?? null;
+  }
+
+  /** Kartei eines Kunden, neueste zuerst (nur lesen) */
+  async kartei(kundnr: number, offset: number): Promise<HiwKarteiPage> {
+    const rows = await this.query(KARTEI_SQL, { nr: kundnr, off: offset }, toKarteiItem, "Die Kartei ist gerade nicht aus HIW abrufbar.");
+    return { items: rows.slice(0, KARTEI_PAGE), more: rows.length > KARTEI_PAGE };
+  }
+
+  /** Eine Abfrage mit ganzzahligen Parametern; jede Zeile wird mit map umgewandelt */
+  private async query<T>(sql: string, params: Record<string, number>, map: (row: Record<string, unknown>) => T, userMessage: string) {
+    let conn: Connection;
+    try {
+      conn = await this.connect();
+    } catch (e) {
+      throw new HiwError(502, (e as Error).message, userMessage);
+    }
+    try {
+      return await new Promise<T[]>((resolve, reject) => {
+        const rows: T[] = [];
+        const req = new Request(sql, (err) => (err ? reject(err) : resolve(rows)));
+        for (const [k, v] of Object.entries(params)) req.addParameter(k, TYPES.Int, v);
+        req.on("row", (cols) => {
+          const row: Record<string, unknown> = {};
+          for (const c of cols) row[c.metadata.colName] = c.value;
+          rows.push(map(row));
+        });
+        conn.execSql(req);
+      });
+    } catch (e) {
+      throw new HiwError(502, `HIW-Abfrage fehlgeschlagen: ${(e as Error).message}`, userMessage);
     } finally {
       conn.close();
     }

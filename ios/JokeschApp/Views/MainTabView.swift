@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum AppTab: Hashable, CaseIterable {
-    case projekte, chat, kalender, mehr
+    case projekte, chat, kalender, kunden, mehr
 
     var title: String {
         switch self {
         case .projekte: "Projekte"
         case .chat: "Chat"
         case .kalender: "Kalender"
+        case .kunden: "Kunden"
         case .mehr: "Mehr"
         }
     }
@@ -17,6 +18,7 @@ enum AppTab: Hashable, CaseIterable {
         case .projekte: "folder"
         case .chat: "bubble.left.and.bubble.right"
         case .kalender: "calendar"
+        case .kunden: "person.crop.rectangle.stack"
         case .mehr: "ellipsis.circle"
         }
     }
@@ -51,6 +53,11 @@ struct MainTabView: View {
                     .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
                     .tabItem { Label(AppTab.kalender.title, systemImage: AppTab.kalender.icon) }
                     .tag(AppTab.kalender)
+                CustomersView()
+                    .offlineBanner()
+                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label(AppTab.kunden.title, systemImage: AppTab.kunden.icon) }
+                    .tag(AppTab.kunden)
                 MoreView()
                     .offlineBanner()
                     .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
@@ -116,7 +123,7 @@ extension View {
     func offlineBanner() -> some View { modifier(OfflineBanner()) }
 }
 
-/// Senkrechte Leiste links (iPhone quer) mit denselben vier Bereichen wie die Leiste unten
+/// Senkrechte Leiste links (iPhone quer) mit denselben Bereichen wie die Leiste unten
 struct SideTabRail: View {
     @Binding var selection: AppTab
     /// Zahl offener Dinge je Bereich
