@@ -12,6 +12,8 @@ Gebaut wird auf dem Mac des Inhabers. Xcode muss dort im Team „Jokesch GmbH“
    Jeden unter „Benutzer und Zugriff“ mit der Rolle „Marketing“ einladen, ohne Zusatzrechte und nur
    mit Zugriff auf diese App. Die Einladung gilt 3 Tage. Wer die Firma verlässt, wird dort entfernt.
 3. Unter „TestFlight“ eine interne Gruppe mit automatischer Verteilung anlegen und alle hinzufügen.
+   Erst danach verschickt TestFlight die eigentliche Einladung zur App. Die erste E-Mail (Apple
+   Developer) macht den Mitarbeiter nur zum Benutzer des Kontos.
 
 ## Neue Version
 
