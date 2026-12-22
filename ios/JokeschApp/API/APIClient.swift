@@ -232,6 +232,18 @@ final class APIClient {
         return try await send("GET", "hiw/customers", query: ["q": query])
     }
 
+    /// Kunde mit allen Kontaktfeldern aus HIW (nur lesen)
+    func hiwCustomer(_ kundnr: Int) async throws -> HiwCustomerDetail {
+        if let demo { return try demo.hiwCustomer(kundnr) }
+        return try await send("GET", "hiw/customers/\(kundnr)")
+    }
+
+    /// Kartei des Kunden (Rechnungen und Lieferscheine), neueste zuerst, 200 je Abruf
+    func hiwKartei(_ kundnr: Int, offset: Int = 0) async throws -> HiwKarteiPage {
+        if let demo { return demo.hiwKartei(kundnr) }
+        return try await send("GET", "hiw/customers/\(kundnr)/kartei", query: offset > 0 ? ["offset": String(offset)] : [:])
+    }
+
     // MARK: Überstunden und Freizeit
 
     /// Eigene Rechte und Zahl der wartenden Anträge, für „Mehr“ und die Markierung am Tab

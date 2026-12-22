@@ -550,8 +550,8 @@ struct ProjectPhoto: Identifiable, Hashable {
     let createdAt: Date
 }
 
-/// Kunde aus HIW (nur zum Auswählen beim Termin; die App ändert in HIW nichts)
-struct HiwCustomer: Identifiable, Hashable, Decodable {
+/// Kunde aus HIW (Suche, Auswahl beim Termin; die App ändert in HIW nichts)
+struct HiwCustomer: Identifiable, Hashable, Codable {
     let kundnr: Int
     let name: String
     var firma: String?
@@ -580,3 +580,67 @@ struct HiwCustomer: Identifiable, Hashable, Decodable {
         return lines.joined(separator: "\n")
     }
 }
+
+/// Kunde aus HIW mit allen Kontaktfeldern (Kundenseite)
+struct HiwCustomerDetail: Hashable, Codable {
+    let kundnr: Int
+    var name: String?
+    var vorname: String?
+    var firma: String?
+    var strasse: String?
+    var hausnummer: String?
+    var plz: String?
+    var ort: String?
+    var telefon1: String?
+    var telefon2: String?
+    var mobil: String?
+    var email: String?
+
+    /// „Vorname Name“, sonst Firma
+    var displayName: String {
+        let person = [vorname, name].compactMap { $0 }.joined(separator: " ")
+        return person.isEmpty ? (firma ?? "Kunde \(kundnr)") : person
+    }
+    /// Firma nur, wenn sie nicht schon der angezeigte Name ist
+    var firmaZusatz: String? { firma == displayName ? nil : firma }
+    var streetLine: String? {
+        let s = [strasse, hausnummer].compactMap { $0 }.joined(separator: " ")
+        return s.isEmpty ? nil : s
+    }
+    var cityLine: String? {
+        let s = [plz, ort].compactMap { $0 }.joined(separator: " ")
+        return s.isEmpty ? nil : s
+    }
+    var address: String? {
+        let parts = [streetLine, cityLine].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+    /// Für den neuen Termin (Ortsfeld und Notiz)
+    var asCustomer: HiwCustomer {
+        HiwCustomer(kundnr: kundnr, name: displayName, firma: firmaZusatz, strasse: streetLine, plz: plz, ort: ort,
+                    telefon: telefon1 ?? telefon2, mobil: mobil, email: email)
+    }
+}
+
+/// Eine Position aus der HIW-Kartei (Rechnung oder Lieferschein)
+struct HiwKarteiItem: Hashable, Codable {
+    /// „JJJJ-MM-TT“
+    var datum: String?
+    var fabrikat: String?
+    var bezeichnung: String
+    var menge: Double?
+    /// R = Rechnung, L = Lieferschein
+    var art: String
+
+    var date: Date? { datum.flatMap { ISODate.parseDay($0) } }
+    var year: String { datum.map { String($0.prefix(4)) } ?? "Ohne Datum" }
+    var mengeText: String? {
+        menge.map { $0.formatted(.number.precision(.fractionLength(0...3)).locale(Locale(identifier: "de_DE"))) }
+    }
+}
+
+struct HiwKarteiPage: Codable {
+    var items: [HiwKarteiItem]
+    var more: Bool
+}
+

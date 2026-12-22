@@ -47,3 +47,20 @@ Die Verbindung fordert Verschlüsselung an und vertraut dem selbst ausgestellten
 - Termine aus HIW: Farbe nur in HIW ändern (die API antwortet sonst mit 400).
 - Auswahlliste: `GET /api/hiw/categories` (nur Unterkategorien mit Namen, 10 Minuten zwischengespeichert).
   Das Lesekonto darf dafür nur `nr`, `bez`, `farbe` von `dbo.termin_kategoriendetail` lesen (kein `SELECT *`).
+
+## Kunden-Reiter: Kontakt und Kartei
+
+- Reiter „Kunden“ in der App: Suche wie beim Termin (`GET /api/hiw/customers?q=`), dann die Kundenseite.
+  Die App liest nur, geändert wird in HIW.
+- `GET /api/hiw/customers/:kundnr`: Name, Vorname, Firma, Straße (`strassenname`), Hausnummer (`hausnummer`), PLZ, Ort,
+  Telefon 1/2, Mobil, E-Mail. `strasse` ist in HIW aus Straßenname und Hausnummer berechnet; bei manchen alten Kunden
+  steht die Nummer noch im Straßennamen.
+- `GET /api/hiw/customers/:kundnr/kartei?offset=0`: Kartei wie in HIW, neueste zuerst, 200 Positionen je Abruf
+  (`more: true`, wenn es ältere gibt). Felder: `datum`, `fabrikat`, `bezeichnung` (Bezeichnung Verkauf, ohne das Fabrikat
+  vorne), `menge` (Rückgaben negativ, Arbeitszeit mit Komma), `art` (R = Rechnung, L = Lieferschein).
+- Quelle: `RECHBUCH.KUNDNR` → `VERKAUF` (über `RECHNR`; `ART`, `VDATUM`, `FABRIKAT`, `MENGE`) → `VERKAUFINFO`
+  (über `RECHNR` + `NR`; `BEZ`). Ein Lieferschein, der schon abgerechnet ist (Verweis in `VERKAUFREF` von einer
+  Rechnungsposition), erscheint nur einmal, als Rechnung.
+- Das Lesekonto darf dafür nur diese Spalten lesen: `KUNDSTAMM` (`strassenname`, `hausnummer`), `RECHBUCH` (`RECHNR`,
+  `KUNDNR`), `VERKAUF` (`RECHNR`, `NR`, `ART`, `VDATUM`, `FABRIKAT`, `MENGE`), `VERKAUFINFO` (`RECHNR`, `NR`, `BEZ`),
+  `VERKAUFREF` (`RECHNR`, `NR`, `REFRECHNR`, `REFNR`). Keine Preise, keine Schreibrechte.

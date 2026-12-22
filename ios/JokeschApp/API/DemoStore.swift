@@ -430,6 +430,41 @@ final class DemoStore {
                     ort: "Neuss", telefon: "02131 555010"),
     ]
 
+    /// Kundenseite im Demo: Straße und Hausnummer aus der Adresse getrennt
+    func hiwCustomer(_ kundnr: Int) throws -> HiwCustomerDetail {
+        guard let c = demoHiwCustomers.first(where: { $0.kundnr == kundnr }) else { throw APIError.http(404, "Diesen Kunden gibt es in HIW nicht.") }
+        var street = c.strasse
+        var number: String?
+        if let s = c.strasse, let r = s.range(of: #"\s\d+\s?[a-zA-Z]?$"#, options: .regularExpression) {
+            street = String(s[..<r.lowerBound])
+            number = s[r].trimmingCharacters(in: .whitespaces)
+        }
+        let parts = c.name.split(separator: " ", maxSplits: 1).map(String.init)
+        let person = parts.count == 2 && parts[0] != "Familie"
+        return HiwCustomerDetail(kundnr: c.kundnr, name: person ? parts[1] : c.name, vorname: person ? parts[0] : nil, firma: c.firma,
+                                 strasse: street, hausnummer: number, plz: c.plz, ort: c.ort,
+                                 telefon1: c.telefon, telefon2: c.kundnr == 11502 ? "02131 555011" : nil, mobil: c.mobil, email: c.email)
+    }
+
+    /// Erfundene Kartei: Fernseher, Soundbar, Montage …
+    func hiwKartei(_ kundnr: Int) -> HiwKarteiPage {
+        let all: [Int: [(String?, String, String, Double)]] = [
+            10234: [("LG", "OLED-Fernseher 65 Zoll", "2026-11-28", 1), ("Vogel's", "TV-Wandhalterung schwenkbar", "2026-11-28", 1),
+                    (nil, "Montage und Einrichtung (Std.)", "2026-11-28", 2.5), ("Sonos", "Soundbar Arc", "2026-11-28", 1),
+                    ("Sonos", "Subwoofer Sub Mini", "2026-12-03", 1), ("Hama", "HDMI-Kabel 3 m", "2025-06-14", 2),
+                    ("Hama", "HDMI-Kabel 3 m (Rückgabe)", "2025-06-20", -1), ("Denon", "AV-Receiver 7.2", "2024-03-09", 1),
+                    (nil, "Lautsprecherkabel je Meter", "2024-03-09", 18), ("Canton", "Standlautsprecher Paar", "2024-03-09", 1)],
+            10871: [("Samsung", "QLED-Fernseher 55 Zoll", "2026-09-02", 1), ("One For All", "Universalfernbedienung", "2026-09-02", 1),
+                    (nil, "Senderliste eingerichtet", "2026-09-05", 1), ("Philips", "Hue Lightstrip 2 m", "2023-12-18", 2)],
+            11502: [("Ubiquiti", "WLAN-Access-Point", "2026-10-21", 4), ("Ubiquiti", "Switch 24 Port", "2026-10-21", 1),
+                    (nil, "Netzwerkschrank verkabelt (Std.)", "2026-10-22", 6), ("Samsung", "Display 75 Zoll Besprechung", "2025-02-11", 2)],
+        ]
+        let items = (all[kundnr] ?? [])
+            .map { HiwKarteiItem(datum: $0.2, fabrikat: $0.0, bezeichnung: $0.1, menge: $0.3, art: "R") }
+            .sorted { ($0.datum ?? "") > ($1.datum ?? "") }
+        return HiwKarteiPage(items: items, more: false)
+    }
+
     func hiwCustomers(matching query: String) -> [HiwCustomer] {
         let words = query.lowercased().split(whereSeparator: { $0 == " " || $0 == "," || $0 == ";" }).map(String.init)
         return demoHiwCustomers.filter { c in
