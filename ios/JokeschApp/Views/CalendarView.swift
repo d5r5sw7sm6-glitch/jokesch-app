@@ -606,6 +606,10 @@ struct EventFormView: View {
     @State private var hiwCatTouched = false
     @State private var categories: [HiwCategory] = []
     @State private var categoriesError: String?
+    /// Termine rund um den gewählten Tag, für die Belegt-Prüfung
+    @State private var nearby: [CalendarEvent] = []
+    @State private var nearbyFrom: Date?
+    @State private var confirmDouble = false
 
     /// Farbe wählbar bei neuen Terminen und bei Terminen, die nicht aus HIW kommen
     private var canChooseColor: Bool { event == nil || event?.originLabel != "HIW" }
@@ -710,6 +714,33 @@ struct EventFormView: View {
                     DatePicker("Ende", selection: $end, in: start..., displayedComponents: allDay ? .date : [.date, .hourAndMinute])
                 }
                 .listRowBackground(Color.jkSurface)
+                if let person = hiwCat, !conflicts.isEmpty {
+                    Section {
+                        ForEach(conflicts.prefix(3)) { c in
+                            Label {
+                                Text(verbatim: "\(c.allDay ? "ganztägig" : "\(JKDate.time(c.start))–\(JKDate.time(c.end))"): \(c.boardTitle)")
+                                    .font(JKFont.regular(15))
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            }
+                        }
+                        if conflicts.count > 3 {
+                            Text("und \(conflicts.count - 3) weitere").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                        }
+                        if let free = freeSlot {
+                            Button {
+                                applyFree(free)
+                            } label: {
+                                Label("Nächste freie Zeit: \(freeLabel(free))", systemImage: "calendar.badge.clock")
+                            }
+                        }
+                    } header: {
+                        Text("\(person.name) ist schon belegt")
+                    } footer: {
+                        Text("Du kannst den Termin trotzdem parallel eintragen.")
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
                 Section("Notiz") {
                     TextField("Optional", text: $notes, axis: .vertical).lineLimit(2...6)
                 }
@@ -736,31 +767,89 @@ struct EventFormView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") {
-                        let trimmedLocation = location.trimmingCharacters(in: .whitespaces)
-                        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-                        var input = EventInput(title: title.trimmingCharacters(in: .whitespaces), start: start, end: end,
-                                               allDay: allDay,
-                                               location: trimmedLocation.isEmpty ? nil : trimmedLocation,
-                                               description: trimmedNotes.isEmpty ? nil : trimmedNotes)
-                        if canChooseColor {
-                            // Neu und nicht geändert: weglassen, dann nimmt der Server die aktuelle Farbe des Benutzers.
-                            // Ändern: mitschicken, damit „[Name]“ vor dem Titel erhalten bleibt.
-                            if hiwCatTouched || event?.hiwKategorie != nil { input.hiwKategorie = .some(hiwCat?.nr) }
-                        }
-                        saving = true
-                        Task {
-                            do { try await onSave(input); dismiss() } catch { self.error = error.localizedDescription }
-                            saving = false
-                        }
+                        if !conflicts.isEmpty { confirmDouble = true } else { save() }
                     }
                     .disabled(!valid || saving)
                 }
             }
+            .confirmationDialog("\(hiwCat?.name ?? "Der Mitarbeiter") ist um diese Zeit schon belegt", isPresented: $confirmDouble,
+                                titleVisibility: .visible) {
+                Button("Trotzdem eintragen") { save() }
+                if let free = freeSlot {
+                    Button("Freie Zeit übernehmen (\(freeLabel(free)))") { applyFree(free) }
+                }
+                Button("Abbrechen", role: .cancel) {}
+            } message: {
+                Text("Zwei Termine gleichzeitig sind möglich, wenn das so gewollt ist.")
+            }
+            .task(id: start) { await loadNearby() }
+        }
+    }
+
+    private func save() {
+        let trimmedLocation = location.trimmingCharacters(in: .whitespaces)
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        var input = EventInput(title: title.trimmingCharacters(in: .whitespaces), start: start, end: end,
+                               allDay: allDay,
+                               location: trimmedLocation.isEmpty ? nil : trimmedLocation,
+                               description: trimmedNotes.isEmpty ? nil : trimmedNotes)
+        if canChooseColor {
+            // Neu und nicht geändert: weglassen, dann nimmt der Server die aktuelle Farbe des Benutzers.
+            // Ändern: mitschicken, damit „[Name]“ vor dem Titel erhalten bleibt.
+            if hiwCatTouched || event?.hiwKategorie != nil { input.hiwKategorie = .some(hiwCat?.nr) }
+        }
+        saving = true
+        Task {
+            do { try await onSave(input); dismiss() } catch { self.error = error.localizedDescription }
+            saving = false
         }
     }
 }
 
 extension EventFormView {
+    /// Überschneidungen beim gewählten Mitarbeiter (nur wenn die Zeit neu ist oder geändert wurde)
+    fileprivate var conflicts: [CalendarEvent] {
+        guard let person = hiwCat, valid else { return [] }
+        if let e = event, e.start == start, e.allDay == allDay, (e.allDay || e.end == end) { return [] }
+        let (s, en) = range
+        return EventConflicts(events: nearby).conflicts(for: person, start: s, end: en, ignoring: event?.id)
+    }
+
+    /// Gewählter Zeitraum; ganztägig von 0 Uhr bis 0 Uhr nach dem letzten Tag
+    fileprivate var range: (Date, Date) {
+        let cal = Calendar.jk
+        guard allDay else { return (start, end) }
+        let s = cal.startOfDay(for: start)
+        return (s, cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: max(end, start)))!)
+    }
+
+    fileprivate var freeSlot: Date? {
+        guard let person = hiwCat, !allDay else { return nil }
+        return EventConflicts(events: nearby).nextFree(for: person, start: start, duration: end.timeIntervalSince(start),
+                                                       ignoring: event?.id)
+    }
+
+    fileprivate func freeLabel(_ d: Date) -> String {
+        let dur = end.timeIntervalSince(start)
+        let day = Calendar.jk.isDate(d, inSameDayAs: start) ? "" : "\(JKDate.weekdayShort(d)) \(d.formatted(.dateTime.day().month(.twoDigits))) "
+        return "\(day)\(JKDate.time(d))–\(JKDate.time(d.addingTimeInterval(dur)))"
+    }
+
+    fileprivate func applyFree(_ d: Date) {
+        start = d   // onChange(of: start) schiebt das Ende mit, die Dauer bleibt
+    }
+
+    /// Termine von einem Tag vorher bis 15 Tage nach dem Beginn; neu laden, wenn der Beginn den Bereich verlässt
+    fileprivate func loadNearby() async {
+        let day = Calendar.jk.startOfDay(for: start)
+        if let from = nearbyFrom, day >= from.addingTimeInterval(86_400), day < from.addingTimeInterval(8 * 86_400) { return }
+        let from = day.addingTimeInterval(-86_400)
+        if let list = try? await api.events(from: from, to: from.addingTimeInterval(16 * 86_400)) {
+            nearby = list
+            nearbyFrom = from
+        }
+    }
+
     fileprivate func loadCategories() async {
         guard canChooseColor else { return }
         if event == nil, !hiwCatTouched, hiwCat == nil { hiwCat = auth.user?.hiwCategory }
