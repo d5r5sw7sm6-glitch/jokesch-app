@@ -13,13 +13,12 @@ final class AuthStore {
     var errorMessage: String?
 
     private var token: String?
-    private struct Session: Codable { let token: String }
-    private static let keychainKey = "session"
 
     /// Beim Start: gespeicherte Anmeldung laden und prüfen.
     func restore() async {
         guard state == .loading else { return }
-        token = Keychain.load(Session.self, for: Self.keychainKey)?.token
+        Keychain.delete(StoredSession.demoKey)
+        token = Keychain.load(StoredSession.self, for: StoredSession.key)?.token
         guard token != nil else { state = .signedOut; return }
         await loadUser()
     }
@@ -30,7 +29,8 @@ final class AuthStore {
         do {
             let result = try await APIClient.login(username: username, password: password)
             token = result.token
-            Keychain.save(Session(token: result.token), for: Self.keychainKey)
+            Keychain.save(StoredSession(token: result.token), for: StoredSession.key)
+            Keychain.delete(StoredSession.demoKey)
             user = result.user
             state = .signedIn
             // Eigenes Profil gleich speichern, damit die App beim nächsten Start auch ohne Netz öffnet
@@ -43,6 +43,7 @@ final class AuthStore {
     func startDemo() {
         errorMessage = nil
         isDemo = true
+        Keychain.save(StoredSession(token: "demo"), for: StoredSession.demoKey)
         user = DemoStore.shared.me
         state = .signedIn
     }
@@ -55,7 +56,8 @@ final class AuthStore {
         isDemo = false
         token = nil
         user = nil
-        Keychain.delete(Self.keychainKey)
+        Keychain.delete(StoredSession.key)
+        Keychain.delete(StoredSession.demoKey)
         // Offline gespeicherte Inhalte gehören zur Anmeldung und werden mit gelöscht
         Task { await OfflineCache.shared.clear() }
         state = .signedOut
