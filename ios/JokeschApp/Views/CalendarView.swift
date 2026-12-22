@@ -727,7 +727,7 @@ struct HiwCustomerPicker: View {
                 if let error {
                     Text(error).font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 } else if query.trimmingCharacters(in: .whitespaces).count < 2 {
-                    Text("Name, Firma, Ort, PLZ oder Kundennummer eingeben.")
+                    Text("Name, Firma, Straße, Ort, PLZ, Telefon oder Kundennummer eingeben. Mehrere Wörter grenzen ein, z. B. „Müller Bahnhof“.")
                         .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 } else if results.isEmpty && !searching {
                     Text("Kein Kunde gefunden.").font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
@@ -748,6 +748,11 @@ struct HiwCustomerPicker: View {
                         }
                     }
                     .listRowBackground(Color.jkSurface)
+                }
+                // Server liefert höchstens 150 Treffer (beste zuerst)
+                if results.count >= 150 {
+                    Text("Es gibt noch mehr Treffer. Bitte genauer suchen, z. B. mit Vorname, Straße oder Ort.")
+                        .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
                 }
             }
             .overlay { if searching && results.isEmpty { ProgressView() } }

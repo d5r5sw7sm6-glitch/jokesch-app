@@ -12,6 +12,11 @@ describe("HIW-Kundensuche", () => {
     expect(searchWords("  Muster   Düsseldorf ")).toEqual(["Muster", "Düsseldorf"]);
     expect(searchWords("a b c d e")).toHaveLength(4);
     expect(searchWords("   ")).toEqual([]);
+    expect(searchWords("Müller, Bahnhof;Köln")).toEqual(["Müller", "Bahnhof", "Köln"]);
+    // Telefonnummer mit Trennzeichen bleibt eine Nummer, +49 wird zu 0
+    expect(searchWords("0211 / 123-45")).toEqual(["021112345"]);
+    expect(searchWords("+49 211 12345")).toEqual(["021112345"]);
+    expect(searchWords("Müller 40212")).toEqual(["Müller", "40212"]);
   });
 
   it("baut nur Parameter ins SQL, nie den Suchtext", () => {
@@ -19,7 +24,12 @@ describe("HIW-Kundensuche", () => {
     expect(sql).not.toContain("O'Brien");
     expect(sql).toContain("@w0");
     expect(sql).toContain("@w1");
-    expect(sql).toContain("TOP 20");
+    expect(sql).toContain("TOP 150");
+    // genauer Nachname zuerst, dann Nachname beginnt damit, dann alphabetisch
+    expect(sql).toMatch(/ORDER BY CASE WHEN NAME = @x0 THEN 1 WHEN NAME LIKE @p0 THEN 2[\s\S]*END, NAME, VORNAME, ort, strasse;/);
+    expect(sql).toContain("strasse LIKE @w0");
+    expect(sql).not.toContain("TELEFON1,' '");
+    expect(searchSql(["021112345"])).toContain("MOBILTEL,' ',''");
     expect(sql).not.toContain("@nr");
     expect(searchSql(["12345"])).toContain("KUNDNR = @nr");
   });

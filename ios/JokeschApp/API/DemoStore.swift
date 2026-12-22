@@ -403,9 +403,10 @@ final class DemoStore {
     ]
 
     func hiwCustomers(matching query: String) -> [HiwCustomer] {
-        let words = query.lowercased().split(separator: " ").map(String.init)
+        let words = query.lowercased().split(whereSeparator: { $0 == " " || $0 == "," || $0 == ";" }).map(String.init)
         return demoHiwCustomers.filter { c in
-            let text = [String(c.kundnr), c.name, c.firma ?? "", c.ort ?? "", c.plz ?? ""].joined(separator: " ").lowercased()
+            let text = [String(c.kundnr), c.name, c.firma ?? "", c.strasse ?? "", c.ort ?? "", c.plz ?? "",
+                        c.telefon ?? "", c.mobil ?? ""].joined(separator: " ").lowercased()
             return words.allSatisfy { text.contains($0) }
         }
     }
