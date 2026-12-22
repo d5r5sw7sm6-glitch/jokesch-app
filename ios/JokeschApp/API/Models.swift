@@ -258,6 +258,14 @@ struct ProjectFile: Codable, Identifiable, Hashable {
     var isImage: Bool {
         ["jpg", "jpeg", "png", "heic", "gif", "webp"].contains((name as NSString).pathExtension.lowercased())
     }
+    var isVideo: Bool { ["mp4", "mov", "m4v"].contains((name as NSString).pathExtension.lowercased()) }
+    /// Dateiarten, aus denen das iPhone ein Vorschaubild machen kann
+    var hasThumbnail: Bool {
+        guard !isFolder else { return false }
+        return isImage || isVideo
+            || ["dng", "tif", "tiff", "avif", "bmp", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                "pages", "numbers", "key", "rtf", "txt", "csv"].contains((name as NSString).pathExtension.lowercased())
+    }
     var icon: String {
         if isFolder { return "folder.fill" }
         if isImage { return "photo" }

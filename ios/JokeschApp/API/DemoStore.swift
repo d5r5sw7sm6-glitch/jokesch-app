@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// Beispieldaten für den Demo-Modus. Alles bleibt im Speicher und verschwindet beim Beenden der App.
 @MainActor
@@ -150,9 +150,33 @@ final class DemoStore {
             demoFiles[key(projectId, "")] = ["Fotos", "Dokumente", "Pläne", "Kunde"].map {
                 ProjectFile(name: $0, path: $0, isFolder: true, size: 0, modifiedAt: now())
             }
+            addSampleFiles(projectId)
         }
         return demoFiles[key(projectId, path), default: []]
             .sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }
+    }
+
+    /// Erfundene Fotos und PDFs, damit die Vorschaubilder in den Ordnern zu sehen sind
+    private func addSampleFiles(_ projectId: String) {
+        for (i, s) in [("sofa.fill", UIColor.systemTeal), ("tv.fill", .systemIndigo), ("hifispeaker.fill", .systemOrange)].enumerated() {
+            let size = CGSize(width: 1200, height: 900)
+            let data = UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.8) { ctx in
+                s.1.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                UIImage(systemName: s.0)?.withTintColor(.white).draw(in: CGRect(x: 350, y: 250, width: 500, height: 400))
+            }
+            _ = saveFile(projectId, "Fotos/Foto 2026-12-1\(i) 09.3\(i).12.jpg", data)
+        }
+        for (path, title) in [("Dokumente/Angebot Beispiel.pdf", "Angebot"), ("Pläne/Grundriss Beispiel.pdf", "Grundriss EG")] {
+            let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+            let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+                ctx.beginPage()
+                (title as NSString).draw(at: CGPoint(x: 50, y: 50), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 60)])
+                UIColor.darkGray.setStroke()
+                for y in stride(from: 160.0, to: 700.0, by: 60.0) { UIBezierPath(rect: CGRect(x: 50, y: y, width: 480, height: 36)).stroke() }
+            }
+            _ = saveFile(projectId, path, data)
+        }
     }
 
     func saveFile(_ projectId: String, _ path: String, _ data: Data) -> ProjectFile {

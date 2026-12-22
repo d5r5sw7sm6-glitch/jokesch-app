@@ -63,7 +63,7 @@ struct CustomersView: View {
             .jkScreen()
             .navigationTitle("Kunden")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, Straße, Ort oder Telefon")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Name, Straße, Ort oder Telefon")
             .autocorrectionDisabled()
             .navigationDestination(for: HiwCustomer.self) { c in
                 CustomerDetailView(customer: c) { recent = RecentCustomers.load() }
