@@ -5,7 +5,7 @@ enum AppTab: Hashable, CaseIterable {
 
     var title: String {
         switch self {
-        case .projekte: "Projekte"
+        case .projekte: "Content"
         case .chat: "Chat"
         case .kalender: "Kalender"
         case .kunden: "Kunden"
@@ -21,6 +21,24 @@ enum AppTab: Hashable, CaseIterable {
         case .kunden: "person.crop.rectangle.stack"
         case .mehr: "ellipsis.circle"
         }
+    }
+
+    /// Symbol in der Leiste unten: Ab iOS 26 bringt „Mehr“ seinen Kreis schon mit
+    var barIcon: String {
+        if self == .mehr, #available(iOS 26.0, *) { return "ellipsis" }
+        return icon
+    }
+
+    /// „Mehr“ steht ab iOS 26 ganz rechts in einer eigenen runden Blase, nur mit Symbol.
+    /// iOS 26 trennt dafür den Reiter mit der Rolle „Suche“ ab, seit iOS 27 gibt es dafür `.prominent`.
+    @available(iOS 18.0, *)
+    var role: TabRole? {
+        guard self == .mehr else { return nil }
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) { return .prominent }
+        #endif
+        if #available(iOS 26.0, *) { return .search }
+        return nil
     }
 }
 
@@ -41,38 +59,48 @@ struct MainTabView: View {
         tab = requested
     }
 
+    /// Zahl offener Dinge je Bereich
+    private var badges: [AppTab: Int] { [.chat: api.unreadTotal, .mehr: api.overtimePending.count] }
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: $tab) {
+                ForEach(AppTab.allCases, id: \.self) { t in
+                    Tab(t.title, systemImage: t.barIcon, value: t, role: t.role) { page(t) }
+                        .badge(badges[t] ?? 0)
+                }
+            }
+        } else {
+            TabView(selection: $tab) {
+                ForEach(AppTab.allCases, id: \.self) { t in
+                    page(t)
+                        .tabItem { Label(t.title, systemImage: t.barIcon) }
+                        .badge(badges[t] ?? 0)
+                        .tag(t)
+                }
+            }
+        }
+    }
+
+    private func page(_ tab: AppTab) -> some View {
+        Group {
+            switch tab {
+            case .projekte: ProjectsView()
+            case .chat: ChatListView()
+            case .kalender: CalendarView()
+            case .kunden: CustomersView()
+            case .mehr: MoreView()
+            }
+        }
+        .offlineBanner()
+        .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            if sideRail { SideTabRail(selection: $tab, badges: [.chat: api.unreadTotal, .mehr: api.overtimePending.count]) }
-            TabView(selection: $tab) {
-                ProjectsView()
-                    .offlineBanner()
-                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
-                    .tabItem { Label(AppTab.projekte.title, systemImage: AppTab.projekte.icon) }
-                    .tag(AppTab.projekte)
-                ChatListView()
-                    .offlineBanner()
-                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
-                    .tabItem { Label(AppTab.chat.title, systemImage: AppTab.chat.icon) }
-                    .badge(api.unreadTotal)
-                    .tag(AppTab.chat)
-                CalendarView()
-                    .offlineBanner()
-                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
-                    .tabItem { Label(AppTab.kalender.title, systemImage: AppTab.kalender.icon) }
-                    .tag(AppTab.kalender)
-                CustomersView()
-                    .offlineBanner()
-                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
-                    .tabItem { Label(AppTab.kunden.title, systemImage: AppTab.kunden.icon) }
-                    .tag(AppTab.kunden)
-                MoreView()
-                    .offlineBanner()
-                    .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
-                    .tabItem { Label(AppTab.mehr.title, systemImage: AppTab.mehr.icon) }
-                    .badge(api.overtimePending.count)
-                    .tag(AppTab.mehr)
-            }
+            if sideRail { SideTabRail(selection: $tab, badges: badges) }
+            tabs
         }
         .task {
             // Markierung am Chat-Tab aktuell halten (Demo: einmal genügt)
