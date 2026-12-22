@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { userForToken, type AppUser, type Login } from "../auth.js";
 import type { Db } from "../db.js";
 import { esc } from "../html.js";
+import type { News } from "../news.js";
 import { accountOf, canApprove, decide, durationText, dateText, findEntry, openFor, OvertimeError, type OvertimeRow } from "../overtime.js";
 import { facts } from "../overtime-mail.js";
 import { sha256 } from "../password.js";
@@ -31,7 +32,7 @@ button.plain{background:none;border:1px solid var(--line);color:inherit}details{
  * Freigabe im Browser, erreichbar über den Link in der E-Mail: /freigabe/<Antrag>.
  * Der Link allein gibt nichts frei: Es braucht die Anmeldung mit dem App-Konto und einen Klick auf den Knopf.
  */
-export function approvalPages(app: FastifyInstance, db: Db, login: Login, publicUrl?: string) {
+export function approvalPages(app: FastifyInstance, db: Db, login: Login, news: News, publicUrl?: string) {
   const html = (reply: FastifyReply, code: number, title: string, body: string) =>
     reply.code(code).type("text/html").header("cache-control", "no-store").header("x-frame-options", "DENY")
       .header("referrer-policy", "same-origin").send(page(title, body));
@@ -123,7 +124,7 @@ ${state}<p style="margin-top:22px"><a href="/freigabe">Alle offenen Anträge</a>
     try {
       const b = decisionBody.safeParse(req.body);
       if (!b.success) return await entryPage(reply, u, id, b.error.issues[0]?.message ?? "Ungültige Eingabe", 400);
-      await decide(db, u, id, b.data);
+      news.overtimeDecided(await decide(db, u, id, b.data), u.id);
       return reply.redirect(`/freigabe/${id}`, 303);
     } catch (e) {
       if (e instanceof OvertimeError && e.status !== 404) return entryPage(reply, u, id, e.message, e.status);

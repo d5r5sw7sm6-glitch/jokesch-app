@@ -58,6 +58,8 @@ targets:
       properties:
         # Eigene Gruppe der App zuerst: dort liegt die Anmeldung schon immer
         keychain-access-groups: [$(AppIdentifierPrefix)de.jokesch.app]
+        # Mitteilungen (Apple Push); TestFlight und App Store stellen beim Signieren selbst auf „production“ um
+        aps-environment: development
     dependencies:
       - target: JokeschTeilen
     scheme:

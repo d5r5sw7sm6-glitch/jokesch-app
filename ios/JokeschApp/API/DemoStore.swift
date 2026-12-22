@@ -130,6 +130,34 @@ final class DemoStore {
 
     var unreadTotal: Int { chats.reduce(0) { $0 + $1.unreadCount } }
 
+    /// Gelesene Neuigkeiten der Demo
+    var readNews: Set<String> = []
+
+    /// Wie der Server: ungelesene Chats, wartende Anträge und dazu erfundene Neuigkeiten zu Terminen
+    var news: NewsList {
+        var items = chats.filter { $0.unreadCount > 0 }.map { c in
+            NewsItem(id: c.id, kind: .chat, ref: c.id,
+                     personal: projects.contains { $0.id == c.projectId && $0.memberIds.contains(me.id) },
+                     title: c.title, body: c.lastMessage ?? "", date: c.lastDate, count: c.unreadCount)
+        }
+        let samples: [(String, String, Bool, Double)] = [
+            ("e8", "Neuer Termin", true, 40), ("e2", "Termin geändert", false, 90), ("e5", "Neuer Termin", false, 200),
+        ]
+        for (id, title, personal, minutes) in samples where !readNews.contains("news-\(id)") {
+            guard let e = events.first(where: { $0.id == id }) else { continue }
+            let day = e.start.formatted(.dateTime.weekday(.abbreviated).day(.twoDigits).month(.twoDigits).hour().minute().locale(Locale(identifier: "de_DE")))
+            items.append(NewsItem(id: "news-\(id)", kind: .termin, ref: id, personal: personal, title: title,
+                                  body: "\(e.title), \(day)", date: Date().addingTimeInterval(-minutes * 60)))
+        }
+        items.sort { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        let open = overtimeEntries.filter { $0.status == .offen }
+        if !open.isEmpty {
+            items.insert(NewsItem(id: "antraege", kind: .antraege, ref: "antraege", personal: true, title: "Anträge warten auf dich",
+                                  body: Set(open.map(\.userName)).sorted().joined(separator: ", "), date: nil, count: open.count), at: 0)
+        }
+        return NewsList(items: items)
+    }
+
     func send(_ body: String, attachments: [ChatAttachment], location: ChatLocation? = nil, to chatId: String) -> ChatMessage {
         let m = ChatMessage(id: UUID().uuidString, chatId: chatId, userId: me.id, userName: me.displayName, body: body,
                             createdAt: Date(), attachments: attachments, location: location)

@@ -10,5 +10,6 @@ secrets/
 *service_account*.json
 # Pakete von ios/testflight.sh
 ios/build/
+*.p8
 ios/JokeschTeilen/Info.plist
 ios/**/*.entitlements

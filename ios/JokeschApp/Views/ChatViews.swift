@@ -29,7 +29,11 @@ struct ChatListView: View {
             .jkLogoToolbar(inSidebar: true)
             .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             // bei jeder Rückkehr in die Übersicht neu laden, damit Markierungen stimmen
-            .onAppear { Task { await load() } }
+            .onAppear {
+                openRequested()
+                Task { await load() }
+            }
+            .onChange(of: AppRouter.shared.chatId) { openRequested() }
             // auch neu laden, wenn ein Chat als gelesen markiert wurde (z. B. Rückkehr über den Tab)
             .onChange(of: api.unreadTotal) { Task { await load() } }
             .refreshable { await load() }
@@ -44,6 +48,15 @@ struct ChatListView: View {
             }
         }
         .tint(Color.jkBlue)
+    }
+
+    /// Chat aus einer angetippten Mitteilung oder Neuigkeit öffnen
+    private func openRequested() {
+        guard let id = AppRouter.shared.chatId else { return }
+        AppRouter.shared.chatId = nil
+        selectedId = id
+        // ganz neuer Chat: Liste nachladen, sonst fehlt er noch
+        if !chats.contains(where: { $0.id == id }) { Task { await load() } }
     }
 
     private func load() async {
@@ -175,6 +188,8 @@ struct ChatView: View {
                 messages.append(try await api.sendMessage("", location: location, to: chat.id))
             }
         }
+        .onAppear { AppRouter.shared.visibleChatId = chat.id }
+        .onDisappear { if AppRouter.shared.visibleChatId == chat.id { AppRouter.shared.visibleChatId = nil } }
         // neue Nachrichten (z. B. Antwort in der Demo) nachladen, solange der Chat offen ist
         .onChange(of: api.unreadTotal) {
             Task {
