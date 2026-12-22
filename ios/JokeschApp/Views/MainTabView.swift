@@ -27,6 +27,7 @@ enum AppTab: Hashable, CaseIterable {
 struct MainTabView: View {
     @Environment(APIClient.self) private var api
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(AuthStore.self) private var auth
     /// iPhone quer: Leiste links statt unten, damit mehr Höhe für die Inhalte bleibt
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var tab: AppTab = .projekte
@@ -84,7 +85,11 @@ struct MainTabView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // Beim Zurückkehren in die App den gespeicherten Stand auffrischen (höchstens alle 10 Minuten)
-            if phase == .active { Task { await api.prefetchForOffline() } }
+            if phase == .active {
+                Task { await api.prefetchForOffline() }
+                // Neue Rolle oder umgeschaltete Funktionen ohne Neustart übernehmen
+                Task { await auth.reloadUser() }
+            }
         }
     }
 }
@@ -226,7 +231,7 @@ struct MoreView: View {
                         }
                         .listRowBackground(Color.jkSurface)
                     }
-                    if user.role == .admin {
+                    if user.managesUsers {
                         Section {
                             NavigationLink("Mitarbeiter und Rollen") { TeamView() }
                         }

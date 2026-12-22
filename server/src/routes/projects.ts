@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { requireRole, type AppUser } from "../auth.js";
+import { managesMembers, managesProjects, requireRight, seesAllProjects, type AppUser } from "../auth.js";
 import { tx, type Db } from "../db.js";
 import { hashPassword, newToken } from "../password.js";
 import { disposition, isImage, StorageError, type Storage } from "../storage.js";
@@ -37,7 +37,7 @@ async function insertContacts(c: { query: Db["query"] }, projectId: string, cont
 
 /** Projekte, die dieser Mitarbeiter sehen darf. */
 export function visibleWhere(user: AppUser, param: string) {
-  return user.role === "admin"
+  return seesAllProjects(user)
     ? `(${param}::uuid IS NOT NULL)`
     : `(p.all_members OR p.created_by = ${param}
         OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ${param}))`;
@@ -63,9 +63,9 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
       | undefined;
   }
 
-  /** Admins dürfen alles, Projektleiter nur Projekte, die sie sehen. */
+  /** Verwalten darf man nur Projekte, die man auch sieht. */
   async function loadManaged(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) {
-    if (req.user.role === "mitarbeiter") {
+    if (!managesProjects(req.user)) {
       reply.code(403).send({ error: "Keine Berechtigung" });
       return undefined;
     }
@@ -97,10 +97,10 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     contacts: z.array(contactBody).max(50).default([]),
   });
 
-  app.post("/projects", { preHandler: requireRole("admin", "projektleiter") }, async (req, reply) => {
+  app.post("/projects", { preHandler: requireRight(managesProjects) }, async (req, reply) => {
     const b = createBody.parse(req.body);
-    // Mitglieder legt nur der Admin fest; bei Projektleitern ist zunächst nur der Ersteller Mitglied
-    if (req.user.role !== "admin") {
+    // Mitglieder legen nur Admins und Werkstattleiter fest; bei Projektleitern ist zunächst nur der Ersteller Mitglied
+    if (!managesMembers(req.user)) {
       b.allMembers = false;
       b.memberIds = [];
     }
@@ -135,8 +135,8 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     memberIds: z.array(z.string().uuid()),
   });
 
-  /** Mitglieder festlegen: nur Admins. */
-  app.put<{ Params: { id: string } }>("/projects/:id/members", { preHandler: requireRole("admin") }, async (req, reply) => {
+  /** Mitglieder festlegen: Admins und Werkstattleiter. Wer nicht alle Projekte sieht, bleibt selbst Mitglied. */
+  app.put<{ Params: { id: string } }>("/projects/:id/members", { preHandler: requireRight(managesMembers) }, async (req, reply) => {
     const p = await loadManaged(req, reply);
     if (!p) return;
     const b = membersBody.parse(req.body);
@@ -145,7 +145,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
       await c.query("DELETE FROM project_members WHERE project_id = $1", [p.id]);
       await c.query(
         `INSERT INTO project_members (project_id, user_id) SELECT $1, u.id FROM users u WHERE u.id = ANY($2::uuid[])`,
-        [p.id, [...new Set([...b.memberIds, p.createdBy])]],
+        [p.id, [...new Set([...b.memberIds, p.createdBy, ...(seesAllProjects(req.user) ? [] : [req.user.id])])]],
       );
     });
     return load(req.user, p.id);
@@ -223,8 +223,8 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     return reply.code(201).send({ ok: true });
   });
 
-  /** Datei oder Ordner löschen: nur Projektleiter und Admins. */
-  app.delete<FileReq>("/projects/:id/files", { preHandler: requireRole("admin", "projektleiter") }, async (req, reply) => {
+  /** Datei oder Ordner löschen: nur wer Projekte verwalten darf. */
+  app.delete<FileReq>("/projects/:id/files", { preHandler: requireRight(managesProjects) }, async (req, reply) => {
     const folder = await projectFolder(req, reply);
     if (!folder) return;
     await storage.remove(folder, req.query.path ?? "");

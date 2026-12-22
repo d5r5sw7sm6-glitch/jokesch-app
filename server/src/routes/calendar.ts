@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { editsCalendar } from "../auth.js";
 import { stripPrefix, type CalendarEvent, type CalendarProvider } from "../calendar.js";
 import { googleColorHex, type HiwCategory, type HiwCategoryCache } from "../hiw.js";
 
@@ -40,12 +41,11 @@ const range = z.object({ from: isoDate.optional(), to: isoDate.optional() });
 
 /**
  * Wer darf einen Termin ändern oder löschen?
- * Admins und Projektleiter alles, Mitarbeiter nur Termine, die sie selbst in der App angelegt haben.
- * Termine aus HIW oder direkt aus Google haben keinen App-Ersteller, also nur Admins und Projektleiter.
+ * Admins, Projektleiter und Werkstattleiter mit diesem Recht alles, sonst nur Termine, die sie selbst in der App angelegt haben.
+ * Termine aus HIW oder direkt aus Google haben keinen App-Ersteller, also nur mit diesem Recht.
  */
 function mayEdit(req: FastifyRequest, e: CalendarEvent) {
-  if (req.user.role === "admin" || req.user.role === "projektleiter") return true;
-  return e.createdById === req.user.id;
+  return editsCalendar(req.user) || e.createdById === req.user.id;
 }
 
 /** Unterkategorie zur Nummer: die eigene ohne Abfrage, sonst aus HIW (zwischengespeichert) */

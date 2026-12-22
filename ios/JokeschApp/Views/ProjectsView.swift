@@ -55,7 +55,7 @@ struct ProjectsView: View {
             .refreshable { await load() }
             .task { if !loaded { await load() } }
             .toolbar {
-                if auth.user?.role.canManageProjects == true {
+                if auth.user?.managesProjects == true {
                     Button { showNew = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("Neues Projekt")
                 }

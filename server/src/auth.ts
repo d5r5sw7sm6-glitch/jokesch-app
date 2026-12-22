@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Db } from "./db.js";
 import { hashPassword, MIN_PASSWORD_LENGTH, newToken, sha256, verifyPassword } from "./password.js";
 
-export type Role = "admin" | "projektleiter" | "mitarbeiter";
+export const roles = ["admin", "werkstattleiter", "projektleiter", "mitarbeiter"] as const;
+export type Role = (typeof roles)[number];
 
 export interface AppUser {
   id: string;
@@ -12,6 +13,11 @@ export interface AppUser {
   email: string | null;
   role: Role;
   active: boolean;
+  // Funktionen eines Werkstattleiters; bei anderen Rollen ohne Wirkung (siehe seesAllProjects usw.)
+  canSeeAllProjects: boolean;
+  canManageProjects: boolean;
+  canEditCalendar: boolean;
+  canManageUsers: boolean;
   // Rechte für Überstunden und Freizeit; Admins dürfen immer alles
   canViewOvertime: boolean;
   canApproveOvertime: boolean;
@@ -31,7 +37,7 @@ declare module "fastify" {
   }
 }
 
-export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
+export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_see_all_projects AS "canSeeAllProjects", can_manage_projects AS "canManageProjects", can_edit_calendar AS "canEditCalendar", can_manage_users AS "canManageUsers", can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
 
 const SESSION_DAYS = 90;
 
@@ -136,9 +142,22 @@ export function createAuth(db: Db) {
   };
 }
 
-export function requireRole(...roles: Role[]) {
+// Was darf wer? Admins alles, Werkstattleiter die für sie eingeschalteten Funktionen.
+const isLead = (u: AppUser) => u.role === "werkstattleiter";
+/** Alle Projekte samt Chats und Dateien sehen, auch ohne Mitglied zu sein */
+export const seesAllProjects = (u: AppUser) => u.role === "admin" || (isLead(u) && u.canSeeAllProjects);
+/** Mitglieder eines Projekts festlegen */
+export const managesMembers = (u: AppUser) => u.role === "admin" || (isLead(u) && u.canManageProjects);
+/** Kunden und Projekte anlegen und ändern, Dateien löschen, Kunden-Links */
+export const managesProjects = (u: AppUser) => managesMembers(u) || u.role === "projektleiter";
+/** Alle Termine ändern und löschen, nicht nur die selbst angelegten */
+export const editsCalendar = (u: AppUser) => u.role === "admin" || u.role === "projektleiter" || (isLead(u) && u.canEditCalendar);
+/** Konten anlegen, ändern und sperren */
+export const managesUsers = (u: AppUser) => u.role === "admin" || (isLead(u) && u.canManageUsers);
+
+export function requireRight(allowed: (u: AppUser) => boolean) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!roles.includes(req.user.role)) return reply.code(403).send({ error: "Keine Berechtigung" });
+    if (!allowed(req.user)) return reply.code(403).send({ error: "Keine Berechtigung" });
   };
 }
 

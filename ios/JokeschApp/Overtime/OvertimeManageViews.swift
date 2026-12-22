@@ -409,8 +409,8 @@ private struct RejectView: View {
     }
 }
 
-/// Rechte eines Mitarbeiters rund um Überstunden (nur Admin)
-struct OvertimeRightsView: View {
+/// Rechte rund um Überstunden; bei einem Werkstattleiter zusätzlich alle anderen Funktionen
+struct RightsView: View {
     let onChanged: (AppUser) -> Void
     @Environment(APIClient.self) private var api
     @Environment(\.dismiss) private var dismiss
@@ -427,6 +427,7 @@ struct OvertimeRightsView: View {
     }
 
     private var isAdmin: Bool { user.role == .admin }
+    private var isLead: Bool { user.role == .werkstattleiter }
     private var approves: Bool { isAdmin || user.canApproveOvertime == true }
 
     private func flag(_ path: WritableKeyPath<AppUser, Bool?>) -> Binding<Bool> {
@@ -436,6 +437,19 @@ struct OvertimeRightsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if isLead {
+                    Section {
+                        Toggle("Alle Projekte sehen", isOn: flag(\.canSeeAllProjects))
+                        Toggle("Kunden und Projekte verwalten", isOn: flag(\.canManageProjects))
+                        Toggle("Alle Termine ändern", isOn: flag(\.canEditCalendar))
+                        Toggle("Mitarbeiter verwalten", isOn: flag(\.canManageUsers))
+                    } header: {
+                        Text("Funktionen")
+                    } footer: {
+                        Text("Sind alle Funktionen an, darf \(user.displayName) dasselbe wie ein Admin. Nur Konten von Admins und Werkstattleitern ändert weiterhin allein ein Admin.").font(JKFont.light(13))
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
                 Section {
                     if isAdmin {
                         Text("Admins sehen alle Stundenkonten, geben frei und buchen.").foregroundStyle(Color.jkMuted)
@@ -444,8 +458,10 @@ struct OvertimeRightsView: View {
                         Toggle("Anträge freigeben", isOn: flag(\.canApproveOvertime))
                         Toggle("Freizeit buchen", isOn: flag(\.canBookTimeOff))
                     }
+                } header: {
+                    if isLead { Text("Überstunden") }
                 } footer: {
-                    if !isAdmin { Text("Ohne Rechte sieht \(user.displayName) nur das eigene Stundenkonto.").font(JKFont.light(13)) }
+                    if !isAdmin { Text("Ohne Rechte sieht \(user.displayName) nur das eigene Stundenkonto. Eigene Anträge gibt immer jemand anderes frei.").font(JKFont.light(13)) }
                 }
                 .listRowBackground(Color.jkSurface)
                 if approves {
@@ -485,7 +501,10 @@ struct OvertimeRightsView: View {
         info = nil
         do {
             user = try await api.updateUser(user.id, UserUpdate(
-                email: email.trimmingCharacters(in: .whitespaces), canViewOvertime: user.canViewOvertime,
+                email: email.trimmingCharacters(in: .whitespaces),
+                canSeeAllProjects: isLead ? user.canSeeAllProjects : nil, canManageProjects: isLead ? user.canManageProjects : nil,
+                canEditCalendar: isLead ? user.canEditCalendar : nil, canManageUsers: isLead ? user.canManageUsers : nil,
+                canViewOvertime: user.canViewOvertime,
                 canApproveOvertime: user.canApproveOvertime, canBookTimeOff: user.canBookTimeOff,
                 notifyOvertime: approves ? user.notifyOvertime : false))
             onChanged(user)

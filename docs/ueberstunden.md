@@ -20,7 +20,7 @@ nicht ausgezahlt, sondern nur als Freizeit abgebaut.
 
 ## Rechte
 
-Admins dürfen alles. Für alle anderen schaltet ein Admin die Rechte einzeln frei
+Admins dürfen alles. Beim Werkstattleiter sind die Rechte mit der Rolle eingeschaltet (außer der E-Mail). Für alle anderen schaltet ein Admin die Rechte einzeln frei
 (Personenliste, Menü am Namen, *Rechte für Überstunden*):
 
 | Recht | Feld | Beispiel |

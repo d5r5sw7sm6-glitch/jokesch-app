@@ -50,7 +50,7 @@ struct ProjectDetailView: View {
                 } label: {
                     Label("Dateien", systemImage: "folder")
                 }
-                if auth.user?.role.canManageProjects == true {
+                if auth.user?.managesProjects == true {
                     NavigationLink {
                         SharesView(project: project)
                     } label: {
@@ -117,20 +117,20 @@ struct ProjectDetailView: View {
                 HStack {
                     Text("Architekt und Handwerker")
                     Spacer()
-                    if auth.user?.role.canManageProjects == true {
+                    if auth.user?.managesProjects == true {
                         Button("Bearbeiten") { editContacts = true }.font(JKFont.medium(13))
                     }
                 }
             }
             .listRowBackground(Color.jkSurface)
 
-            // Mitglieder: dezent zugeklappt am Ende, bearbeiten nur für Admins
+            // Mitglieder: dezent zugeklappt am Ende, bearbeiten nur für Admins und Werkstattleiter
             Section {
                 DisclosureGroup {
                     ForEach(members) { u in
                         Text(u.displayName).font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                     }
-                    if auth.user?.role == .admin {
+                    if auth.user?.managesMembers == true {
                         Button("Mitglieder bearbeiten") { editMembers = true }.font(JKFont.medium(14))
                     }
                 } label: {

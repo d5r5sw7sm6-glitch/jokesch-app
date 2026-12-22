@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Benutzerverwaltung für Admins: Konten anlegen, Rollen vergeben, Passwörter zurücksetzen, Konten sperren.
+/// Benutzerverwaltung für Admins und Werkstattleiter mit diesem Recht: Konten anlegen, Rollen vergeben, Passwörter zurücksetzen, Konten sperren.
 struct TeamView: View {
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth
@@ -10,6 +10,15 @@ struct TeamView: View {
     @State private var resetFor: AppUser?
     @State private var rightsFor: AppUser?
     @State private var colorFor: AppUser?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Sehr große Schrift: Rolle und Schalter untereinander, damit die Rolle nicht umbricht
+    private var roleRow: AnyLayout {
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
+    }
+
+    /// Admins und Werkstattleiter ändert nur ein Admin
+    private func locked(_ u: AppUser) -> Bool { auth.user?.role != .admin && u.role.isAdminOnly }
 
     var body: some View {
         List {
@@ -30,28 +39,48 @@ struct TeamView: View {
                         }
                         if !u.active { Text("gesperrt").font(JKFont.light(12)).foregroundStyle(.orange) }
                         Spacer()
-                        Menu {
-                            Button { colorFor = u } label: { Label("Farbe im HIW-Kalender", systemImage: "paintpalette") }
-                            Button { rightsFor = u } label: { Label("Rechte für Überstunden", systemImage: "clock.badge.checkmark") }
-                            Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
-                        } label: {
-                            Image(systemName: "ellipsis.circle").foregroundStyle(Color.jkMuted)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+                        if !locked(u) {
+                            Menu {
+                                Button { colorFor = u } label: { Label("Farbe im HIW-Kalender", systemImage: "paintpalette") }
+                                Button { rightsFor = u } label: {
+                                    if u.role == .werkstattleiter {
+                                        Label("Funktionen freischalten", systemImage: "switch.2")
+                                    } else {
+                                        Label("Rechte für Überstunden", systemImage: "clock.badge.checkmark")
+                                    }
+                                }
+                                Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
+                            } label: {
+                                Image(systemName: "ellipsis.circle").foregroundStyle(Color.jkMuted)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Weitere Aktionen für \(u.displayName)")
                         }
-                        .accessibilityLabel("Weitere Aktionen für \(u.displayName)")
                     }
-                    HStack {
+                    roleRow {
                         Picker("Rolle", selection: Binding(get: { u.role }, set: { r in update(u, UserUpdate(role: r)) })) {
-                            ForEach(Role.allCases) { Text($0.title).tag($0) }
+                            ForEach(Role.allCases.filter { auth.user?.role == .admin || !$0.isAdminOnly || $0 == u.role }) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.menu)
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         Toggle("Aktiv", isOn: Binding(get: { u.active }, set: { a in update(u, UserUpdate(active: a)) }))
                             .labelsHidden()
                     }
-                    .disabled(u.id == auth.user?.id)
+                    .disabled(u.id == auth.user?.id || locked(u))
+                    if u.role == .werkstattleiter && !locked(u) {
+                        Button { rightsFor = u } label: {
+                            Label("Funktionen freischalten", systemImage: "switch.2")
+                                .lineLimit(nil)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(JKFont.medium(14))
+                        .buttonStyle(.borderless)
+                    }
                 }
+                // Trennlinie in jeder Zeile gleich weit links, auch unter dem Knopf mit Symbol
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .listRowBackground(Color.jkSurface)
             }
         }
@@ -67,7 +96,7 @@ struct TeamView: View {
             NewUserSheet { created in users.append(created) }
         }
         .sheet(item: $rightsFor) { u in
-            OvertimeRightsView(user: u) { updated in
+            RightsView(user: u) { updated in
                 if let i = users.firstIndex(where: { $0.id == updated.id }) { users[i] = updated }
             }
         }
@@ -104,9 +133,10 @@ struct TeamView: View {
     }
 }
 
-/// Neues Konto anlegen (nur Admins).
+/// Neues Konto anlegen. Die Rollen Admin und Werkstattleiter vergibt nur ein Admin.
 struct NewUserSheet: View {
     @Environment(APIClient.self) private var api
+    @Environment(AuthStore.self) private var auth
     @Environment(\.dismiss) private var dismiss
     let onCreated: (AppUser) -> Void
 
@@ -139,7 +169,7 @@ struct NewUserSheet: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                     Picker("Rolle", selection: $role) {
-                        ForEach(Role.allCases) { Text($0.title).tag($0) }
+                        ForEach(Role.allCases.filter { auth.user?.role == .admin || !$0.isAdminOnly }) { Text($0.title).tag($0) }
                     }
                 }
                 .listRowBackground(Color.jkSurface)

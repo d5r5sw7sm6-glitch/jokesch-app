@@ -211,6 +211,19 @@ describe.skipIf(!url)("Kalender-API", () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
 
+  it("Werkstattleiter ändern alle Termine, solange das Recht an ist", async () => {
+    const start = new Date(Date.now() + 3600_000).toISOString();
+    const end = new Date(Date.now() + 7200_000).toISOString();
+    const e = (await call("eva", "POST", "/calendar/events", { title: "Montage", start, end })).json();
+    const max = (await call("max", "GET", "/me")).json().id;
+    const rename = async () => (await call("max", "PATCH", `/calendar/events/${e.id}`, { title: "Aufmaß" })).statusCode;
+    expect(await rename()).toBe(403);
+    await call("chef", "PATCH", `/users/${max}`, { role: "werkstattleiter" });
+    expect(await rename()).toBe(200);
+    await call("chef", "PATCH", `/users/${max}`, { canEditCalendar: false });
+    expect(await rename()).toBe(403);
+  });
+
   it("zeigt Termine, Mitarbeiter ändern nur eigene, HIW-Termine nur Chef", async () => {
     const start = new Date(Date.now() + 3600_000).toISOString();
     const end = new Date(Date.now() + 7200_000).toISOString();

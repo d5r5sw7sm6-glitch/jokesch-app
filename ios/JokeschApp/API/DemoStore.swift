@@ -193,7 +193,7 @@ final class DemoStore {
         let user = AppUser(id: UUID().uuidString, username: u.username, displayName: u.displayName, email: u.email,
                            role: u.role, active: true)
         users.append(user)
-        return user
+        return u.role == .werkstattleiter ? setAllRights(users.count - 1, true) : user
     }
 
     /// Demo: ein Kollege antwortet, damit man die Markierung für neue Nachrichten sieht.
@@ -248,13 +248,31 @@ final class DemoStore {
 
     func updateUser(_ id: String, _ u: UserUpdate) -> AppUser {
         let i = users.firstIndex { $0.id == id }!
-        if let r = u.role { users[i].role = r }
+        if let r = u.role, r != users[i].role {
+            let old = users[i].role
+            users[i].role = r
+            if r == .werkstattleiter || old == .werkstattleiter { _ = setAllRights(i, r == .werkstattleiter) }
+        }
         if let a = u.active { users[i].active = a }
         if let e = u.email { users[i].email = e.isEmpty ? nil : e }
+        if let v = u.canSeeAllProjects { users[i].canSeeAllProjects = v }
+        if let v = u.canManageProjects { users[i].canManageProjects = v }
+        if let v = u.canEditCalendar { users[i].canEditCalendar = v }
+        if let v = u.canManageUsers { users[i].canManageUsers = v }
         if let v = u.canViewOvertime { users[i].canViewOvertime = v }
         if let v = u.canApproveOvertime { users[i].canApproveOvertime = v }
         if let v = u.canBookTimeOff { users[i].canBookTimeOff = v }
         if let v = u.notifyOvertime { users[i].notifyOvertime = v }
+        return users[i]
+    }
+
+    /// Wie auf dem Server: Mit der Rolle Werkstattleiter gehen alle Funktionen an, ohne sie wieder aus.
+    private func setAllRights(_ i: Int, _ on: Bool) -> AppUser {
+        for right: WritableKeyPath<AppUser, Bool?> in [
+            \.canSeeAllProjects, \.canManageProjects, \.canEditCalendar, \.canManageUsers,
+            \.canViewOvertime, \.canApproveOvertime, \.canBookTimeOff,
+        ] { users[i][keyPath: right] = on }
+        if !on { users[i].notifyOvertime = false }
         return users[i]
     }
 

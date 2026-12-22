@@ -2,16 +2,18 @@ import Foundation
 import SwiftUI
 
 enum Role: String, Codable, CaseIterable, Identifiable {
-    case admin, projektleiter, mitarbeiter
+    case admin, werkstattleiter, projektleiter, mitarbeiter
     var id: String { rawValue }
     var title: String {
         switch self {
         case .admin: "Admin"
+        case .werkstattleiter: "Werkstattleiter"
         case .projektleiter: "Projektleiter"
         case .mitarbeiter: "Mitarbeiter"
         }
     }
-    var canManageProjects: Bool { self != .mitarbeiter }
+    /// Konten mit dieser Rolle ändert und vergibt nur ein Admin
+    var isAdminOnly: Bool { self == .admin || self == .werkstattleiter }
 }
 
 struct AppUser: Codable, Identifiable, Hashable {
@@ -21,6 +23,11 @@ struct AppUser: Codable, Identifiable, Hashable {
     var email: String?
     var role: Role
     var active: Bool
+    // Funktionen eines Werkstattleiters; bei anderen Rollen ohne Wirkung, nil bei älterem Server
+    var canSeeAllProjects: Bool?
+    var canManageProjects: Bool?
+    var canEditCalendar: Bool?
+    var canManageUsers: Bool?
     // Rechte für Überstunden; nil bei älterem Server. Admins dürfen immer alles.
     var canViewOvertime: Bool?
     var canApproveOvertime: Bool?
@@ -30,6 +37,13 @@ struct AppUser: Codable, Identifiable, Hashable {
     var hiwKategorie: Int?
     var hiwKategorieName: String?
     var hiwKategorieFarbe: String?
+
+    /// Mitglieder eines Projekts festlegen
+    var managesMembers: Bool { role == .admin || (role == .werkstattleiter && canManageProjects == true) }
+    /// Kunden und Projekte anlegen und ändern, Dateien löschen, Kunden-Links
+    var managesProjects: Bool { managesMembers || role == .projektleiter }
+    /// Konten anlegen, ändern und sperren
+    var managesUsers: Bool { role == .admin || (role == .werkstattleiter && canManageUsers == true) }
 
     var hiwCategory: HiwCategory? {
         guard let nr = hiwKategorie, let name = hiwKategorieName else { return nil }
@@ -225,6 +239,10 @@ struct UserUpdate: Encodable {
     var role: Role?
     var active: Bool?
     var email: String?
+    var canSeeAllProjects: Bool?
+    var canManageProjects: Bool?
+    var canEditCalendar: Bool?
+    var canManageUsers: Bool?
     var canViewOvertime: Bool?
     var canApproveOvertime: Bool?
     var canBookTimeOff: Bool?

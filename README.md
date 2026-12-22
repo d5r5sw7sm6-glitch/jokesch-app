@@ -17,11 +17,12 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 ## Stand
 
 - Eigene Anmeldung mit Benutzername und Passwort (scrypt), Sitzungen 90 Tage, Bremse gegen Passwort-Raten
-- Admins legen Konten an, vergeben Rollen (Admin, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
+- Admins legen Konten an, vergeben Rollen (Admin, Werkstattleiter, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
 - Kunden und Projekte; jedes Projekt bekommt automatisch einen Ordner `Kunde/Projekt` mit Unterordnern (`Fotos`, `Dokumente`, `Pläne`, `Kunde`) auf der Unraid-Freigabe
 - Dateien hochladen, ansehen, herunterladen, löschen (Projektleiter/Admin)
 - Kunden-Links auf einen Projektordner, optional mit Passwort und Ablaufdatum, öffentliche Seite unter `/s/<token>`
-- Mitglieder legt nur der Admin fest
+- Werkstattleiter dürfen anfangs alles wie ein Admin; ein Admin schaltet einzelne Funktionen ab (siehe unten)
+- Mitglieder legen Admins und Werkstattleiter fest
 - Gemeinsamer Google-Kalender (derselbe wie der HIW-Sync): Termine ansehen, anlegen, ändern, löschen, siehe [docs/google-kalender.md](docs/google-kalender.md)
 - Chat (Firmen-Chat und Projekt-Chats, Fotos, Dateien, Reaktionen, Standort) läuft über den Server; Push-Benachrichtigungen folgen
 - Überstunden und Freizeit: Stundenkonto, Spracheingabe, Freigabe (App, E-Mail, Browser), Übersicht und Excel, siehe [docs/ueberstunden.md](docs/ueberstunden.md)
@@ -36,6 +37,21 @@ npm run dev            # startet auf Port 8080, spielt Migrationen automatisch e
 TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 ```
 
+### Werkstattleiter
+
+Admins schalten jede Funktion einzeln (*Mehr → Mitarbeiter und Rollen → Funktionen freischalten*). Mit der Rolle gehen
+alle an, ohne sie wieder aus. In der API-Tabelle gilt ein Werkstattleiter überall dort als berechtigt, wo sein Schalter an ist.
+
+| Funktion | Feld |
+| --- | --- |
+| Alle Projekte sehen, auch ohne Mitglied zu sein | `canSeeAllProjects` |
+| Kunden und Projekte verwalten: anlegen, Mitglieder, Kunden-Links, Dateien löschen | `canManageProjects` |
+| Alle Termine ändern und löschen | `canEditCalendar` |
+| Mitarbeiter verwalten: Konten, Passwörter, Rechte für Überstunden | `canManageUsers` |
+| Überstunden | siehe [docs/ueberstunden.md](docs/ueberstunden.md) |
+
+Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten.
+
 ### API (Pfade unter `/api`, Header `Authorization: Bearer <Token aus /auth/login>`)
 
 | Methode | Pfad | Wer |
@@ -44,7 +60,7 @@ TEST_DATABASE_URL=postgres://localhost/jokesch_test npm test
 | POST | `/auth/logout`, `/me/password` (`current`, `new`) | alle |
 | GET | `/me`, `/users` | alle |
 | POST | `/users` (`username`, `displayName`, `role`, `password`) | Admin |
-| PATCH | `/users/:id` (`role`, `active`, `displayName`, `email`, Rechte für Überstunden) | Admin |
+| PATCH | `/users/:id` (`role`, `active`, `displayName`, `email`, Funktionen und Rechte) | Admin |
 | POST | `/users/:id/password` (`password`) | Admin |
 | GET | `/customers` | alle (Mitarbeiter nur Kunden ihrer Projekte) |
 | POST / PATCH | `/customers`, `/customers/:id` | Admin, Projektleiter |

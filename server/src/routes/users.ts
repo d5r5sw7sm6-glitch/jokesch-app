@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { passwordSchema, requireRole, userColumns } from "../auth.js";
+import { managesUsers, passwordSchema, requireRight, roles, userColumns, type AppUser, type Role } from "../auth.js";
 import type { Db } from "../db.js";
 import type { HiwCategory, HiwCategoryCache } from "../hiw.js";
 import { hashPassword, verifyPassword } from "../password.js";
 
-const roles = ["admin", "projektleiter", "mitarbeiter"] as const;
+/** Konten mit diesen Rollen ändert und vergibt nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten. */
+const adminOnly = (role?: Role) => role === "admin" || role === "werkstattleiter";
 
 export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache) {
   app.get("/me", async (req) => req.user);
@@ -41,15 +42,26 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     password: passwordSchema,
   });
 
-  /** Neues Konto anlegen: nur Admins. */
-  app.post("/users", { preHandler: requireRole("admin") }, async (req, reply) => {
+  /** Prüft, ob dieses Konto geändert (und die neue Rolle vergeben) werden darf; liefert die bisherige Rolle. */
+  async function mayChange(actor: AppUser, id: string, newRole?: Role): Promise<{ role: Role } | { status: number; error: string }> {
+    const role = (await db.query("SELECT role FROM users WHERE id = $1", [id])).rows[0]?.role as Role | undefined;
+    if (!role) return { status: 404, error: "Mitarbeiter nicht gefunden" };
+    if (actor.role !== "admin" && adminOnly(role)) return { status: 403, error: "Admins und Werkstattleiter kann nur ein Admin ändern" };
+    if (actor.role !== "admin" && adminOnly(newRole)) return { status: 403, error: "Diese Rolle kann nur ein Admin vergeben" };
+    return { role };
+  }
+
+  /** Neues Konto anlegen. Ein Werkstattleiter startet mit allen Funktionen. */
+  app.post("/users", { preHandler: requireRight(managesUsers) }, async (req, reply) => {
     const b = createBody.parse(req.body);
+    if (req.user.role !== "admin" && adminOnly(b.role)) return reply.code(403).send({ error: "Diese Rolle kann nur ein Admin vergeben" });
     const exists = await db.query("SELECT 1 FROM users WHERE lower(username) = lower($1)", [b.username]);
     if (exists.rowCount) return reply.code(409).send({ error: "Benutzername ist schon vergeben" });
     const r = await db.query(
-      `INSERT INTO users (username, display_name, email, role, password_hash)
-       VALUES ($1, $2, $3, $4, $5) RETURNING ${userColumns}`,
-      [b.username, b.displayName, b.email || null, b.role, await hashPassword(b.password)],
+      `INSERT INTO users (username, display_name, email, role, password_hash, can_see_all_projects, can_manage_projects,
+         can_edit_calendar, can_manage_users, can_view_overtime, can_approve_overtime, can_book_time_off)
+       VALUES ($1, $2, $3, $4, $5, $6, $6, $6, $6, $6, $6, $6) RETURNING ${userColumns}`,
+      [b.username, b.displayName, b.email || null, b.role, await hashPassword(b.password), b.role === "werkstattleiter"],
     );
     return reply.code(201).send(r.rows[0]);
   });
@@ -57,6 +69,10 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
   const patch = z.object({
     role: z.enum(roles).optional(),
     active: z.boolean().optional(),
+    canSeeAllProjects: z.boolean().optional(),
+    canManageProjects: z.boolean().optional(),
+    canEditCalendar: z.boolean().optional(),
+    canManageUsers: z.boolean().optional(),
     canViewOvertime: z.boolean().optional(),
     canApproveOvertime: z.boolean().optional(),
     canBookTimeOff: z.boolean().optional(),
@@ -67,11 +83,17 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     hiwKategorie: z.number().int().positive().nullable().optional(),
   });
 
-  app.patch<{ Params: { id: string } }>("/users/:id", { preHandler: requireRole("admin") }, async (req, reply) => {
+  app.patch<{ Params: { id: string } }>("/users/:id", { preHandler: requireRight(managesUsers) }, async (req, reply) => {
     const body = patch.parse(req.body);
     if (req.params.id === req.user.id && ((body.role !== undefined && body.role !== "admin") || body.active === false)) {
       return reply.code(400).send({ error: "Du kannst dir die Admin-Rechte nicht selbst entziehen" });
     }
+    const allowed = await mayChange(req.user, req.params.id, body.role);
+    if ("error" in allowed) return reply.code(allowed.status).send({ error: allowed.error });
+    // Neuer Werkstattleiter: erst einmal alles an. Wer die Rolle verliert, verliert auch die damit bekommenen Rechte.
+    const newRole = body.role ?? allowed.role;
+    const right = newRole === allowed.role ? null : newRole === "werkstattleiter" ? true : allowed.role === "werkstattleiter" ? false : null;
+    const notify = right === false && newRole !== "admin" ? false : null;
     let cat: HiwCategory | null = null;
     if (body.hiwKategorie) {
       cat = await categories.find(body.hiwKategorie);
@@ -87,21 +109,28 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
          notify_overtime = COALESCE($10, notify_overtime),
          hiw_kategorie = CASE WHEN $11::boolean THEN $12::integer ELSE hiw_kategorie END,
          hiw_kategorie_name = CASE WHEN $11::boolean THEN $13 ELSE hiw_kategorie_name END,
-         hiw_kategorie_farbe = CASE WHEN $11::boolean THEN $14 ELSE hiw_kategorie_farbe END
+         hiw_kategorie_farbe = CASE WHEN $11::boolean THEN $14 ELSE hiw_kategorie_farbe END,
+         can_see_all_projects = COALESCE($15, can_see_all_projects),
+         can_manage_projects = COALESCE($16, can_manage_projects),
+         can_edit_calendar = COALESCE($17, can_edit_calendar),
+         can_manage_users = COALESCE($18, can_manage_users)
        WHERE id = $1 RETURNING ${userColumns}`,
       [req.params.id, body.role ?? null, body.active ?? null, body.displayName ?? null,
-        body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? null,
-        body.canViewOvertime ?? null, body.canBookTimeOff ?? null, body.notifyOvertime ?? null,
-        body.hiwKategorie !== undefined, cat?.nr ?? null, cat?.name ?? null, cat?.color ?? null],
+        body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? right,
+        body.canViewOvertime ?? right, body.canBookTimeOff ?? right, body.notifyOvertime ?? notify,
+        body.hiwKategorie !== undefined, cat?.nr ?? null, cat?.name ?? null, cat?.color ?? null,
+        body.canSeeAllProjects ?? right, body.canManageProjects ?? right, body.canEditCalendar ?? right, body.canManageUsers ?? right],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     if (body.active === false) await db.query("DELETE FROM sessions WHERE user_id = $1", [req.params.id]);
     return r.rows[0];
   });
 
-  /** Passwort eines Mitarbeiters neu setzen (Admin); bestehende Anmeldungen enden. */
-  app.post<{ Params: { id: string } }>("/users/:id/password", { preHandler: requireRole("admin") }, async (req, reply) => {
+  /** Passwort eines Mitarbeiters neu setzen; bestehende Anmeldungen enden. */
+  app.post<{ Params: { id: string } }>("/users/:id/password", { preHandler: requireRight(managesUsers) }, async (req, reply) => {
     const b = z.object({ password: passwordSchema }).parse(req.body);
+    const allowed = await mayChange(req.user, req.params.id);
+    if ("error" in allowed) return reply.code(allowed.status).send({ error: allowed.error });
     const r = await db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [req.params.id, await hashPassword(b.password)]);
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     await db.query("DELETE FROM sessions WHERE user_id = $1", [req.params.id]);
