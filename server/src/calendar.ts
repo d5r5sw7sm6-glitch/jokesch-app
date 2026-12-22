@@ -1,5 +1,6 @@
 import { createSign } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { googleColorId, type HiwCategory } from "./hiw.js";
 
 /**
  * Gemeinsamer Firmenkalender in Google Kalender.
@@ -23,6 +24,8 @@ export interface CalendarEvent {
   createdById: string | null;
   /** HIW-Terminnummer, wenn der Termin aus HIW kommt bzw. vom Sync schon zugeordnet ist */
   hiwNr: string | null;
+  /** HIW-Unterkategorie (bestimmt die Farbe in HIW), wenn sie in der App gewählt wurde */
+  hiwKategorie: number | null;
   /** Wo der Termin ursprünglich angelegt wurde: „hiw“ (vom HIW-Sync aus HIW übernommen) oder „online“ (App oder Google) */
   origin: "hiw" | "online";
   htmlLink: string | null;
@@ -35,6 +38,11 @@ export interface EventInput {
   allDay?: boolean;
   location?: string | null;
   description?: string | null;
+  /**
+   * Farbe in HIW: die Unterkategorie. Der Titel bekommt dann „[Name] “ davor (wie die Termine aus HIW),
+   * Google die ähnlichste Terminfarbe. null = keine (Abgleich nimmt seinen Standard). Fehlt = unverändert.
+   */
+  hiwKategorie?: HiwCategory | null;
 }
 
 export interface CalendarProvider {
@@ -68,6 +76,7 @@ interface GEvent {
   start?: { dateTime?: string; date?: string; timeZone?: string };
   end?: { dateTime?: string; date?: string; timeZone?: string };
   extendedProperties?: { private?: Record<string, string> };
+  colorId?: string;
   creator?: { email?: string };
 }
 
@@ -98,8 +107,31 @@ export function toEvent(g: GEvent, serviceEmail?: string): CalendarEvent {
     createdBy: priv.app_user_name ?? null,
     createdById: priv.app_user_id ?? null,
     hiwNr: priv.hiw_nr ?? null,
+    hiwKategorie: /^\d+$/.test(priv.hiw_kategorie ?? "") ? Number(priv.hiw_kategorie) : null,
     origin: fromHiw ? "hiw" : "online",
     htmlLink: g.htmlLink ?? null,
+  };
+}
+
+/** „[Name] “ am Titelanfang, wie es der Abgleich für Termine aus HIW schreibt */
+const PREFIX = /^\s*\[[^\]]*\]\s*/;
+
+export function stripPrefix(title: string) {
+  return title.replace(PREFIX, "");
+}
+
+/** Titel mit „[Name] “ der Unterkategorie (ein schon vorhandenes Präfix wird ersetzt) */
+export function titleWithCategory(title: string, cat: HiwCategory | null) {
+  const bare = stripPrefix(title).trim() || title.trim();
+  return cat ? `[${cat.name}] ${bare}` : bare;
+}
+
+/** Felder für Google, die aus der Unterkategorie folgen */
+function categoryFields(cat: HiwCategory | null) {
+  return {
+    // leerer Text: der Abgleich wertet das als „keine Farbe gewählt“
+    private: { hiw_kategorie: cat ? String(cat.nr) : "" },
+    colorId: cat ? googleColorId(cat.color) : undefined,
   };
 }
 
@@ -217,14 +249,19 @@ export class GoogleCalendar implements CalendarProvider {
   }
 
   async create(input: EventInput, by: { id: string; name: string }) {
+    const cat = input.hiwKategorie ?? null;
+    const extra = categoryFields(cat);
     const g = await this.call<GEvent>("POST", "/events", {
       body: {
-        summary: input.title,
+        summary: input.hiwKategorie === undefined ? input.title : titleWithCategory(input.title, cat),
         location: input.location || undefined,
         description: input.description || undefined,
         ...times(input),
+        ...(extra.colorId ? { colorId: extra.colorId } : {}),
         // Keine hiw_nr setzen: die vergibt der HIW-Sync, wenn er den Termin übernimmt.
-        extendedProperties: { private: { app_user_id: by.id, app_user_name: by.name } },
+        extendedProperties: {
+          private: { app_user_id: by.id, app_user_name: by.name, ...(cat ? extra.private : {}) },
+        },
       },
     });
     return toEvent(g, this.serviceAccountEmail);
@@ -235,7 +272,16 @@ export class GoogleCalendar implements CalendarProvider {
     if (input.title !== undefined) body.summary = input.title;
     if (input.location !== undefined) body.location = input.location ?? "";
     if (input.description !== undefined) body.description = input.description ?? "";
-    // PATCH lässt extendedProperties (z. B. hiw_nr vom Sync) unverändert
+    if (input.hiwKategorie !== undefined) {
+      // Titel muss dann mitkommen (die Route ergänzt ihn), damit das Präfix stimmt
+      if (input.title !== undefined) body.summary = titleWithCategory(input.title, input.hiwKategorie);
+      const extra = categoryFields(input.hiwKategorie);
+      // PATCH ergänzt einzelne Schlüssel in extendedProperties.private, hiw_nr usw. bleiben erhalten
+      body.extendedProperties = { private: extra.private };
+      // ohne Farbe: Google-Standardfarbe des Kalenders
+      body.colorId = extra.colorId ?? null;
+    }
+    // PATCH lässt extendedProperties (z. B. hiw_nr vom Sync) sonst unverändert
     return toEvent(await this.call<GEvent>("PATCH", `/events/${encodeURIComponent(id)}`, { body }), this.serviceAccountEmail);
   }
 

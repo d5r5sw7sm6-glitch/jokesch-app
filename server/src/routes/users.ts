@@ -2,11 +2,12 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { passwordSchema, requireRole, userColumns } from "../auth.js";
 import type { Db } from "../db.js";
+import type { HiwCategory, HiwCategoryCache } from "../hiw.js";
 import { hashPassword, verifyPassword } from "../password.js";
 
 const roles = ["admin", "projektleiter", "mitarbeiter"] as const;
 
-export function userRoutes(app: FastifyInstance, db: Db) {
+export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache) {
   app.get("/me", async (req) => req.user);
 
   app.post("/auth/logout", async (req) => {
@@ -62,12 +63,19 @@ export function userRoutes(app: FastifyInstance, db: Db) {
     notifyOvertime: z.boolean().optional(),
     displayName: z.string().trim().min(1).max(120).optional(),
     email: z.string().trim().email().nullish().or(z.literal("")),
+    /** Farbe im HIW-Kalender (Nummer der Unterkategorie), null = keine */
+    hiwKategorie: z.number().int().positive().nullable().optional(),
   });
 
   app.patch<{ Params: { id: string } }>("/users/:id", { preHandler: requireRole("admin") }, async (req, reply) => {
     const body = patch.parse(req.body);
     if (req.params.id === req.user.id && ((body.role !== undefined && body.role !== "admin") || body.active === false)) {
       return reply.code(400).send({ error: "Du kannst dir die Admin-Rechte nicht selbst entziehen" });
+    }
+    let cat: HiwCategory | null = null;
+    if (body.hiwKategorie) {
+      cat = await categories.find(body.hiwKategorie);
+      if (!cat) return reply.code(400).send({ error: "Diese HIW-Farbe gibt es nicht (mehr)" });
     }
     const r = await db.query(
       `UPDATE users SET role = COALESCE($2, role), active = COALESCE($3, active),
@@ -76,11 +84,15 @@ export function userRoutes(app: FastifyInstance, db: Db) {
          can_approve_overtime = COALESCE($7, can_approve_overtime),
          can_view_overtime = COALESCE($8, can_view_overtime),
          can_book_time_off = COALESCE($9, can_book_time_off),
-         notify_overtime = COALESCE($10, notify_overtime)
+         notify_overtime = COALESCE($10, notify_overtime),
+         hiw_kategorie = CASE WHEN $11::boolean THEN $12::integer ELSE hiw_kategorie END,
+         hiw_kategorie_name = CASE WHEN $11::boolean THEN $13 ELSE hiw_kategorie_name END,
+         hiw_kategorie_farbe = CASE WHEN $11::boolean THEN $14 ELSE hiw_kategorie_farbe END
        WHERE id = $1 RETURNING ${userColumns}`,
       [req.params.id, body.role ?? null, body.active ?? null, body.displayName ?? null,
         body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? null,
-        body.canViewOvertime ?? null, body.canBookTimeOff ?? null, body.notifyOvertime ?? null],
+        body.canViewOvertime ?? null, body.canBookTimeOff ?? null, body.notifyOvertime ?? null,
+        body.hiwKategorie !== undefined, cat?.nr ?? null, cat?.name ?? null, cat?.color ?? null],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     if (body.active === false) await db.query("DELETE FROM sessions WHERE user_id = $1", [req.params.id]);

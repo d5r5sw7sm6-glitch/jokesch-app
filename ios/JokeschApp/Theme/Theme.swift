@@ -20,6 +20,13 @@ extension Color {
         self.init(uiColor: UIColor(hex: hex))
     }
 
+    /// „#RRGGBB“ (z. B. Farben aus HIW); nil bei ungültigem Text
+    init?(hexString: String?) {
+        guard let s = hexString?.trimmingCharacters(in: .whitespaces), s.count == 7, s.hasPrefix("#"),
+              let v = UInt32(s.dropFirst(), radix: 16) else { return nil }
+        self.init(hex: v)
+    }
+
     init(dark: UInt32, light: UInt32) {
         self.init(uiColor: UIColor { $0.userInterfaceStyle == .light ? UIColor(hex: light) : UIColor(hex: dark) })
     }

@@ -8,6 +8,7 @@ import { ensureAdmin } from "../src/auth.js";
 import {
   CalendarError,
   GoogleCalendar,
+  titleWithCategory,
   type CalendarEvent,
   type CalendarProvider,
   type EventInput,
@@ -119,6 +120,19 @@ describe("GoogleCalendar (Google-API simuliert)", () => {
     await cal.create({ title: "Urlaub", start: "2026-12-24", end: "2026-12-25", allDay: true }, { id: "u1", name: "Max" });
     expect(sent).toMatchObject({ start: { date: "2026-12-24" }, end: { date: "2026-12-25" } });
 
+    // Farbe in HIW: „[Name]“ vor den Titel, ähnlichste Google-Farbe, Nummer für den Abgleich
+    await cal.create(
+      { title: "[Alt] Aufmaß", start: "2026-12-22T08:00:00Z", end: "2026-12-22T09:00:00Z", hiwKategorie: { nr: 10001, name: "Montage", color: "#0080FF" } },
+      { id: "u1", name: "Max" },
+    );
+    expect(sent).toMatchObject({
+      summary: "[Montage] Aufmaß",
+      colorId: "7",
+      extendedProperties: { private: { app_user_id: "u1", hiw_kategorie: "10001" } },
+    });
+    await cal.update("neu", { title: "Aufmaß", hiwKategorie: null });
+    expect(sent).toEqual({ summary: "Aufmaß", colorId: null, extendedProperties: { private: { hiw_kategorie: "" } } });
+
     await expect(cal.remove("neu")).resolves.toBeUndefined();
     await expect(cal.remove("weg")).rejects.toMatchObject({ status: 404 });
     await expect(cal.list(new Date(), new Date())).rejects.toThrow(/freigegeben/);
@@ -138,9 +152,11 @@ class MemoryCalendar implements CalendarProvider {
   }
   async create(i: EventInput, by: { id: string; name: string }) {
     const e: CalendarEvent = {
-      id: `ev${++this.n}`, title: i.title, start: i.start, end: i.end, allDay: !!i.allDay,
+      id: `ev${++this.n}`, title: i.hiwKategorie === undefined ? i.title : titleWithCategory(i.title, i.hiwKategorie),
+      start: i.start, end: i.end, allDay: !!i.allDay,
       location: i.location ?? null, description: i.description ?? null,
-      createdBy: by.name, createdById: by.id, hiwNr: null, origin: "online", htmlLink: null,
+      createdBy: by.name, createdById: by.id, hiwNr: null, hiwKategorie: i.hiwKategorie?.nr ?? null,
+      origin: "online", htmlLink: null,
     };
     this.events.set(e.id, e);
     return e;
@@ -148,7 +164,12 @@ class MemoryCalendar implements CalendarProvider {
   async update(id: string, i: Partial<EventInput>) {
     const e = this.events.get(id);
     if (!e) throw new CalendarError(404, "Termin nicht gefunden");
-    Object.assign(e, Object.fromEntries(Object.entries(i).filter(([, v]) => v !== undefined)));
+    const { hiwKategorie, ...rest } = i;
+    Object.assign(e, Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)));
+    if (hiwKategorie !== undefined) {
+      e.hiwKategorie = hiwKategorie?.nr ?? null;
+      if (i.title !== undefined) e.title = titleWithCategory(i.title, hiwKategorie);
+    }
     return e;
   }
   async remove(id: string) {
@@ -218,6 +239,57 @@ describe.skipIf(!url)("Kalender-API", () => {
     expect((await call("max", "DELETE", `/calendar/events/${id}`)).statusCode).toBe(200);
     expect((await call("max", "DELETE", `/calendar/events/${id}`)).statusCode).toBe(404);
     expect((await call("max", "DELETE", `/calendar/events/..%2Fx`)).statusCode).toBe(400);
+  });
+
+  it("gibt neuen Terminen automatisch die HIW-Farbe des Benutzers", async () => {
+    const hiw = {
+      search: async () => [],
+      categories: async () => [
+        { nr: 10001, name: "Montage", color: "#0080FF" },
+        { nr: 10002, name: "Werkstatt", color: "#FF00FF" },
+      ],
+    };
+    app = buildApp({
+      db, storage: new Storage(root), calendar: cal, hiw,
+      config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: undefined },
+    });
+    const start = new Date(Date.now() + 3600_000).toISOString();
+    const end = new Date(Date.now() + 7200_000).toISOString();
+    expect((await call("max", "GET", "/hiw/categories")).json()).toHaveLength(2);
+
+    const users = (await call("chef", "GET", "/users")).json() as { id: string; username: string }[];
+    const max = users.find((u) => u.username === "max")!;
+    // nur Admins, nur Farben, die es in HIW gibt
+    expect((await call("max", "PATCH", `/users/${max.id}`, { hiwKategorie: 10001 })).statusCode).toBe(403);
+    expect((await call("chef", "PATCH", `/users/${max.id}`, { hiwKategorie: 999 })).statusCode).toBe(400);
+    const set = await call("chef", "PATCH", `/users/${max.id}`, { hiwKategorie: 10001 });
+    expect(set.json()).toMatchObject({ hiwKategorie: 10001, hiwKategorieName: "Montage", hiwKategorieFarbe: "#0080FF" });
+    expect((await call("max", "GET", "/me")).json()).toMatchObject({ hiwKategorie: 10001 });
+
+    // ohne Angabe: eigene Farbe; mit Angabe: die eines Kollegen; null: keine
+    const own = (await call("max", "POST", "/calendar/events", { title: "Aufmaß", start, end })).json();
+    expect(own).toMatchObject({ title: "[Montage] Aufmaß", hiwKategorie: 10001 });
+    const other = (await call("max", "POST", "/calendar/events", { title: "Abholung", start, end, hiwKategorie: 10002 })).json();
+    expect(other).toMatchObject({ title: "[Werkstatt] Abholung", hiwKategorie: 10002 });
+    const none = (await call("max", "POST", "/calendar/events", { title: "Intern", start, end, hiwKategorie: null })).json();
+    expect(none).toMatchObject({ title: "Intern", hiwKategorie: null });
+    expect((await call("max", "POST", "/calendar/events", { title: "X", start, end, hiwKategorie: 5 })).statusCode).toBe(400);
+    // eva hat keine Farbe: Titel bleibt
+    expect((await call("eva", "POST", "/calendar/events", { title: "Termin", start, end })).json()).toMatchObject({ title: "Termin", hiwKategorie: null });
+
+    // ändern: neue Farbe tauscht das Präfix, auch ohne neuen Titel
+    const moved = await call("max", "PATCH", `/calendar/events/${own.id}`, { hiwKategorie: 10002 });
+    expect(moved.json()).toMatchObject({ title: "[Werkstatt] Aufmaß", hiwKategorie: 10002 });
+    const renamed = await call("max", "PATCH", `/calendar/events/${own.id}`, { title: "Aufmaß Küche", hiwKategorie: 10002 });
+    expect(renamed.json().title).toBe("[Werkstatt] Aufmaß Küche");
+
+    // Termine aus HIW: Farbe nur in HIW ändern
+    const fromHiw = await cal.create({ title: "[Service] Wartung", start, end }, { id: "", name: "" });
+    Object.assign(fromHiw, { createdBy: null, createdById: null, hiwNr: "4711", origin: "hiw" });
+    expect((await call("chef", "PATCH", `/calendar/events/${fromHiw.id}`, { hiwKategorie: 10001 })).statusCode).toBe(400);
+
+    // Farbe wieder entfernen
+    expect((await call("chef", "PATCH", `/users/${max.id}`, { hiwKategorie: null })).json()).toMatchObject({ hiwKategorie: null, hiwKategorieName: null });
   });
 
   it("meldet 503, wenn der Kalender nicht eingerichtet ist", async () => {

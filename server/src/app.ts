@@ -4,7 +4,7 @@ import { authRoutes, createAuth, createLogin } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
-import { HiwError, type HiwCustomerProvider } from "./hiw.js";
+import { HiwCategoryCache, HiwError, type HiwCustomerProvider } from "./hiw.js";
 import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
@@ -43,7 +43,7 @@ export function buildApp(opts: {
     if (err instanceof CalendarError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof HiwError) {
       req.log.warn(err.message);
-      return reply.code(err.status).send({ error: "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
+      return reply.code(err.status).send({ error: err.userMessage ?? "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
     }
     if (err instanceof OvertimeError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
@@ -56,6 +56,7 @@ export function buildApp(opts: {
   app.get("/health", async () => ({ ok: true }));
 
   const login = createLogin(opts.db);
+  const categories = new HiwCategoryCache(opts.hiw ?? null);
   publicShareRoutes(app, opts.db, opts.storage);
   approvalPages(app, opts.db, login, opts.config.PUBLIC_URL);
 
@@ -63,7 +64,7 @@ export function buildApp(opts: {
     authRoutes(api, login);
     api.register(async (secured) => {
       secured.addHook("preHandler", createAuth(opts.db));
-      userRoutes(secured, opts.db);
+      userRoutes(secured, opts.db, categories);
       customerRoutes(secured, opts.db);
       projectRoutes(secured, opts.db, {
         storage: opts.storage,
@@ -72,9 +73,9 @@ export function buildApp(opts: {
         publicUrl: opts.config.PUBLIC_URL,
       });
       chatRoutes(secured, opts.db, { maxUploadBytes });
-      secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null));
+      secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories));
       overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL });
-      hiwRoutes(secured, opts.hiw ?? null);
+      hiwRoutes(secured, opts.hiw ?? null, categories);
     });
   }, { prefix: "/api" });
 

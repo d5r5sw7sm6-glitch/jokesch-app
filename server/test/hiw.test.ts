@@ -1,7 +1,47 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { likeEscape, searchSql, searchWords, toCustomer, type HiwCustomerProvider } from "../src/hiw.js";
+import {
+  googleColorId,
+  hiwColor,
+  HiwCategoryCache,
+  likeEscape,
+  searchSql,
+  searchWords,
+  toCategory,
+  toCustomer,
+  type HiwCustomerProvider,
+} from "../src/hiw.js";
 import { hiwRoutes } from "../src/routes/hiw.js";
+
+describe("HIW-Farben", () => {
+  it("liest Farben als Windows-Zahl (BGR) oder Text", () => {
+    expect(hiwColor(0xff8000)).toBe("#0080FF");
+    expect(hiwColor("16744448")).toBe("#0080FF");
+    expect(hiwColor("#18ebe6")).toBe("#18EBE6");
+    expect(hiwColor(-1)).toBeNull();
+    expect(hiwColor("rot")).toBeNull();
+    expect(toCategory({ NR: 10006, NAME: " Montage ", FARBE: 0xffffff })).toEqual({ nr: 10006, name: "Montage", color: "#FFFFFF" });
+    expect(toCategory({ NR: 0, NAME: "x" })).toBeNull();
+  });
+
+  it("wählt dieselbe Google-Farbe wie der Abgleich HIW → Google", () => {
+    const expected: Record<string, string> = {
+      "#0080FF": "7", "#18EBE6": "7", "#FF00FF": "3", "#8000FF": "3", "#FFFF00": "5", "#FF8080": "4",
+      "#00FF00": "10", "#FFFFFF": "1", "#B5997D": "4", "#408080": "8", "#FF8040": "4",
+    };
+    for (const [hex, id] of Object.entries(expected)) expect([hex, googleColorId(hex)]).toEqual([hex, id]);
+    expect(googleColorId(null)).toBeUndefined();
+  });
+
+  it("fragt HIW nur alle paar Minuten nach den Farben", async () => {
+    let calls = 0;
+    const cache = new HiwCategoryCache({ search: async () => [], categories: async () => (calls++, [{ nr: 1, name: "A", color: null }]) });
+    expect(await cache.find(1)).toMatchObject({ name: "A" });
+    expect(await cache.find(2)).toBeNull();
+    expect(calls).toBe(1);
+    await expect(new HiwCategoryCache(null).list()).rejects.toMatchObject({ status: 503 });
+  });
+});
 
 describe("HIW-Kundensuche", () => {
   it("macht LIKE-Platzhalter unschädlich", () => {

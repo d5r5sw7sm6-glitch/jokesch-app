@@ -5,7 +5,7 @@ import Foundation
 final class DemoStore {
     static let shared = DemoStore()
 
-    var me: AppUser { Self.demoUser }
+    var me: AppUser { users.first { $0.id == Self.demoUser.id } ?? Self.demoUser }
     private static let demoUser = AppUser(id: "u-me", username: "demo", displayName: "Du (Demo)",
                      email: "demo@jokesch.de", role: .admin, active: true)
 
@@ -273,21 +273,44 @@ final class DemoStore {
 
     // MARK: Kalender (Demo)
 
-    private func event(_ id: String, _ e: EventInput) -> CalendarEvent {
+    /// Erfundene HIW-Farben für die Demo
+    let hiwCategories = [
+        HiwCategory(nr: 1, name: "Montage", color: "#0080FF"), HiwCategory(nr: 2, name: "Werkstatt", color: "#FF00FF"),
+        HiwCategory(nr: 3, name: "Service", color: "#FF8040"), HiwCategory(nr: 4, name: "Büro", color: "#00C060"),
+    ]
+
+    func setHiwColor(of userId: String, to nr: Int?) -> AppUser {
+        let i = users.firstIndex { $0.id == userId }!
+        let cat = hiwCategories.first { $0.nr == nr }
+        users[i].hiwKategorie = cat?.nr
+        users[i].hiwKategorieName = cat?.name
+        users[i].hiwKategorieFarbe = cat?.color
+        return users[i]
+    }
+
+    /// Wie der Server: Farbe wählen, „[Name] “ vor den Titel
+    private func event(_ id: String, _ e: EventInput, keepCategory: Int? = nil) -> CalendarEvent {
         let start = ISODate.parse(e.start) ?? ISODate.parseDay(e.start) ?? Date()
         let end = ISODate.parse(e.end) ?? ISODate.parseDay(e.end) ?? start
-        return CalendarEvent(id: id, title: e.title, start: start, end: end, allDay: e.allDay, location: e.location,
-                             description: e.description, attendees: [me.displayName], createdBy: me.displayName)
+        let nr: Int? = e.hiwKategorie ?? keepCategory
+        let cat = hiwCategories.first { $0.nr == nr }
+        let title = e.hiwKategorie == nil ? e.title : HiwCategory.title(e.title, with: cat)
+        var ev = CalendarEvent(id: id, title: title, start: start, end: end, allDay: e.allDay, location: e.location,
+                               description: e.description, attendees: [me.displayName], createdBy: me.displayName)
+        ev.hiwKategorie = cat?.nr
+        return ev
     }
 
     func addEvent(_ e: EventInput) -> CalendarEvent {
-        let new = event(UUID().uuidString, e)
+        var input = e
+        if input.hiwKategorie == nil { input.hiwKategorie = .some(me.hiwKategorie) }
+        let new = event(UUID().uuidString, input)
         events.append(new)
         return new
     }
 
     func updateEvent(_ id: String, _ e: EventInput) -> CalendarEvent {
-        var updated = event(id, e)
+        var updated = event(id, e, keepCategory: events.first { $0.id == id }?.hiwKategorie)
         if let i = events.firstIndex(where: { $0.id == id }) {
             updated.projectName = events[i].projectName
             updated.attendees = events[i].attendees
