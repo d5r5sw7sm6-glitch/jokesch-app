@@ -1,0 +1,228 @@
+import XCTest
+
+/// Bedient die App im Demo-Modus (erfundene Daten, kein Server) und legt Bildschirmfotos ab.
+/// Läuft auf GitHub (`.github/workflows/ios.yml`) oder in Xcode über Produkt › Test.
+final class DemoUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    // MARK: Hilfen
+
+    private func launch(_ arguments: [String] = []) {
+        app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] + arguments
+        app.launch()
+        let demo = app.buttons["Demo ansehen"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 30), "Anmeldeseite fehlt")
+        demo.tap()
+    }
+
+    private func openTab(_ title: String) {
+        let tab = app.tabBars.buttons[title].exists ? app.tabBars.buttons[title] : app.buttons[title].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "Reiter \(title) fehlt")
+        tab.tap()
+    }
+
+    /// Element, dessen Beschriftung den Text enthält (Listenzeilen fassen ihre Texte oft zusammen)
+    private func element(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func expect(_ text: String, _ note: String = "", line: UInt = #line) {
+        XCTAssertTrue(element(text).waitForExistence(timeout: 10), "„\(text)“ fehlt \(note)", line: line)
+    }
+
+    private func expectGone(_ text: String, _ note: String = "", line: UInt = #line) {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element(text))
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed, "„\(text)“ ist noch zu sehen \(note)", line: line)
+    }
+
+    private func shot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    private var customerSearch: XCUIElement { app.textFields["Name, Straße, Ort oder Telefon"] }
+
+    private func searchCustomers(_ text: String) {
+        openTab("Kunden")
+        XCTAssertTrue(customerSearch.waitForExistence(timeout: 10), "Suchfeld im Reiter Kunden ist nicht sofort sichtbar")
+        customerSearch.tap()
+        customerSearch.typeText(text)
+        expect("Max Muster")
+    }
+
+    // MARK: Kunden
+
+    func testKundenstufen() {
+        launch()
+        openTab("Kunden")
+        XCTAssertTrue(customerSearch.waitForExistence(timeout: 10))
+        shot("kunden-01-erstes-oeffnen")
+        searchCustomers("Muster")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "Tastatur schließt sich beim Tippen")
+        for name in ["Familie Beispiel", "Erika Mustermann", "Max Muster", "Jonas Muster"] { expect(name) }
+        for tier in ["Goldkunde", "Silberkunde", "Bronzekunde"] { expect(tier, "in der Trefferliste") }
+        shot("kunden-02-treffer")
+
+        element("Musterbau GmbH").tap()
+        expect("Kontakt")
+        expect("Goldkunde", "auf der Kundenseite")
+        shot("kunden-03-goldkunde")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        XCTAssertTrue(customerSearch.waitForExistence(timeout: 10))
+        element("Jonas Muster").tap()
+        expect("Kunden-Nr. 12019")
+        XCTAssertFalse(element("Goldkunde").exists || element("Silberkunde").exists || element("Bronzekunde").exists,
+                       "Kunde ohne Stufe zeigt eine Stufe")
+        shot("kunden-04-ohne-stufe")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        app.buttons["Suche löschen"].tap()
+        expect("Zuletzt angesehen")
+        expect("Max Muster", "unter „Zuletzt angesehen“")
+        expect("Goldkunde", "unter „Zuletzt angesehen“")
+        shot("kunden-05-zuletzt")
+    }
+
+    func testKundenDunkelQuerGrosseSchrift() {
+        launch(["-darstellung", "dunkel"])
+        searchCustomers("Muster")
+        shot("kunden-06-dunkel")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        shot("kunden-07-dunkel-quer")
+        XCUIDevice.shared.orientation = .portrait
+        app.terminate()
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+        searchCustomers("Muster")
+        shot("kunden-08-grosse-schrift")
+        element("Musterbau GmbH").tap()
+        expect("Goldkunde")
+        shot("kunden-09-grosse-schrift-seite")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.terminate()
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
+        openTab("Kalender")
+        XCTAssertTrue(mine.waitForExistence(timeout: 10))
+        shot("kalender-08-grosse-schrift")
+    }
+
+    // MARK: Kalender
+
+    private var mine: XCUIElement { app.buttons["Nur meine Termine"].firstMatch }
+
+    func testNurMeine() {
+        launch()
+        openTab("Kalender")
+        app.segmentedControls.buttons["Liste"].tap()
+        XCTAssertTrue(mine.waitForExistence(timeout: 10), "Schalter „Nur meine“ fehlt")
+        if mine.isSelected { mine.tap() }
+        expect("Verstärker tauschen")
+        expect("Szenen programmieren", "ohne Filter")
+        shot("kalender-01-liste-alle")
+
+        mine.tap()
+        expectGone("Szenen programmieren", "mit „Nur meine“")
+        expect("Verstärker tauschen", "mit „Nur meine“")
+        XCTAssertFalse(element("Weihnachtsfeier").exists)
+        XCTAssertTrue(mine.isSelected)
+        shot("kalender-02-liste-meine")
+        for (i, view) in ["Woche", "Monat", "Übersicht"].enumerated() {
+            app.segmentedControls.buttons[view].tap()
+            XCTAssertTrue(mine.isSelected, "Filter gilt nicht in \(view)")
+            XCTAssertFalse(element("Szenen programmieren").exists, "fremder Termin in \(view)")
+            shot("kalender-0\(3 + i)-\(view)-meine")
+        }
+        app.segmentedControls.buttons["Woche"].tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(mine.waitForExistence(timeout: 10) && mine.isHittable, "Schalter quer nicht erreichbar")
+        shot("kalender-06-quer")
+        XCUIDevice.shared.orientation = .portrait
+
+        // bleibt nach einem Neustart gemerkt
+        app.terminate()
+        launch()
+        openTab("Kalender")
+        app.segmentedControls.buttons["Liste"].tap()
+        expect("Verstärker tauschen")
+        XCTAssertTrue(mine.isSelected, "nach Neustart vergessen")
+        XCTAssertFalse(element("Szenen programmieren").exists)
+
+        // eigener neuer Termin erscheint
+        app.navigationBars.buttons["Neuer Termin"].tap()
+        let title = app.textFields["Titel, z. B. Montage TV-Lift"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText("Testtermin eigen")
+        app.navigationBars.buttons["Sichern"].tap()
+        let anyway = app.buttons["Trotzdem eintragen"]
+        if anyway.waitForExistence(timeout: 3) { anyway.tap() }
+        expect("Testtermin eigen", "bei „Nur meine“")
+
+        mine.tap()
+        expect("Szenen programmieren", "nach dem Ausschalten")
+        XCTAssertFalse(mine.isSelected)
+    }
+
+    func testNurMeineOhneFarbe() {
+        launch()
+        openTab("Mehr")
+        element("Mitarbeiter und Rollen").tap()
+        let menu = app.buttons["Weitere Aktionen für Du (Demo)"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["Farbe im HIW-Kalender"].tap()
+        let none = app.buttons["Keine Farbe"].firstMatch
+        XCTAssertTrue(none.waitForExistence(timeout: 10))
+        none.tap()
+        openTab("Kalender")
+        app.segmentedControls.buttons["Liste"].tap()
+        XCTAssertTrue(mine.waitForExistence(timeout: 10))
+        expect("Szenen programmieren", "ohne eigene Farbe bleibt alles sichtbar")
+        mine.tap()
+        XCTAssertTrue(app.alerts["Noch keine Farbe hinterlegt"].waitForExistence(timeout: 10), "Hinweis fehlt")
+        shot("kalender-07-ohne-farbe")
+        app.alerts.buttons["OK"].tap()
+        XCTAssertFalse(mine.isSelected)
+    }
+
+    // MARK: Dateien
+
+    func testVorschaubilderUndLoeschen() {
+        launch()
+        openTab("Projekte")
+        element("Heimkino Untergeschoss").tap()
+        let files = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dateien'")).firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 10))
+        files.tap()
+        expect("Pläne")
+        element("Pläne").tap()
+        expect("Grundriss Beispiel.pdf")
+        Thread.sleep(forTimeInterval: 2)
+        shot("dateien-01-plaene")
+        app.navigationBars.buttons.firstMatch.tap()
+        element("Fotos").tap()
+        expect("Foto 2026-12-10")
+        Thread.sleep(forTimeInterval: 2)
+        shot("dateien-02-fotos")
+        app.cells.containing(NSPredicate(format: "label CONTAINS 'Foto 2026-12-10'")).firstMatch.swipeLeft()
+        let delete = app.buttons["Löschen"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        shot("dateien-03-wischen")
+        delete.tap()
+        expect("Die Datei wird gelöscht.")
+        app.buttons.matching(identifier: "Löschen").allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        expectGone("Foto 2026-12-10")
+        expect("Foto 2026-12-11")
+        expect("Foto 2026-12-12")
+        shot("dateien-04-geloescht")
+    }
+}

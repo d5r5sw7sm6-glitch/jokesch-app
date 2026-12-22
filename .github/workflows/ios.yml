@@ -1,0 +1,39 @@
+name: iOS
+on:
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  demo-test:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      TZ: Europe/Berlin
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen
+      # nur Simulator, daher ohne Signatur; Demo-Modus, kein Server und keine echten Daten
+      - run: |
+          set -o pipefail
+          xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.3' \
+            -resultBundlePath "$RUNNER_TEMP/demo.xcresult" CODE_SIGNING_ALLOWED=NO \
+            | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
+      - if: always()
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/demo.xcresult" --output-path "$RUNNER_TEMP/bilder"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilder
+          path: ${{ runner.temp }}/bilder
+          retention-days: 7
