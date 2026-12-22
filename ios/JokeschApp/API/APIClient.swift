@@ -53,6 +53,11 @@ final class APIClient {
         if let demo { return demo.updateUser(id, update) }
         return try await send("PATCH", "users/\(id)", update)
     }
+    /// Farbe im HIW-Kalender eines Benutzers setzen (nil = keine), nur Admins
+    func setHiwColor(of userId: String, to nr: Int?) async throws -> AppUser {
+        if let demo { return demo.setHiwColor(of: userId, to: nr) }
+        return try await send("PATCH", "users/\(userId)", HiwColorUpdate(hiwKategorie: nr))
+    }
     func createUser(_ u: NewUser) async throws -> AppUser {
         if let demo { return demo.createUser(u) }
         return try await send("POST", "users", u)
@@ -211,6 +216,16 @@ final class APIClient {
         if let demo { demo.events.removeAll { $0.id == id }; return }
         let _: OK = try await send("DELETE", "calendar/events/\(id)")
     }
+    /// Farben (Unterkategorien) des HIW-Kalenders; bleiben für die Sitzung im Speicher
+    func hiwCategories() async throws -> [HiwCategory] {
+        if let demo { return demo.hiwCategories }
+        if let cached = hiwCategoryCache { return cached }
+        let list: [HiwCategory] = try await send("GET", "hiw/categories")
+        hiwCategoryCache = list
+        return list
+    }
+    private var hiwCategoryCache: [HiwCategory]?
+
     /// Kunden aus HIW suchen (Name, Firma, Straße, Ort, PLZ oder Kundennummer), höchstens 300 Treffer (plus einer als Zeichen für „mehr“), beste zuerst
     func hiwCustomers(matching query: String) async throws -> [HiwCustomer] {
         if let demo { return demo.hiwCustomers(matching: query) }

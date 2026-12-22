@@ -25,6 +25,48 @@ struct AppUser: Codable, Identifiable, Hashable {
     var canApproveOvertime: Bool?
     var canBookTimeOff: Bool?
     var notifyOvertime: Bool?
+    /// Farbe im HIW-Kalender: Unterkategorie, die neue Termine dieses Benutzers automatisch bekommen
+    var hiwKategorie: Int?
+    var hiwKategorieName: String?
+    var hiwKategorieFarbe: String?
+
+    var hiwCategory: HiwCategory? {
+        guard let nr = hiwKategorie, let name = hiwKategorieName else { return nil }
+        return HiwCategory(nr: nr, name: name, color: hiwKategorieFarbe)
+    }
+}
+
+/// Unterkategorie im HIW-Kalender; daran hängt dort die Farbe eines Termins
+struct HiwCategory: Codable, Identifiable, Hashable {
+    let nr: Int
+    let name: String
+    /// „#RRGGBB“
+    var color: String?
+    var id: Int { nr }
+
+    /// Titel ohne „[Name] “ am Anfang
+    static func stripPrefix(_ title: String) -> String {
+        guard let r = title.range(of: #"^\s*\[[^\]]*\]\s*"#, options: .regularExpression) else { return title }
+        let rest = String(title[r.upperBound...])
+        return rest.isEmpty ? title : rest
+    }
+
+    /// Titel mit „[Name] “ der Unterkategorie, wie ihn der Server schreibt
+    static func title(_ title: String, with cat: HiwCategory?) -> String {
+        let bare = stripPrefix(title).trimmingCharacters(in: .whitespaces)
+        guard let cat else { return bare }
+        return "[\(cat.name)] \(bare)"
+    }
+}
+
+/// Farbe eines Benutzers setzen; nil wird als null geschickt (Farbe entfernen)
+struct HiwColorUpdate: Encodable {
+    var hiwKategorie: Int?
+    private enum Keys: String, CodingKey { case hiwKategorie }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(hiwKategorie, forKey: .hiwKategorie)
+    }
 }
 
 struct Customer: Codable, Identifiable, Hashable {
@@ -404,6 +446,8 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
     var createdBy: String?
     /// HIW-Terminnummer, wenn der Termin aus HIW kommt oder vom Sync schon übernommen ist
     var hiwNr: String?
+    /// In der App gewählte Farbe in HIW (Unterkategorie); der Titel trägt dann „[Name] “ davor
+    var hiwKategorie: Int?
     /// Herkunft laut Server: "hiw" oder "online"
     var origin: String?
     /// Kennzeichnung für die Anzeige: „HIW“ oder „Online“
@@ -423,7 +467,7 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
     }
 
     private enum Keys: String, CodingKey {
-        case id, title, start, end, allDay, location, description, createdBy, hiwNr, origin, editable
+        case id, title, start, end, allDay, location, description, createdBy, hiwNr, hiwKategorie, origin, editable
     }
 
     init(from decoder: Decoder) throws {
@@ -444,6 +488,7 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
         hiwNr = try c.decodeIfPresent(String.self, forKey: .hiwNr)
+        hiwKategorie = try c.decodeIfPresent(Int.self, forKey: .hiwKategorie)
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
         editable = try c.decodeIfPresent(Bool.self, forKey: .editable) ?? false
     }
@@ -457,6 +502,9 @@ struct EventInput: Encodable {
     var allDay: Bool
     var location: String?
     var description: String?
+    /// Farbe in HIW: nil = nicht schicken (Server nimmt beim Anlegen die Farbe des Benutzers),
+    /// .some(nil) = keine Farbe, .some(nr) = diese Unterkategorie
+    var hiwKategorie: Int?? = nil
 
     init(title: String, start: Date, end: Date, allDay: Bool, location: String?, description: String?) {
         self.title = title
@@ -474,7 +522,7 @@ struct EventInput: Encodable {
         }
     }
 
-    private enum Keys: String, CodingKey { case title, start, end, allDay, location, description }
+    private enum Keys: String, CodingKey { case title, start, end, allDay, location, description, hiwKategorie }
 
     /// Leere Felder als null schicken, damit ein gelöschter Ort oder eine gelöschte Notiz auch in Google verschwindet.
     func encode(to encoder: Encoder) throws {
@@ -485,6 +533,7 @@ struct EventInput: Encodable {
         try c.encode(allDay, forKey: .allDay)
         try c.encode(location, forKey: .location)
         try c.encode(description, forKey: .description)
+        if let k = hiwKategorie { try c.encode(k, forKey: .hiwKategorie) }
     }
 }
 

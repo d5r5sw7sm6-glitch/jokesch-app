@@ -31,5 +31,19 @@ Die Verbindung fordert Verschlüsselung an und vertraut dem selbst ausgestellten
   sonst übernimmt der Abgleich den Termin nicht.
 - Vorsicht: Eine Beschreibung, die mit „Kunde: …“ beginnt und danach eine Zeile „---“ hat, wird beim Import ersetzt.
   Die App schreibt deshalb „HIW-Kunde 12345: Name“ und kein „---“.
-- Möglicher nächster Schritt (nicht umgesetzt): App setzt `extendedProperties.private.hiw_kundnr`, der Abgleich reicht
-  die Nummer an die vorhandene Funktion zum Anlegen von Terminen mit Kunden weiter.
+- Kunde: Der Abgleich liest „HIW-Kunde 12345:“ aus der Beschreibung und verknüpft den Kunden in HIW (seit 22.12.2026).
+
+## Farbe im HIW-Kalender je Benutzer
+
+- In HIW hängt die Farbe eines Termins an der **Unterkategorie** (`terminen.KategorieNr` →
+  `dbo.termin_kategoriendetail`: `nr`, `bez`, `farbe` als Zahl 0x00BBGGRR). Der zugeordnete Mitarbeiter bestimmt sie nicht.
+- Der Admin legt in der App unter Mehr › Mitarbeiter › „Farbe im HIW-Kalender“ je Benutzer eine Unterkategorie fest
+  (`PATCH /api/users/:id` mit `hiwKategorie`, `null` = keine). Nummer, Name und Farbe werden in `users` gespeichert.
+- Neue Termine bekommen ohne Angabe automatisch die Farbe ihres Benutzers; im Formular lässt sie sich ändern
+  (`hiwKategorie` in `POST`/`PATCH /api/calendar/events`, `null` = keine). Der App-Server schreibt dann
+  - `extendedProperties.private.hiw_kategorie` = Nummer als Text (leer = keine), die übernimmt der Abgleich als `KategorieNr`,
+  - „[Name] “ vor den Titel (wie bei Terminen aus HIW; der Abgleich entfernt es beim Import wieder),
+  - die ähnlichste Google-Farbe als `colorId`.
+- Termine aus HIW: Farbe nur in HIW ändern (die API antwortet sonst mit 400).
+- Auswahlliste: `GET /api/hiw/categories` (nur Unterkategorien mit Namen, 10 Minuten zwischengespeichert).
+  Das Lesekonto darf dafür nur `nr`, `bez`, `farbe` von `dbo.termin_kategoriendetail` lesen (kein `SELECT *`).

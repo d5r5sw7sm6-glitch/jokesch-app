@@ -18,6 +18,10 @@ export interface AppUser {
   canBookTimeOff: boolean;
   /** E-Mail bei neuen Anträgen */
   notifyOvertime: boolean;
+  /** Farbe im HIW-Kalender: Nummer, Name und Farbe der HIW-Unterkategorie (null = keine) */
+  hiwKategorie: number | null;
+  hiwKategorieName: string | null;
+  hiwKategorieFarbe: string | null;
 }
 
 declare module "fastify" {
@@ -27,7 +31,7 @@ declare module "fastify" {
   }
 }
 
-export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime"`;
+export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
 
 const SESSION_DAYS = 90;
 

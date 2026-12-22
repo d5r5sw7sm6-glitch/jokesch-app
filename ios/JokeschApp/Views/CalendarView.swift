@@ -599,6 +599,16 @@ struct EventFormView: View {
     @State private var saving = false
     @State private var customer: HiwCustomer?
     @State private var pickingCustomer = false
+    @Environment(APIClient.self) private var api
+    @Environment(AuthStore.self) private var auth
+    /// Farbe in HIW (Unterkategorie); bei neuen Terminen vorgewählt: die des Benutzers
+    @State private var hiwCat: HiwCategory?
+    @State private var hiwCatTouched = false
+    @State private var categories: [HiwCategory] = []
+    @State private var categoriesError: String?
+
+    /// Farbe wählbar bei neuen Terminen und bei Terminen, die nicht aus HIW kommen
+    private var canChooseColor: Bool { event == nil || event?.originLabel != "HIW" }
 
     init(event: CalendarEvent?, defaultStart: Date? = nil, onSave: @escaping (EventInput) async throws -> Void) {
         self.event = event
@@ -609,6 +619,13 @@ struct EventFormView: View {
         }
         if let e = event {
             _title = State(initialValue: e.title)
+            if let nr = e.hiwKategorie {
+                // „[Name] “ zeigt das Formular als Farbe, nicht im Titel; der Server setzt es beim Sichern wieder davor
+                _title = State(initialValue: HiwCategory.stripPrefix(e.title))
+                let name = e.title.range(of: #"^\s*\[([^\]]*)\]"#, options: .regularExpression)
+                    .map { String(e.title[$0]).trimmingCharacters(in: CharacterSet(charactersIn: " []")) } ?? "Nr. \(nr)"
+                _hiwCat = State(initialValue: HiwCategory(nr: nr, name: name, color: nil))
+            }
             _location = State(initialValue: e.location ?? "")
             _notes = State(initialValue: e.description ?? "")
             _allDay = State(initialValue: e.allDay)
@@ -656,6 +673,37 @@ struct EventFormView: View {
                     TextField("Ort", text: $location)
                 }
                 .listRowBackground(Color.jkSurface)
+                if canChooseColor {
+                    Section {
+                        NavigationLink {
+                            HiwCategoryPickerPage(categories: categories, selected: hiwCat?.nr) { picked in
+                                hiwCat = picked
+                                hiwCatTouched = true
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text("Farbe")
+                                Spacer()
+                                if let hiwCat {
+                                    HiwColorDot(color: hiwCat.color ?? categories.first { $0.nr == hiwCat.nr }?.color)
+                                    Text(hiwCat.name).foregroundStyle(Color.jkMuted)
+                                } else {
+                                    Text("Keine").foregroundStyle(Color.jkMuted)
+                                }
+                            }
+                        }
+                        .disabled(categories.isEmpty)
+                    } header: {
+                        Text("HIW-Kalender")
+                    } footer: {
+                        if let categoriesError, categories.isEmpty {
+                            Text(categoriesError)
+                        } else if event == nil, hiwCat != nil, !hiwCatTouched {
+                            Text("Deine Farbe ist vorgewählt. Der Termin erscheint in HIW in dieser Farbe.")
+                        }
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
                 Section {
                     Toggle("Ganztägig", isOn: $allDay)
                     DatePicker("Beginn", selection: $start, displayedComponents: allDay ? .date : [.date, .hourAndMinute])
@@ -679,6 +727,7 @@ struct EventFormView: View {
             .sheet(isPresented: $pickingCustomer) {
                 HiwCustomerPicker { picked in choose(picked) }
             }
+            .task { await loadCategories() }
             .onChange(of: start) { old, new in
                 // Ende mitschieben, damit die Dauer gleich bleibt
                 end = end.addingTimeInterval(new.timeIntervalSince(old))
@@ -689,10 +738,15 @@ struct EventFormView: View {
                     Button("Sichern") {
                         let trimmedLocation = location.trimmingCharacters(in: .whitespaces)
                         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let input = EventInput(title: title.trimmingCharacters(in: .whitespaces), start: start, end: end,
+                        var input = EventInput(title: title.trimmingCharacters(in: .whitespaces), start: start, end: end,
                                                allDay: allDay,
                                                location: trimmedLocation.isEmpty ? nil : trimmedLocation,
                                                description: trimmedNotes.isEmpty ? nil : trimmedNotes)
+                        if canChooseColor {
+                            // Neu und nicht geändert: weglassen, dann nimmt der Server die aktuelle Farbe des Benutzers.
+                            // Ändern: mitschicken, damit „[Name]“ vor dem Titel erhalten bleibt.
+                            if hiwCatTouched || event?.hiwKategorie != nil { input.hiwKategorie = .some(hiwCat?.nr) }
+                        }
                         saving = true
                         Task {
                             do { try await onSave(input); dismiss() } catch { self.error = error.localizedDescription }
@@ -707,6 +761,20 @@ struct EventFormView: View {
 }
 
 extension EventFormView {
+    fileprivate func loadCategories() async {
+        guard canChooseColor else { return }
+        if event == nil, !hiwCatTouched, hiwCat == nil { hiwCat = auth.user?.hiwCategory }
+        do {
+            categories = try await api.hiwCategories()
+            // Farbe nachtragen, wenn sie nur aus dem Titel bekannt war
+            if let nr = hiwCat?.nr, let full = categories.first(where: { $0.nr == nr }) { hiwCat = full }
+        } catch {
+            categoriesError = event == nil
+                ? "Farben aus HIW gerade nicht abrufbar. Der Termin bekommt deine eingestellte Farbe."
+                : "Farben aus HIW gerade nicht abrufbar. Die Farbe bleibt, wie sie ist."
+        }
+    }
+
     /// Kunde übernehmen: Adresse ins Ortsfeld, Nummer/Name/Telefon oben in die Notiz (ersetzt einen vorher gewählten Kunden)
     fileprivate func choose(_ picked: HiwCustomer) {
         var body = notes
@@ -794,5 +862,22 @@ struct HiwCustomerPicker: View {
             results = []
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// Farbauswahl im Terminformular; schließt nach dem Antippen
+private struct HiwCategoryPickerPage: View {
+    let categories: [HiwCategory]
+    let selected: Int?
+    let onPick: (HiwCategory?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HiwCategoryList(categories: categories, selected: selected, noneLabel: "Keine (Standard in HIW)") { c in
+            onPick(c)
+            dismiss()
+        }
+        .navigationTitle("Farbe in HIW")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

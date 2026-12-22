@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { CalendarEvent, CalendarProvider } from "../calendar.js";
+import { stripPrefix, type CalendarEvent, type CalendarProvider } from "../calendar.js";
+import type { HiwCategory, HiwCategoryCache } from "../hiw.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -16,6 +17,8 @@ const fields = {
   allDay: z.boolean().optional(),
   location: z.string().trim().max(500).nullish(),
   description: z.string().max(8000).nullish(),
+  /** HIW-Unterkategorie (Farbe in HIW); null = keine. Fehlt beim Anlegen: die des Benutzers. */
+  hiwKategorie: z.number().int().positive().nullable().optional(),
 };
 
 const endAfterStart = (b: { start?: string; end?: string; allDay?: boolean }) =>
@@ -45,7 +48,17 @@ function mayEdit(req: FastifyRequest, e: CalendarEvent) {
   return e.createdById === req.user.id;
 }
 
-export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider | null) {
+/** Unterkategorie zur Nummer: die eigene ohne Abfrage, sonst aus HIW (zwischengespeichert) */
+async function category(req: FastifyRequest, nr: number | null, categories: HiwCategoryCache): Promise<HiwCategory | null> {
+  if (nr === null) return null;
+  const u = req.user;
+  if (u.hiwKategorie === nr && u.hiwKategorieName) return { nr, name: u.hiwKategorieName, color: u.hiwKategorieFarbe };
+  const found = await categories.find(nr);
+  if (!found) throw Object.assign(new Error("Diese HIW-Farbe gibt es nicht (mehr)"), { statusCode: 400 });
+  return found;
+}
+
+export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider | null, categories: HiwCategoryCache) {
   // Wird in einem eigenen Plugin-Bereich registriert, der Hook gilt also nur für die Kalender-Routen
   app.addHook("preHandler", async (_req, reply) => {
     if (!calendar) {
@@ -65,8 +78,14 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
   });
 
   app.post("/calendar/events", async (req, reply) => {
-    const b = createBody.parse(req.body);
-    const e = await cal().create(b, { id: req.user.id, name: req.user.displayName });
+    const { hiwKategorie, ...b } = createBody.parse(req.body);
+    // Ohne Angabe bekommt der Termin automatisch die Farbe des Benutzers
+    const nr = hiwKategorie === undefined ? req.user.hiwKategorie : hiwKategorie;
+    const cat = await category(req, nr, categories);
+    const e = await cal().create(
+      { ...b, ...(cat || hiwKategorie === null ? { hiwKategorie: cat } : {}) },
+      { id: req.user.id, name: req.user.displayName },
+    );
     return reply.code(201).send({ ...e, editable: true });
   });
 
@@ -76,8 +95,17 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const existing = await cal().get(id);
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht ändern" });
+    const { hiwKategorie, ...rest } = b;
+    let change = {};
+    if (existing.origin === "hiw" && hiwKategorie !== undefined && hiwKategorie !== existing.hiwKategorie) {
+      return reply.code(400).send({ error: "Die Farbe von Terminen aus HIW bitte in HIW ändern" });
+    }
+    if (hiwKategorie !== undefined && existing.origin !== "hiw") {
+      // Präfix „[Name]“ passend zur neuen Farbe: braucht den Titel, notfalls den bisherigen
+      change = { hiwKategorie: await category(req, hiwKategorie, categories), title: rest.title ?? stripPrefix(existing.title) };
+    }
     // Ganztägig bleibt ganztägig, solange nichts anderes geschickt wird
-    const e = await cal().update(id, { ...b, allDay: b.allDay ?? existing.allDay });
+    const e = await cal().update(id, { ...rest, ...change, allDay: b.allDay ?? existing.allDay });
     return { ...e, editable: true };
   });
 
