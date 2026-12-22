@@ -772,8 +772,7 @@ struct EventFormView: View {
                     .disabled(!valid || saving)
                 }
             }
-            .confirmationDialog("\(hiwCat?.name ?? "Der Mitarbeiter") ist um diese Zeit schon belegt", isPresented: $confirmDouble,
-                                titleVisibility: .visible) {
+            .alert("\(hiwCat?.name ?? "Der Mitarbeiter") ist um diese Zeit schon belegt", isPresented: $confirmDouble) {
                 Button("Trotzdem eintragen") { save() }
                 if let free = freeSlot {
                     Button("Freie Zeit übernehmen (\(freeLabel(free)))") { applyFree(free) }
@@ -809,7 +808,8 @@ struct EventFormView: View {
 extension EventFormView {
     /// Überschneidungen beim gewählten Mitarbeiter (nur wenn die Zeit neu ist oder geändert wurde)
     fileprivate var conflicts: [CalendarEvent] {
-        guard let person = hiwCat, valid else { return [] }
+        let timesOK = allDay ? Calendar.jk.startOfDay(for: end) >= Calendar.jk.startOfDay(for: start) : end > start
+        guard let person = hiwCat, timesOK else { return [] }
         if let e = event, e.start == start, e.allDay == allDay, (e.allDay || e.end == end) { return [] }
         let (s, en) = range
         return EventConflicts(events: nearby).conflicts(for: person, start: s, end: en, ignoring: event?.id)
