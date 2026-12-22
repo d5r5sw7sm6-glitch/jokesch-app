@@ -5,6 +5,10 @@ import {
   googleColorId,
   hiwColor,
   HiwCategoryCache,
+  HiwTierCache,
+  TIERS_SQL,
+  toTier,
+  type HiwTier,
   KARTEI_SQL,
   toCustomerDetail,
   toKarteiItem,
@@ -160,5 +164,48 @@ describe("HIW-Kundenseite und Kartei", () => {
     expect((await on.inject({ url: "/hiw/customers/5/kartei" })).json()).toEqual({ items: [], more: false });
     await on.inject({ url: "/hiw/customers/5/kartei?offset=200" });
     expect(offsets).toEqual([0, 200]);
+  });
+});
+
+describe("Kundenstufen", () => {
+  const map = new Map<number, HiwTier>([[1, "gold"], [2, "bronze"]]);
+
+  it("liest nur Nummer und Stufe, nie Beträge", () => {
+    expect([1, 2, 3, 0, 4, null].map(toTier)).toEqual(["bronze", "silber", "gold", null, null, null]);
+    expect(TIERS_SQL).toContain("SELECT kundnr AS KUNDNR, stufe AS STUFE FROM HIW_AI.hiw.kunden_stufe");
+    expect(TIERS_SQL).not.toMatch(/umsatz|summe/i);
+  });
+
+  it("ergänzt die Stufe in Suche, Kundenseite und Liste", async () => {
+    let calls = 0;
+    const app = Fastify();
+    hiwRoutes(app, {
+      search: async () => [1, 7].map((KUNDNR) => toCustomer({ KUNDNR, NAME: "Muster" })),
+      customer: async (KUNDNR) => toCustomerDetail({ KUNDNR, NAME: "Muster" }),
+      tiers: async () => (calls++, map),
+    });
+    expect((await app.inject({ url: "/hiw/customers?q=Muster" })).json().map((c: { stufe: string }) => c.stufe)).toEqual(["gold", null]);
+    expect((await app.inject({ url: "/hiw/customers/2" })).json()).toMatchObject({ kundnr: 2, stufe: "bronze" });
+    expect((await app.inject({ url: "/hiw/customers/stufen?nr=2,9" })).json()).toEqual([{ kundnr: 2, stufe: "bronze" }, { kundnr: 9, stufe: null }]);
+    expect(calls).toBe(1);
+  });
+
+  it("lässt Kunden ohne Stufe durch, wenn die Tabelle fehlt oder HIW hängt", async () => {
+    const errors: string[] = [];
+    const broken = new HiwTierCache({ search: async () => [], tiers: async () => { throw new Error("fehlt"); } }, (m) => errors.push(m));
+    expect(await broken.add([{ kundnr: 1 }])).toEqual([{ kundnr: 1, stufe: null }]);
+    await broken.add([{ kundnr: 1 }]);
+    expect(errors).toHaveLength(1);
+    const slow = new HiwTierCache({ search: async () => [], tiers: () => new Promise(() => {}) }, () => {}, 1000, 20);
+    expect(await slow.add([{ kundnr: 1 }])).toEqual([{ kundnr: 1, stufe: null }]);
+    expect(await new HiwTierCache(null).add([{ kundnr: 1 }])).toEqual([{ kundnr: 1, stufe: null }]);
+  });
+
+  it("behält nach einem Fehler den letzten Stand", async () => {
+    let ok = true;
+    const cache = new HiwTierCache({ search: async () => [], tiers: async () => { if (!ok) throw new Error("weg"); return map; } }, () => {}, 0);
+    await cache.add([{ kundnr: 1 }]);
+    ok = false;
+    expect(await cache.add([{ kundnr: 1 }])).toEqual([{ kundnr: 1, stufe: "gold" }]);
   });
 });

@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// Beispieldaten für den Demo-Modus. Alles bleibt im Speicher und verschwindet beim Beenden der App.
 @MainActor
@@ -7,7 +7,8 @@ final class DemoStore {
 
     var me: AppUser { users.first { $0.id == Self.demoUser.id } ?? Self.demoUser }
     private static let demoUser = AppUser(id: "u-me", username: "demo", displayName: "Du (Demo)",
-                     email: "demo@jokesch.de", role: .admin, active: true)
+                     email: "demo@jokesch.de", role: .admin, active: true,
+                     hiwKategorie: 3, hiwKategorieName: "Service", hiwKategorieFarbe: "#FF8040")
 
     var users: [AppUser]
     var customers: [Customer]
@@ -97,7 +98,7 @@ final class DemoStore {
             CalendarEvent(id: "e2", title: "[Max Keller] Beamer kalibrieren", start: at(2, 10), end: at(2, 13), location: "Villa B",
                           description: "Kunde: Familie Beispiel, Musterallee 12, 40212 Düsseldorf, Tel. 0211/5550123",
                           projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
-            CalendarEvent(id: "e3", title: "Beratung Showroom", start: at(0, 15), end: at(0, 16), location: "Showroom Oberkassel",
+            CalendarEvent(id: "e3", title: "[Service] Beratung Showroom", start: at(0, 15), end: at(0, 16), location: "Showroom Oberkassel",
                           projectName: nil, attendees: ["Du (Demo)"]),
             CalendarEvent(id: "e4", title: "[Tim Becker] Screens montieren", start: at(3, 8), end: at(3, 11), location: "Praxis am Rhein",
                           projectName: "Digital Signage Wartezimmer", attendees: ["Sara Yilmaz", "Tim Becker"]),
@@ -105,13 +106,14 @@ final class DemoStore {
                           projectName: nil, attendees: ["Alle"]),
             CalendarEvent(id: "e6", title: "[Max Keller] Kabel einziehen", start: at(0, 8), end: at(0, 12), location: "Villa B",
                           projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
+            CalendarEvent(id: "e8", title: "[Service] Verstärker tauschen", start: at(1, 13), end: at(1, 15), location: "Haus K"),
             CalendarEvent(id: "e7", title: "[Sara Yilmaz] Urlaub", start: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!,
                           end: cal.date(byAdding: .day, value: 3, to: cal.startOfDay(for: now))!, allDay: true),
         ]
         // Beispiele für Termine, die aus HIW kommen
         for id in ["e2", "e4", "e6"] { if let i = events.firstIndex(where: { $0.id == id }) { events[i].origin = "hiw" } }
         // Beispielfarben wie aus HIW
-        for (id, color) in [("e2", "#FF8040"), ("e4", "#0080FF"), ("e6", "#FF00FF"), ("e7", "#00C060")] {
+        for (id, color) in [("e2", "#C0C000"), ("e3", "#FF8040"), ("e8", "#FF8040"), ("e4", "#0080FF"), ("e6", "#FF00FF"), ("e7", "#00C060")] {
             if let i = events.firstIndex(where: { $0.id == id }) { events[i].color = color }
         }
         refreshChatPreviews()
@@ -150,9 +152,33 @@ final class DemoStore {
             demoFiles[key(projectId, "")] = ["Fotos", "Dokumente", "Pläne", "Kunde"].map {
                 ProjectFile(name: $0, path: $0, isFolder: true, size: 0, modifiedAt: now())
             }
+            addSampleFiles(projectId)
         }
         return demoFiles[key(projectId, path), default: []]
             .sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }
+    }
+
+    /// Erfundene Fotos und PDFs, damit die Vorschaubilder in den Ordnern zu sehen sind
+    private func addSampleFiles(_ projectId: String) {
+        for (i, s) in [("sofa.fill", UIColor.systemTeal), ("tv.fill", .systemIndigo), ("hifispeaker.fill", .systemOrange)].enumerated() {
+            let size = CGSize(width: 1200, height: 900)
+            let data = UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.8) { ctx in
+                s.1.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                UIImage(systemName: s.0)?.withTintColor(.white).draw(in: CGRect(x: 350, y: 250, width: 500, height: 400))
+            }
+            _ = saveFile(projectId, "Fotos/Foto 2026-12-1\(i) 09.3\(i).12.jpg", data)
+        }
+        for (path, title) in [("Dokumente/Angebot Beispiel.pdf", "Angebot"), ("Pläne/Grundriss Beispiel.pdf", "Grundriss EG")] {
+            let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+            let data = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+                ctx.beginPage()
+                (title as NSString).draw(at: CGPoint(x: 50, y: 50), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 60)])
+                UIColor.darkGray.setStroke()
+                for y in stride(from: 160.0, to: 700.0, by: 60.0) { UIBezierPath(rect: CGRect(x: 50, y: y, width: 480, height: 36)).stroke() }
+            }
+            _ = saveFile(projectId, path, data)
+        }
     }
 
     func saveFile(_ projectId: String, _ path: String, _ data: Data) -> ProjectFile {
@@ -441,11 +467,13 @@ final class DemoStore {
 
     let demoHiwCustomers = [
         HiwCustomer(kundnr: 10234, name: "Familie Beispiel", strasse: "Musterallee 12", plz: "40212", ort: "Düsseldorf",
-                    telefon: "0211 5550123"),
+                    telefon: "0211 5550123", stufe: .silber),
         HiwCustomer(kundnr: 10871, name: "Erika Mustermann", strasse: "Am Beispielweg 3", plz: "40489", ort: "Düsseldorf",
-                    mobil: "0170 5550199", email: "erika@example.com"),
+                    mobil: "0170 5550199", email: "erika@example.com", stufe: .bronze),
         HiwCustomer(kundnr: 11502, name: "Max Muster", firma: "Musterbau GmbH", strasse: "Industriestraße 40", plz: "41460",
-                    ort: "Neuss", telefon: "02131 555010"),
+                    ort: "Neuss", telefon: "02131 555010", stufe: .gold),
+        HiwCustomer(kundnr: 12019, name: "Jonas Muster", strasse: "Kirchplatz 7", plz: "40593", ort: "Düsseldorf",
+                    mobil: "0170 5550144"),
     ]
 
     /// Kundenseite im Demo: Straße und Hausnummer aus der Adresse getrennt
@@ -461,7 +489,7 @@ final class DemoStore {
         let person = parts.count == 2 && parts[0] != "Familie"
         return HiwCustomerDetail(kundnr: c.kundnr, name: person ? parts[1] : c.name, vorname: person ? parts[0] : nil, firma: c.firma,
                                  strasse: street, hausnummer: number, plz: c.plz, ort: c.ort,
-                                 telefon1: c.telefon, telefon2: c.kundnr == 11502 ? "02131 555011" : nil, mobil: c.mobil, email: c.email)
+                                 telefon1: c.telefon, telefon2: c.kundnr == 11502 ? "02131 555011" : nil, mobil: c.mobil, email: c.email, stufe: c.stufe)
     }
 
     /// Erfundene Kartei: Fernseher, Soundbar, Montage …

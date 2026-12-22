@@ -22,6 +22,12 @@ struct EventConflicts {
         return name.compare(person.name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
+    /// Eigener Termin des Benutzers: seine HIW-Farbe, oder ohne Mitarbeiter und selbst in der App angelegt
+    static func isOwn(_ e: CalendarEvent, person: HiwCategory, displayName: String) -> Bool {
+        if belongs(e, to: person) { return true }
+        return e.hiwKategorie == nil && e.boardPerson == nil && e.createdBy == displayName
+    }
+
     /// Zeitraum eines Termins; ganztägige gelten von 0 Uhr des ersten bis 0 Uhr nach dem letzten Tag
     private func span(_ e: CalendarEvent) -> (Date, Date) {
         guard e.allDay else { return (e.start, e.end) }

@@ -276,6 +276,14 @@ struct ProjectFile: Codable, Identifiable, Hashable {
     var isImage: Bool {
         ["jpg", "jpeg", "png", "heic", "gif", "webp"].contains((name as NSString).pathExtension.lowercased())
     }
+    var isVideo: Bool { ["mp4", "mov", "m4v"].contains((name as NSString).pathExtension.lowercased()) }
+    /// Dateiarten, aus denen das iPhone ein Vorschaubild machen kann
+    var hasThumbnail: Bool {
+        guard !isFolder else { return false }
+        return isImage || isVideo
+            || ["dng", "tif", "tiff", "avif", "bmp", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                "pages", "numbers", "key", "rtf", "txt", "csv"].contains((name as NSString).pathExtension.lowercased())
+    }
     var icon: String {
         if isFolder { return "folder.fill" }
         if isImage { return "photo" }
@@ -568,6 +576,25 @@ struct ProjectPhoto: Identifiable, Hashable {
     let createdAt: Date
 }
 
+/// Kundenstufe nach dem Umsatz in HIW (letzte 10 Jahre). Die App kennt nur die Stufe, keine Beträge.
+enum HiwTier: String, Codable, Hashable {
+    case bronze, silber, gold
+
+    var title: String {
+        switch self {
+        case .bronze: "Bronzekunde"
+        case .silber: "Silberkunde"
+        case .gold: "Goldkunde"
+        }
+    }
+}
+
+/// Antwort auf die Frage nach Stufen bekannter Kunden
+struct HiwCustomerTier: Decodable {
+    let kundnr: Int
+    var stufe: HiwTier?
+}
+
 /// Kunde aus HIW (Suche, Auswahl beim Termin; die App ändert in HIW nichts)
 struct HiwCustomer: Identifiable, Hashable, Codable {
     let kundnr: Int
@@ -579,6 +606,7 @@ struct HiwCustomer: Identifiable, Hashable, Codable {
     var telefon: String?
     var mobil: String?
     var email: String?
+    var stufe: HiwTier?
 
     var id: Int { kundnr }
 
@@ -613,6 +641,7 @@ struct HiwCustomerDetail: Hashable, Codable {
     var telefon2: String?
     var mobil: String?
     var email: String?
+    var stufe: HiwTier?
 
     /// „Vorname Name“, sonst Firma
     var displayName: String {
@@ -636,7 +665,7 @@ struct HiwCustomerDetail: Hashable, Codable {
     /// Für den neuen Termin (Ortsfeld und Notiz)
     var asCustomer: HiwCustomer {
         HiwCustomer(kundnr: kundnr, name: displayName, firma: firmaZusatz, strasse: streetLine, plz: plz, ort: ort,
-                    telefon: telefon1 ?? telefon2, mobil: mobil, email: email)
+                    telefon: telefon1 ?? telefon2, mobil: mobil, email: email, stufe: stufe)
     }
 }
 

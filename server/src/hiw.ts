@@ -14,6 +14,9 @@ export interface HiwCustomer {
   email: string | null;
 }
 
+/** Kundenstufe nach dem Umsatz der letzten 10 Jahre; null = keine Stufe. Beträge bekommt die App nie. */
+export type HiwTier = "gold" | "silber" | "bronze";
+
 /** Eine Unterkategorie aus dem HIW-Kalender; daran hängt in HIW die Farbe eines Termins. */
 export interface HiwCategory {
   nr: number;
@@ -66,6 +69,8 @@ export interface HiwCustomerProvider {
   customer?(kundnr: number): Promise<HiwCustomerDetail | null>;
   /** Kartei des Kunden, neueste zuerst, KARTEI_PAGE Positionen ab offset */
   kartei?(kundnr: number, offset: number): Promise<HiwKarteiPage>;
+  /** Alle Kunden mit Stufe (wenige hundert) */
+  tiers?(): Promise<Map<number, HiwTier>>;
 }
 
 export class HiwError extends Error {
@@ -239,6 +244,14 @@ export function toCategory(row: Record<string, unknown>): HiwCategory | null {
   return { nr, name, color: hiwColor(row.FARBE) };
 }
 
+/** Nächtlich gefüllte Tabelle auf dem HIW-Server, enthält nur Kunden mit Stufe (siehe docs/hiw.md) */
+export const TIERS_SQL = `SET LOCK_TIMEOUT 3000;
+SELECT kundnr AS KUNDNR, stufe AS STUFE FROM HIW_AI.hiw.kunden_stufe WITH (READCOMMITTED);`;
+
+export function toTier(v: unknown): HiwTier | null {
+  return ({ 1: "bronze", 2: "silber", 3: "gold" } as const)[Number(v) as 1 | 2 | 3] ?? null;
+}
+
 export interface HiwSqlOptions {
   host: string;
   port: number;
@@ -326,6 +339,12 @@ export class HiwSqlCustomers implements HiwCustomerProvider {
   async kartei(kundnr: number, offset: number): Promise<HiwKarteiPage> {
     const rows = await this.query(KARTEI_SQL, { nr: kundnr, off: offset }, toKarteiItem, "Die Kartei ist gerade nicht aus HIW abrufbar.");
     return { items: rows.slice(0, KARTEI_PAGE), more: rows.length > KARTEI_PAGE };
+  }
+
+  /** Kundenstufen (nur lesen) */
+  async tiers(): Promise<Map<number, HiwTier>> {
+    const rows = await this.query(TIERS_SQL, {}, (r) => [Number(r.KUNDNR), toTier(r.STUFE)] as const, "Die Kundenstufen sind gerade nicht abrufbar.");
+    return new Map(rows.filter((r): r is [number, HiwTier] => r[1] !== null));
   }
 
   /** Eine Abfrage mit ganzzahligen Parametern; jede Zeile wird mit map umgewandelt */
@@ -446,5 +465,39 @@ export class HiwCategoryCache {
 
   async find(nr: number) {
     return (await this.list()).find((c) => c.nr === nr) ?? null;
+  }
+}
+
+/**
+ * Hält die Kundenstufen vor (sie ändern sich nur nachts). Sie sind Beiwerk: Fehlt die Tabelle oder antwortet HIW
+ * nicht, bleiben Suche und Kundenseite ohne Stufe benutzbar, und es gilt der letzte bekannte Stand.
+ */
+export class HiwTierCache {
+  private map = new Map<number, HiwTier>();
+  private until = 0;
+  private loading: Promise<void> | null = null;
+
+  constructor(
+    private provider: HiwCustomerProvider | null,
+    private onError: (message: string) => void = () => {},
+    private ttlMs = 10 * 60 * 1000,
+    private maxWaitMs = 1500,
+  ) {}
+
+  private refresh() {
+    this.loading ??= this.provider!.tiers!()
+      .then((m) => { this.map = m; }, (e: Error) => this.onError(`Kundenstufen nicht lesbar: ${e.message}`))
+      .finally(() => { this.until = Date.now() + this.ttlMs; this.loading = null; });
+    return this.loading;
+  }
+
+  /** Stufe zu jedem Kunden ergänzen; wartet höchstens kurz auf HIW */
+  async add<T extends { kundnr: number }>(customers: T[]): Promise<(T & { stufe: HiwTier | null })[]> {
+    if (this.provider?.tiers && customers.length > 0 && this.until <= Date.now()) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([this.refresh(), new Promise<void>((r) => { timer = setTimeout(r, this.maxWaitMs); })]);
+      clearTimeout(timer);
+    }
+    return customers.map((c) => ({ ...c, stufe: this.map.get(c.kundnr) ?? null }));
   }
 }

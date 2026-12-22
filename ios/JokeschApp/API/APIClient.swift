@@ -232,6 +232,13 @@ final class APIClient {
         return try await send("GET", "hiw/customers", query: ["q": query])
     }
 
+    /// Aktuelle Stufen für schon bekannte Kunden („Zuletzt angesehen“)
+    func hiwTiers(_ kundnr: [Int]) async throws -> [HiwCustomerTier] {
+        guard !kundnr.isEmpty else { return [] }
+        if let demo { return kundnr.map { nr in HiwCustomerTier(kundnr: nr, stufe: demo.demoHiwCustomers.first { $0.kundnr == nr }?.stufe) } }
+        return try await send("GET", "hiw/customers/stufen", query: ["nr": kundnr.map(String.init).joined(separator: ",")])
+    }
+
     /// Kunde mit allen Kontaktfeldern aus HIW (nur lesen)
     func hiwCustomer(_ kundnr: Int) async throws -> HiwCustomerDetail {
         if let demo { return try demo.hiwCustomer(kundnr) }

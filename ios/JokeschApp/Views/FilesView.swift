@@ -33,9 +33,9 @@ struct FilesView: View {
             ForEach(files) { f in
                 Group {
                     if f.isFolder {
-                        NavigationLink { FilesView(project: project, path: f.path) } label: { FileRow(file: f) }
+                        NavigationLink { FilesView(project: project, path: f.path) } label: { row(f) }
                     } else {
-                        Button { Task { await open(f) } } label: { FileRow(file: f) }
+                        Button { Task { await open(f) } } label: { row(f) }
                             .buttonStyle(.plain)
                     }
                 }
@@ -43,6 +43,7 @@ struct FilesView: View {
                 .swipeActions {
                     if canDelete {
                         Button("Löschen", role: .destructive) { deleting = f }
+                            .tint(.red)
                     }
                 }
             }
@@ -92,6 +93,11 @@ struct FilesView: View {
         }
         .task { if !loaded { await load() } }
         .refreshable { await load() }
+    }
+
+    private func row(_ f: ProjectFile) -> some View {
+        // Ordner stehen nur dann eingerückt, wenn daneben Dateien mit Vorschaubild liegen
+        FileRow(file: f, projectId: project.id, wide: files.contains { !$0.isFolder })
     }
 
     private func load() async {
@@ -177,16 +183,18 @@ struct FilesView: View {
     }
 }
 
+/// Datei oder Ordner in der Liste; vorne ein Vorschaubild, wenn es eins gibt, sonst das Symbol
 struct FileRow: View {
     let file: ProjectFile
+    let projectId: String
+    /// Platz für Vorschaubilder lassen (Liste mit Dateien), sonst kleine Symbole (nur Ordner)
+    var wide = true
+    @Environment(APIClient.self) private var api
+    @State private var thumbnail: UIImage?
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: file.icon)
-                .font(.system(size: 18))
-                .foregroundStyle(Color.jkBlue)
-                .frame(width: 36, height: 36)
-                .background(Color.jkBlue.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            leading.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(JKFont.medium(15)).foregroundStyle(Color.jkText).lineLimit(2)
                 if !file.isFolder {
@@ -200,5 +208,37 @@ struct FileRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+        .task(id: FileThumbnails.key(file, in: projectId)) {
+            guard file.hasThumbnail else { return }
+            let image = await FileThumbnails.shared.image(for: file, in: projectId, api: api)
+            if !Task.isCancelled { thumbnail = image }
+        }
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if let image = thumbnail ?? FileThumbnails.shared.cached(file, in: projectId) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                // Dokumente von oben zeigen (Briefkopf, Überschrift), Fotos aus der Mitte
+                .frame(width: 60, height: 60, alignment: file.isImage || file.isVideo ? .center : .top)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.jkLine))
+                .overlay {
+                    if file.isVideo {
+                        Image(systemName: "play.circle.fill").font(.system(size: 22))
+                            .foregroundStyle(.white).shadow(radius: 3)
+                    }
+                }
+        } else {
+            let side: CGFloat = file.isFolder || !wide ? 36 : 60
+            Image(systemName: file.icon)
+                .font(.system(size: side > 40 ? 24 : 18))
+                .foregroundStyle(Color.jkBlue)
+                .frame(width: side, height: side)
+                .background(Color.jkBlue.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                .frame(width: wide ? 60 : 36)
+        }
     }
 }

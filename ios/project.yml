@@ -51,3 +51,15 @@ targets:
         NSMicrophoneUsageDescription: Damit du Überstunden einsprechen kannst.
         NSSpeechRecognitionUsageDescription: Damit aus deiner Sprache ein Überstunden-Eintrag wird.
         NSLocationWhenInUseUsageDescription: Damit du deinen Standort im Chat teilen kannst.
+    scheme:
+      testTargets: [JokeschUITests]
+  JokeschUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [JokeschUITests]
+    dependencies:
+      - target: JokeschApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.jokesch.app.uitests
+        GENERATE_INFOPLIST_FILE: YES

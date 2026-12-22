@@ -14,6 +14,8 @@ struct CustomersView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section { searchField }
+                    .listRowBackground(Color.jkSurface)
                 if trimmed.count < 2 {
                     if !recent.isEmpty {
                         Section {
@@ -63,15 +65,39 @@ struct CustomersView: View {
             .jkScreen()
             .navigationTitle("Kunden")
             .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, Straße, Ort oder Telefon")
-            .autocorrectionDisabled()
+            .scrollDismissesKeyboard(.immediately)
             .navigationDestination(for: HiwCustomer.self) { c in
                 CustomerDetailView(customer: c) { recent = RecentCustomers.load() }
             }
             .jkLogoToolbar()
             .task(id: query) { await search() }
             .onAppear { recent = RecentCustomers.load() }
+            .task { await refreshTiers() }
         }
+    }
+
+    /// Eigenes Suchfeld in der Liste: Mit `.searchable` war beim ersten Öffnen entweder das Feld verborgen oder der Titel klein
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.jkMuted)
+            TextField("Name, Straße, Ort oder Telefon", text: $query)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.jkMuted) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Suche löschen")
+            }
+        }
+    }
+
+    /// Stufen der gemerkten Kunden auffrischen (ohne Verbindung bleiben die gespeicherten)
+    private func refreshTiers() async {
+        let list = RecentCustomers.load()
+        guard let tiers = try? await api.hiwTiers(list.map(\.kundnr)) else { return }
+        RecentCustomers.update(tiers)
+        recent = RecentCustomers.load()
     }
 
     private func search() async {
@@ -102,11 +128,7 @@ struct CustomerRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(initials)
-                .font(JKFont.semibold(14))
-                .foregroundStyle(Color.jkBlue)
-                .frame(width: 40, height: 40)
-                .background(Color.jkBlue.opacity(0.15), in: Circle())
+            CustomerAvatar(name: customer.name, tier: customer.stufe)
             VStack(alignment: .leading, spacing: 2) {
                 Text(customer.name).font(JKFont.medium(16)).foregroundStyle(Color.jkText)
                 if let firma = customer.firma { Text(firma).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
@@ -117,9 +139,56 @@ struct CustomerRow: View {
         }
         .padding(.vertical, 2)
     }
+}
+
+/// Rundes Kürzel vor dem Kunden: golden, silbern oder bronzen je nach Stufe, sonst mit blauem Ring
+struct CustomerAvatar: View {
+    let name: String
+    let tier: HiwTier?
+    var size: CGFloat = 42
+
+    var body: some View {
+        Text(initials)
+            // feste Größe, damit das Kürzel auch bei großer Schrift in den Kreis passt
+            .font(.custom("Poppins-SemiBold", fixedSize: size * 0.35))
+            .foregroundStyle(ink)
+            .frame(width: size, height: size)
+            .background(fill, in: Circle())
+            .overlay(Circle().strokeBorder(ring, lineWidth: 2))
+            .accessibilityLabel(tier?.title ?? "")
+            .accessibilityHidden(tier == nil)
+    }
+
+    // Die Metallfarben sind hell und dunkel gleich, die Schrift darauf ist immer dunkel
+    private var ink: Color {
+        switch tier {
+        case .gold: Color(hex: 0x3D2A00)
+        case .silber: Color(hex: 0x20262C)
+        case .bronze: Color(hex: 0x2B1300)
+        case nil: .jkBlue
+        }
+    }
+    private var ring: Color {
+        switch tier {
+        case .gold: Color(hex: 0xA87708)
+        case .silber: Color(hex: 0x7C858F)
+        case .bronze: Color(hex: 0x8A4D1E)
+        case nil: .jkBlue
+        }
+    }
+    private var fill: LinearGradient {
+        let colors: [Color] = switch tier {
+        case .gold: [0xFBE79A, 0xE2B530, 0xC8941A, 0xF0CF62].map { Color(hex: $0) }
+        case .silber: [0xFAFBFC, 0xC6CCD3, 0xA9B1BA, 0xE3E7EB].map { Color(hex: $0) }
+        case .bronze: [0xF2C59C, 0xCF8D56, 0xBB7740, 0xE3AA79].map { Color(hex: $0) }
+        case nil: Array(repeating: Color.jkBlue.opacity(0.14), count: 4)
+        }
+        return LinearGradient(stops: zip(colors, [0, 0.45, 0.7, 1]).map { Gradient.Stop(color: $0, location: $1) },
+                              startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     private var initials: String {
-        let words = customer.name.split(separator: " ").filter { $0.first?.isLetter == true && $0 != "Familie" }
+        let words = name.split(separator: " ").filter { $0.first?.isLetter == true && $0 != "Familie" }
         let letters = words.count >= 2 ? [words.first!, words.last!].compactMap(\.first) : words.first.map { Array($0.prefix(2)) } ?? []
         return String(letters).uppercased()
     }
@@ -135,7 +204,20 @@ enum RecentCustomers {
     }
 
     static func add(_ c: HiwCustomer) {
-        let list = [c] + load().filter { $0.kundnr != c.kundnr }
+        save([c] + load().filter { $0.kundnr != c.kundnr })
+    }
+
+    /// Stufen übernehmen, Reihenfolge bleibt
+    static func update(_ tiers: [HiwCustomerTier]) {
+        save(load().map { c in
+            guard let t = tiers.first(where: { $0.kundnr == c.kundnr }) else { return c }
+            var c = c
+            c.stufe = t.stufe
+            return c
+        })
+    }
+
+    private static func save(_ list: [HiwCustomer]) {
         if let data = try? JSONEncoder().encode(Array(list.prefix(8))) { UserDefaults.standard.set(data, forKey: key) }
     }
 }
@@ -165,7 +247,7 @@ struct CustomerDetailView: View {
     private var contact: HiwCustomerDetail {
         detail ?? HiwCustomerDetail(kundnr: customer.kundnr, name: customer.name, firma: customer.firma, strasse: customer.strasse,
                                     plz: customer.plz, ort: customer.ort, telefon1: customer.telefon, mobil: customer.mobil,
-                                    email: customer.email)
+                                    email: customer.email, stufe: customer.stufe)
     }
 
     private var filtered: [HiwKarteiItem] {
@@ -195,11 +277,22 @@ struct CustomerDetailView: View {
     var body: some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(spacing: 4) {
+                    CustomerAvatar(name: contact.displayName, tier: contact.stufe, size: 88)
+                        .accessibilityHidden(true)
+                        .padding(.bottom, 6)
                     Text(contact.displayName).font(JKFont.heavy(26)).foregroundStyle(Color.jkText)
                     if let firma = contact.firmaZusatz { Text(firma).font(JKFont.medium(16)).foregroundStyle(Color.jkText) }
                     Text("Kunden-Nr. \(String(contact.kundnr)) · aus HIW").font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
+                    if let tier = contact.stufe {
+                        Text(tier.title).font(JKFont.semibold(14)).foregroundStyle(Color.jkText)
+                            .padding(.horizontal, 14).padding(.vertical, 4)
+                            .background(Color.jkSurface2, in: Capsule())
+                            .padding(.top, 4)
+                    }
                 }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
@@ -376,8 +469,11 @@ struct CustomerDetailView: View {
         async let d = api.hiwCustomer(customer.kundnr)
         async let k = api.hiwKartei(customer.kundnr)
         do {
-            detail = try await d
+            let fresh = try await d
+            detail = fresh
             detailError = nil
+            RecentCustomers.update([HiwCustomerTier(kundnr: fresh.kundnr, stufe: fresh.stufe)])
+            onSeen()
         } catch {
             if detail == nil { detailError = "Nur die Daten aus der Suche: \(error.localizedDescription)" }
         }
