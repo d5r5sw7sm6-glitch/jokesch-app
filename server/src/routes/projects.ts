@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { managesMembers, managesProjects, requireRight, seesAllProjects, type AppUser } from "../auth.js";
 import { tx, type Db } from "../db.js";
+import type { News } from "../news.js";
 import { hashPassword, newToken } from "../password.js";
 import { StorageError, type Storage } from "../storage.js";
 import { fileRoutes } from "./files.js";
@@ -49,6 +50,7 @@ export interface ProjectRouteOptions {
   folders: string[];
   maxUploadBytes: number;
   publicUrl?: string;
+  news: News;
 }
 
 export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOptions) {
@@ -60,7 +62,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
       [id, user.id],
     );
     return r.rows[0] as
-      | { id: string; name: string; allMembers: boolean; folder: string | null; createdBy: string; memberIds: string[] }
+      | { id: string; name: string; customerName: string; allMembers: boolean; folder: string | null; createdBy: string; memberIds: string[] }
       | undefined;
   }
 
@@ -128,7 +130,9 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
       await insertContacts(c, id, b.contacts);
       return id;
     });
-    return reply.code(201).send(await load(req.user, projectId));
+    const project = await load(req.user, projectId);
+    if (project) opts.news.project(project, project.memberIds, project.allMembers, req.user.id);
+    return reply.code(201).send(project);
   });
 
   const membersBody = z.object({
@@ -149,7 +153,12 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
         [p.id, [...new Set([...b.memberIds, p.createdBy, ...(seesAllProjects(req.user) ? [] : [req.user.id])])]],
       );
     });
-    return load(req.user, p.id);
+    const now = await load(req.user, p.id);
+    // nur wer neu dazugekommen ist
+    if (now) {
+      opts.news.project(now, now.memberIds.filter((id) => !p.memberIds.includes(id) && !p.allMembers), now.allMembers && !p.allMembers, req.user.id);
+    }
+    return now;
   });
 
   /** Beteiligte (Architekt, Handwerker) des Projekts ersetzen. */

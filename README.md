@@ -24,7 +24,8 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Werkstattleiter dürfen anfangs alles wie ein Admin; ein Admin schaltet einzelne Funktionen ab (siehe unten)
 - Mitglieder legen Admins und Werkstattleiter fest
 - Gemeinsamer Google-Kalender (derselbe wie der HIW-Sync): Termine ansehen, anlegen, ändern, löschen, siehe [docs/google-kalender.md](docs/google-kalender.md)
-- Chat (Firmen-Chat und Projekt-Chats, Fotos, Dateien, Reaktionen, Standort) läuft über den Server; Push-Benachrichtigungen folgen
+- Chat (Firmen-Chat und Projekt-Chats, Fotos, Dateien, Reaktionen, Standort) läuft über den Server
+- Neuigkeiten („Nur für dich“ und „Neues für alle“), Zahl am App-Symbol und Mitteilungen: [docs/mitteilungen.md](docs/mitteilungen.md)
 - Überstunden und Freizeit: Stundenkonto, Spracheingabe, Freigabe (App, E-Mail, Browser), Übersicht und Excel, siehe [docs/ueberstunden.md](docs/ueberstunden.md)
 
 ## Server lokal starten
@@ -81,6 +82,7 @@ Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich
 | POST | `/chats/:id/attachments?name=a.jpg` (Rohdaten), danach mit der Nachricht senden | Chat-Mitglieder |
 | GET | `/chats/:id/attachments/:attachmentId` | Chat-Mitglieder |
 | POST | `/chats/:id/messages/:messageId/reactions` (`emoji`, an/aus), `/chats/:id/read` | Chat-Mitglieder |
+| GET / POST | `/news`, `/news/read` (`ids`), `/devices` (`token`, `sandbox`) | jeder für sich |
 | | `/overtime…` | siehe [docs/ueberstunden.md](docs/ueberstunden.md) |
 
 ## App bauen (iPhone und iPad)

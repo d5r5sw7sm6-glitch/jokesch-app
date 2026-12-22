@@ -8,5 +8,6 @@ DerivedData/
 # Google-Dienstkonto-Schlüssel und andere Geheimnisse nie einchecken
 secrets/
 *service_account*.json
+*.p8
 ios/JokeschTeilen/Info.plist
 ios/**/*.entitlements

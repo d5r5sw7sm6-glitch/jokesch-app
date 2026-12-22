@@ -194,6 +194,41 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    // MARK: Neuigkeiten
+
+    private var bell: XCUIElement { app.buttons["Neuigkeiten"].firstMatch }
+
+    /// Läuft auf iPhone und iPad
+    func testNeuigkeiten() {
+        launch()
+        XCTAssertTrue(bell.waitForExistence(timeout: 10), "Glocke fehlt")
+        let before = bell.label
+        XCTAssertTrue(before.contains("nur für dich") && before.hasSuffix("3 für alle"), before)
+        for tab in ["Projekte", "Chat", "Kalender", "Kunden", "Mehr"] {
+            openTab(tab)
+            XCTAssertTrue(bell.waitForExistence(timeout: 10) && bell.isHittable, "Glocke fehlt in \(tab)")
+            shot("neu-01-\(tab)")
+        }
+        bell.tap()
+        expect("Nur für dich")
+        expect("Verstärker tauschen")
+        expect("Anträge warten auf dich")
+        expect("Neues für alle")
+        shot("neu-02-liste")
+
+        // Zeile antippen öffnet den Chat; Termine gelten danach als gelesen
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Heimkino Untergeschoss'")).firstMatch.tap()
+        expect("Kalibrierung mache ich übermorgen.", "nach dem Antippen der Neuigkeit")
+        shot("neu-03-chat")
+        openTab("Mehr")
+        let after = NSPredicate(format: "label ENDSWITH '1 für alle'")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: after, object: bell)], timeout: 10), .completed, bell.label)
+        bell.tap()
+        expect("Firmen-Chat")
+        expectGone("Verstärker tauschen", "nach dem Lesen")
+        shot("neu-04-gelesen")
+    }
+
     // MARK: Dateien
 
     /// Läuft auf iPhone und iPad (dort Ordnerliste links, Inhalt rechts)
@@ -228,6 +263,8 @@ final class DemoUITests: XCTestCase {
         }
         // neuer Ordner auf der obersten Ebene
         app.navigationBars.buttons["Hinzufügen"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Neuer Ordner"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1) // Menü klappt noch auf
         app.buttons["Neuer Ordner"].tap()
         let name = app.alerts.textFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 10))
@@ -250,18 +287,27 @@ final class DemoUITests: XCTestCase {
         openTab("Projekte")
         app.segmentedControls.buttons["Daten"].tap()
         element("Vorlagen").tap()
-        element("Angebot Vorlage.pdf").tap()
-        // Der Teilen-Knopf wandert beim Laden der PDF von oben nach unten; erst danach tippen
-        _ = app.buttons["Suchen"].waitForExistence(timeout: 20)
-        Thread.sleep(forTimeInterval: 1)
-        let share = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'share' OR label IN {'Teilen', 'Share'}")).firstMatch
-        XCTAssertTrue(share.waitForExistence(timeout: 20), "Teilen-Knopf der Vorschau fehlt")
-        share.tap()
         // nicht der Reiter „Jokesch“ der App selbst, sondern die Zelle in der App-Reihe des Teilen-Menüs
         let target = app.cells.matching(NSPredicate(format: "label == 'Jokesch'")).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 20), "„Jokesch“ fehlt im Teilen-Menü")
+        // Die PDF-Vorschau bleibt im Simulator manchmal weiß und öffnet dann kein Teilen-Menü: Datei neu öffnen
+        for attempt in 1...3 {
+            element("Angebot Vorlage.pdf").tap()
+            // Der Teilen-Knopf wandert beim Laden der PDF von oben nach unten; erst danach tippen
+            _ = app.buttons["Suchen"].waitForExistence(timeout: 20)
+            Thread.sleep(forTimeInterval: 1)
+            let share = app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'share' OR label IN {'Teilen', 'Share'}")).firstMatch
+            XCTAssertTrue(share.waitForExistence(timeout: 20), "Teilen-Knopf der Vorschau fehlt")
+            share.tap()
+            if target.waitForExistence(timeout: 20) || attempt == 3 { break }
+            shot("teilen-00-versuch-\(attempt)-ohne-menue")
+            app.navigationBars.buttons.firstMatch.tap()
+            expect("Angebot Vorlage.pdf")
+        }
+        XCTAssertTrue(target.exists, "„Jokesch“ fehlt im Teilen-Menü")
         shot("teilen-01-menue")
         target.tap()
+        // Der erste Start der Erweiterung dauert auf einem frischen Simulator länger als 10 Sekunden
+        _ = app.staticTexts["Wohin speichern?"].waitForExistence(timeout: 40)
         expect("Wohin speichern?")
         expect("Angebot Vorlage")
         expect("Heimkino Untergeschoss")

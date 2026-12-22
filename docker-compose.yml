@@ -44,6 +44,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_PASSWORD_FILE: /secrets/smtp_password
+      # Mitteilungen ans iPhone (Apple Push), Schlüssel als Datei apns_key.p8 in SECRETS_DIR, siehe docs/mitteilungen.md
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_KEY_FILE: /secrets/apns_key.p8
     volumes:
       - ${PROJECTS_DIR:-/mnt/user/Projekte}:/data/projekte
       - ${SECRETS_DIR:-/mnt/user/appdata/jokesch-app/secrets}:/secrets:ro

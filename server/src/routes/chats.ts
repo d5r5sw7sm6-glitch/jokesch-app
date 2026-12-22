@@ -3,6 +3,7 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import type { AppUser } from "../auth.js";
 import type { Db } from "../db.js";
+import type { News } from "../news.js";
 import { contentType, disposition, isImage, safeName } from "../storage.js";
 import { visibleWhere } from "./projects.js";
 
@@ -27,12 +28,13 @@ const previewSql = `CASE WHEN lm.body <> '' THEN lm.body
   WHEN lm.id IS NOT NULL THEN '📎 Datei' END`;
 
 /** Chats, die der Mitarbeiter sehen darf: Firmen-Chat für alle, Projekt-Chats wie die Projekte. */
-function chatQuery(user: AppUser, where: string) {
+export function chatQuery(user: AppUser, where: string) {
   return `SELECT c.id,
       CASE WHEN c.kind = 'global' THEN 'Firmen-Chat' ELSE cu.name || ' – ' || p.name END AS title,
       c.project_id AS "projectId",
       ${previewSql} AS "lastMessage",
       lm.created_at AS "lastDate",
+      EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = c.project_id AND pm.user_id = $1) AS "personal",
       (SELECT count(*)::int FROM messages x
         WHERE x.chat_id = c.id AND x.user_id <> $1
           AND x.created_at > COALESCE(r.last_read_at, (SELECT created_at FROM users WHERE id = $1))) AS "unreadCount"
@@ -46,6 +48,7 @@ function chatQuery(user: AppUser, where: string) {
 
 export interface ChatRouteOptions {
   maxUploadBytes: number;
+  news: News;
 }
 
 export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions) {
@@ -135,7 +138,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
       await c.query("COMMIT");
       // eigene Nachricht gilt als gelesen
       await markRead(chat.id, req.user.id);
-      return reply.code(201).send(await loadMessage(chat.id, id));
+      const sent = await loadMessage(chat.id, id);
+      opts.news.chatMessage(chat.id, req.user, body || (b.location ? "📍 Standort" : sent.attachments[0]?.kind === "image" ? "📷 Foto" : "📎 Datei"));
+      return reply.code(201).send(sent);
     } catch (e) {
       await c.query("ROLLBACK").catch(() => {});
       throw e;
@@ -226,6 +231,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
     const chat = await loadChat(req, reply);
     if (!chat) return;
     await markRead(chat.id, req.user.id);
+    opts.news.refresh([req.user.id]);
     return { ok: true };
   });
 }

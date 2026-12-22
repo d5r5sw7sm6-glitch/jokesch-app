@@ -2,11 +2,14 @@ import { mkdir } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { ensureAdmin } from "./auth.js";
 import { GoogleCalendar } from "./calendar.js";
+import { checkCalendar } from "./calendar-watch.js";
 import { HiwSqlCustomers } from "./hiw.js";
 import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { SmtpMailer } from "./mail.js";
 import { migrate } from "./migrate.js";
+import { News } from "./news.js";
+import { ApplePush } from "./push.js";
 import { DATA_FOLDER, Storage } from "./storage.js";
 
 // Unraid-Konvention: Dateien für alle Freigabe-Benutzer les- und schreibbar (wie "New Permissions")
@@ -78,5 +81,34 @@ if (config.SMTP_HOST && config.SMTP_USER && config.SMTP_PASSWORD_FILE) {
 } else {
   console.log("E-Mail-Versand nicht eingerichtet (SMTP_HOST, SMTP_USER oder SMTP_PASSWORD_FILE fehlt).");
 }
-const app = buildApp({ db, storage, config, calendar, hiw, mailer, logger: true });
+let push: ApplePush | null = null;
+if (config.APNS_KEY_FILE && config.APNS_KEY_ID) {
+  try {
+    push = await ApplePush.fromFile({
+      file: config.APNS_KEY_FILE, keyId: config.APNS_KEY_ID, teamId: config.APNS_TEAM_ID, topic: config.APNS_TOPIC,
+    });
+    console.log(`Mitteilungen ans iPhone eingerichtet (Schlüssel ${config.APNS_KEY_ID}).`);
+  } catch (e) {
+    console.error(`Mitteilungen ans iPhone aus: ${(e as Error).message}`);
+  }
+} else {
+  console.log("Mitteilungen ans iPhone nicht eingerichtet (APNS_KEY_ID oder APNS_KEY_FILE fehlt).");
+}
+const news = new News(db, push);
+const app = buildApp({ db, storage, config, calendar, hiw, mailer, news, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });
+
+if (calendar) {
+  // Neue, geänderte und abgesagte Termine erkennen, auch wenn sie aus HIW oder direkt aus Google kommen
+  const source = calendar;
+  const check = async () => {
+    try {
+      const changes = await checkCalendar(db, source);
+      if (changes.length) news.calendar(changes);
+    } catch (e) {
+      app.log.warn(`Termine nicht auf Neuigkeiten geprüft: ${(e as Error).message}`);
+    }
+    setTimeout(check, 2 * 60_000);
+  };
+  void check();
+}

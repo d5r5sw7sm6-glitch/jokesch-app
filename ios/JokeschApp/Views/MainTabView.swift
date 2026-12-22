@@ -34,6 +34,13 @@ struct MainTabView: View {
 
     private var sideRail: Bool { verticalSizeClass == .compact }
 
+    /// Reiter aus einer angetippten Mitteilung oder Neuigkeit öffnen
+    private func openRequestedTab() {
+        guard let requested = AppRouter.shared.tab else { return }
+        AppRouter.shared.tab = nil
+        tab = requested
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if sideRail { SideTabRail(selection: $tab, badges: [.chat: api.unreadTotal, .mehr: api.overtimePending.count]) }
@@ -71,22 +78,28 @@ struct MainTabView: View {
             // Markierung am Chat-Tab aktuell halten (Demo: einmal genügt)
             _ = try? await api.chats()
             await api.refreshOvertimePending()
+            await api.refreshNews()
             guard !api.isDemo else { return }
+            await PushCenter.shared.start(api)
             // Projekte und Termine für unterwegs ohne Netz auf dem iPhone speichern
             await api.prefetchForOffline()
             var round = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))
                 _ = try? await api.chats()
+                await api.refreshNews()
                 // Überstunden-Anträge eilen weniger: einmal pro Minute
                 round += 1
                 if round % 3 == 0 { await api.refreshOvertimePending() }
             }
         }
+        .onAppear { openRequestedTab() }
+        .onChange(of: AppRouter.shared.tab) { openRequestedTab() }
         .onChange(of: scenePhase) { _, phase in
             // Beim Zurückkehren in die App den gespeicherten Stand auffrischen (höchstens alle 10 Minuten)
             if phase == .active {
                 Task { await api.prefetchForOffline() }
+                Task { await api.refreshNews() }
                 // Neue Rolle oder umgeschaltete Funktionen ohne Neustart übernehmen
                 Task { await auth.reloadUser() }
             }
