@@ -341,22 +341,6 @@ final class APIClient {
         return try JSONDecoder().decode(ProjectFile.self, from: body)
     }
 
-    /// Vor dem Überschreiben (Zeichnung) das Original in voller Größe einmalig in „…/Originale“ ablegen.
-    /// `data`: schon geladener Inhalt des Originals, sonst wird er vom Server geholt.
-    func keepOriginal(in projectId: String, path: String, data: Data? = nil) async throws {
-        let ns = path as NSString
-        let dir = ns.deletingLastPathComponent
-        let name = ns.lastPathComponent
-        if (dir as NSString).lastPathComponent == "Originale" { return }
-        let folder = dir.isEmpty ? "Originale" : "\(dir)/Originale"
-        // gibt es den Ordner noch nicht, liefert der Server einen Fehler → als leer behandeln
-        let existing = (try? await files(in: projectId, path: folder)) ?? []
-        if existing.contains(where: { $0.name == name }) { return }
-        let original: Data
-        if let data { original = data } else { original = try await fileData(in: projectId, path: path) }
-        try await upload(original, to: projectId, path: "\(folder)/\(name)")
-    }
-
     func createFolder(in projectId: String, path: String) async throws {
         if let demo { demo.createFolder(projectId, path); return }
         let _: OK = try await send("POST", "projects/\(projectId)/folders", ["path": path])

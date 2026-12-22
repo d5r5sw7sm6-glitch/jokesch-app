@@ -215,11 +215,6 @@ extension ProjectDetailView {
         do {
             let data = try Data(contentsOf: url)
             let target = editedTarget(for: serverPath, ext: url.pathExtension)
-            if target.replace {
-                // volle Auflösung bleibt in „Fotos/Originale“ erhalten
-                let old = photos.first(where: { $0.id == serverPath })?.data
-                try await api.keepOriginal(in: project.id, path: serverPath, data: old)
-            }
             let file = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
             let photo = ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
             if let i = photos.firstIndex(where: { $0.id == file.path }) {

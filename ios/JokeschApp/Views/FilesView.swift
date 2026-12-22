@@ -129,10 +129,6 @@ struct FilesView: View {
         do {
             let data = try Data(contentsOf: url)
             let target = editedTarget(for: serverPath, ext: url.pathExtension)
-            if target.replace {
-                // volle Auflösung bleibt in „…/Originale“ erhalten
-                try await api.keepOriginal(in: project.id, path: serverPath)
-            }
             _ = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
             error = nil
             await load()
