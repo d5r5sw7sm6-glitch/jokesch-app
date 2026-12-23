@@ -4,5 +4,5 @@ After=network-online.target docker.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/jokesch/src/deploy/auto-update.sh
+ExecStart=/usr/local/lib/jokesch/auto-update.sh
 TimeoutStartSec=20min

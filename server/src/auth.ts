@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Db } from "./db.js";
 import { hashPassword, MIN_PASSWORD_LENGTH, newToken, sha256, verifyPassword } from "./password.js";
+import { LoginThrottle } from "./throttle.js";
 
 export const roles = ["admin", "werkstattleiter", "projektleiter", "mitarbeiter"] as const;
 export type Role = (typeof roles)[number];
@@ -42,25 +43,6 @@ export const userColumns = `id, username, display_name AS "displayName", email, 
 /** Abgemeldet wird nur, wer die App so viele Tage am Stück nicht benutzt; jede Nutzung verlängert die Sitzung. */
 const SESSION_DAYS = 90;
 
-/** Einfache Bremse gegen Passwort-Raten: max. 10 Fehlversuche je Benutzername in 15 Minuten. */
-class LoginThrottle {
-  private fails = new Map<string, { count: number; until: number }>();
-  blocked(key: string) {
-    const f = this.fails.get(key);
-    return !!f && f.until > Date.now() && f.count >= 10;
-  }
-  fail(key: string) {
-    const now = Date.now();
-    const f = this.fails.get(key);
-    const entry = f && f.until > now ? f : { count: 0, until: now + 15 * 60 * 1000 };
-    entry.count++;
-    this.fails.set(key, entry);
-  }
-  reset(key: string) {
-    this.fails.delete(key);
-  }
-}
-
 export async function createSession(db: Db, userId: string): Promise<string> {
   const token = newToken();
   await db.query(
@@ -83,24 +65,32 @@ export async function ensureAdmin(db: Db, username?: string, password?: string) 
 }
 
 export type LoginResult = { ok: true; token: string; user: AppUser } | { ok: false; status: number; error: string };
-export type Login = (username: string, password: string) => Promise<LoginResult>;
+export type Login = (username: string, password: string, ip: string) => Promise<LoginResult>;
+
+/** Länger ist kein Benutzername und kein Passwort (siehe passwordSchema); Anfragen an die Anmeldung bleiben klein. */
+const MAX_LENGTH = 200;
+export const LOGIN_BODY_LIMIT = 10 * 1024;
 
 /** Anmeldung mit Bremse gegen Passwort-Raten; App und Freigabeseite teilen sich dieselbe Zählung. */
 export function createLogin(db: Db): Login {
   const throttle = new LoginThrottle();
-  return async (username, password) => {
-    const key = username.toLowerCase();
-    if (throttle.blocked(key)) {
+  // Bei unbekannten Namen wird genauso lange gerechnet, sonst verrät die Antwortzeit, welche Konten es gibt
+  const unknownUser = hashPassword(newToken());
+  return async (username, password, ip) => {
+    const wrong = { ok: false, status: 401, error: "Benutzername oder Passwort falsch" } as const;
+    if (username.length > MAX_LENGTH || password.length > MAX_LENGTH) return wrong;
+    // Bremse und Datenbank müssen denselben Namen meinen, deshalb nur einmal hier in Kleinbuchstaben
+    const name = username.toLowerCase();
+    const success = throttle.take(name, ip);
+    if (!success) {
       return { ok: false, status: 429, error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." };
     }
-    const r = await db.query(`SELECT ${userColumns}, password_hash FROM users WHERE lower(username) = lower($1)`, [username]);
+    const r = await db.query(`SELECT ${userColumns}, password_hash FROM users WHERE lower(username) = $1`, [name]);
     const row = r.rows[0];
-    if (!row || !(await verifyPassword(password, row.password_hash))) {
-      throttle.fail(key);
-      return { ok: false, status: 401, error: "Benutzername oder Passwort falsch" };
-    }
+    const matches = await verifyPassword(password, row ? row.password_hash : await unknownUser);
+    if (!row || !matches) return wrong;
+    success();
     if (!row.active) return { ok: false, status: 403, error: "Konto ist deaktiviert" };
-    throttle.reset(key);
     const { password_hash: _, ...user } = row;
     return { ok: true, token: await createSession(db, user.id), user };
   };
@@ -110,9 +100,9 @@ export function createLogin(db: Db): Login {
 export function authRoutes(app: FastifyInstance, login: Login) {
   const body = z.object({ username: z.string().trim().min(1), password: z.string().min(1) });
 
-  app.post("/auth/login", async (req, reply) => {
+  app.post("/auth/login", { bodyLimit: LOGIN_BODY_LIMIT }, async (req, reply) => {
     const b = body.parse(req.body);
-    const r = await login(b.username, b.password);
+    const r = await login(b.username, b.password, req.ip);
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
     return { token: r.token, user: r.user };
   });

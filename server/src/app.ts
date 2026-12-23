@@ -21,6 +21,12 @@ import { publicShareRoutes } from "./routes/shares-public.js";
 import { userRoutes } from "./routes/users.js";
 import { DATA_FOLDER, StorageError, type Storage } from "./storage.js";
 
+/**
+ * Nur Caddy darf die Adresse des Besuchers mitteilen (X-Forwarded-For). Caddy läuft auf derselben Maschine und kommt
+ * über das Docker-Netz an; Geräte im Büronetz, die Port 8090 direkt aufrufen, könnten sonst eine falsche Adresse angeben.
+ */
+const TRUSTED_PROXIES = ["loopback", "172.16.0.0/12"];
+
 export function buildApp(opts: {
   db: Db;
   storage: Storage;
@@ -35,7 +41,7 @@ export function buildApp(opts: {
   news?: News;
   logger?: boolean;
 }) {
-  const app = Fastify({ logger: opts.logger ?? false, trustProxy: true });
+  const app = Fastify({ logger: opts.logger ?? false, trustProxy: TRUSTED_PROXIES });
   const news = opts.news ?? new News(opts.db);
   const maxUploadBytes = opts.config.MAX_UPLOAD_MB * 1024 * 1024;
 
@@ -59,7 +65,16 @@ export function buildApp(opts: {
     return reply.code(status).send({ error: status === 500 ? "Interner Fehler" : (err as Error).message });
   });
 
-  app.get("/health", async () => ({ ok: true }));
+  // Prüft auch die Datenbank: Ein Server, der nur noch wartet, soll nicht als gesund gelten
+  app.get("/health", async (req, reply) => {
+    try {
+      await opts.db.query("SELECT 1");
+      return { ok: true };
+    } catch (e) {
+      req.log.error(e);
+      return reply.code(503).send({ ok: false });
+    }
+  });
 
   const login = createLogin(opts.db);
   const categories = new HiwCategoryCache(opts.hiw ?? null);
@@ -69,7 +84,8 @@ export function buildApp(opts: {
   app.register(async (api) => {
     authRoutes(api, login);
     api.register(async (secured) => {
-      secured.addHook("preHandler", createAuth(opts.db));
+      // vor dem Lesen des Inhalts, damit Unangemeldete dem Server keine großen Datenmengen schicken können
+      secured.addHook("onRequest", createAuth(opts.db));
       userRoutes(secured, opts.db, categories);
       customerRoutes(secured, opts.db);
       projectRoutes(secured, opts.db, {

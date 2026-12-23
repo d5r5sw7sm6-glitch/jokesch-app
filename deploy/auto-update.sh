@@ -6,6 +6,9 @@
 # -> neu bauen und starten -> /health prüfen -> bei Fehler automatisch zurück auf die alte Version.
 # Die Datenbank wird beim Zurückschalten NICHT zurückgespielt (neue Einträge gingen sonst verloren);
 # die Sicherung liegt in $BACKUPS, falls es nötig ist.
+#
+# Ausgeführt wird NICHT diese Datei, sondern die von Hand installierte Kopie /usr/local/lib/jokesch/auto-update.sh
+# (siehe README.md). So kann eine Änderung auf GitHub nicht selbst bestimmen, was auf der VM läuft.
 set -euo pipefail
 
 SRC="${JOKESCH_SRC:-$HOME/jokesch/src}"
@@ -25,9 +28,16 @@ log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/jokesch-auto-update.lock"
 flock -n 9 || exit 0
 
+# Nur diese eine Compose-Datei, sonst würde Docker auch compose.yaml oder *.override.yaml aus dem Repo laden
+dc() { docker compose -f "$SRC/docker-compose.yml" --project-directory "$SRC" "$@"; }
+
 cd "$SRC"
-git fetch -q origin "$BRANCH"
-old="$(git rev-parse HEAD)"
+if ! git fetch -q origin "$BRANCH"; then log "FEHLER: GitHub nicht erreichbar oder kein Zugriff"; exit 1; fi
+# Zuletzt wirklich eingespielte Version. HEAD allein reicht nicht: Bricht ein Update mittendrin ab (z. B. Neustart
+# der VM), steht dort schon die neue Version, obwohl noch die alte läuft.
+deployed_file="$LOGDIR/auto-update.deployed"
+old="$(cat "$deployed_file" 2>/dev/null || true)"
+git cat-file -e "$old^{commit}" 2>/dev/null || old="$(git rev-parse HEAD)"
 new="$(git rev-parse "origin/$BRANCH")"
 [ "$old" = "$new" ] && exit 0
 
@@ -46,9 +56,13 @@ fi
 
 # Hat sich am Server etwas geändert? Sonst nur den Stand nachziehen (z. B. App- oder Doku-Änderungen)
 if [ "$(git rev-parse "$old:server")" = "$(git rev-parse "$new:server")" ] \
-   && git diff --quiet "$old" "$new" -- 'docker-compose*.yml'; then
-  git merge -q --ff-only "origin/$BRANCH"
+   && git diff --quiet "$old" "$new" -- docker-compose.yml; then
+  git merge -q --ff-only "$new"
+  echo "$new" >"$deployed_file"
   log "OK $new: keine Server-Änderung, nur Stand nachgezogen"
+  if ! git diff --quiet "$old" "$new" -- deploy; then
+    log "HINWEIS $new: deploy/ geändert, gilt erst nach Installation von Hand (siehe deploy/README.md)"
+  fi
   exit 0
 fi
 
@@ -78,12 +92,12 @@ case "$verdict" in
   *) exit 0 ;;   # Tests laufen noch oder es gibt noch keinen Lauf: beim nächsten Mal wieder schauen
 esac
 
-# Datenbank-Änderungen und geänderte Compose-Dateien warten auf Boss' Ja:
+# Änderungen an Datenbank, Compose-Datei und Dockerfile warten auf Boss' Ja:
 # Freigabe = Commit-Nummer in ~/jokesch/logs/auto-update.freigabe
-if [ -n "$(git diff --name-only "$old" "$new" -- server/migrations 'docker-compose*.yml')" ] \
+if [ -n "$(git diff --name-only "$old" "$new" -- server/migrations server/Dockerfile docker-compose.yml)" ] \
    && ! grep -qx "$new" "$LOGDIR/auto-update.freigabe" 2>/dev/null; then
   if ! grep -qx "$new" "$LOGDIR/auto-update.wartet" 2>/dev/null; then
-    log "WARTET $new: ändert die Datenbank oder Compose-Dateien, braucht Freigabe (echo $new > $LOGDIR/auto-update.freigabe)"
+    log "WARTET $new: ändert Datenbank, Compose-Datei oder Dockerfile, braucht Freigabe (echo $new > $LOGDIR/auto-update.freigabe)"
     echo "$new" >"$LOGDIR/auto-update.wartet"
   fi
   exit 0
@@ -92,12 +106,14 @@ fi
 stamp="$(date +%Y%m%d-%H%M%S)"
 log "START $old -> $new"
 # erst die Datenbank sichern; klappt das nicht, kein Update (und kein überflüssiges Image-Tag)
-if ! docker compose exec -T db pg_dump -U jokesch jokesch | gzip >"$BACKUPS/jokesch-auto-$stamp.sql.gz"; then
+if ! (umask 077; dc exec -T db pg_dump -U jokesch jokesch | gzip >"$BACKUPS/jokesch-auto-$stamp.sql.gz"); then
   rm -f "$BACKUPS/jokesch-auto-$stamp.sql.gz"
   log "FEHLER $new: Datenbank-Sicherung fehlgeschlagen, Update nicht eingespielt (nächster Versuch in 5 Minuten)"
   exit 1
 fi
-docker image tag "$IMAGE:latest" "$IMAGE:auto-vorher-$stamp"
+# das Image, das gerade läuft; nach einem abgebrochenen Update kann „latest“ schon das neue sein
+running="$(dc ps -q server | head -n 1 | xargs -r docker inspect -f '{{.Image}}' 2>/dev/null || true)"
+docker image tag "${running:-$IMAGE:latest}" "$IMAGE:auto-vorher-$stamp"
 
 healthy() {
   for _ in $(seq 1 45); do
@@ -107,15 +123,17 @@ healthy() {
   return 1
 }
 
-git merge -q --ff-only "origin/$BRANCH"
-if docker compose up -d --build >>"$LOG" 2>&1 && healthy; then
+echo "$old" >"$deployed_file"   # gilt, bis die neue Version nachweislich läuft
+git merge -q --ff-only "$new"
+if dc up -d --build >>"$LOG" 2>&1 && healthy; then
+  echo "$new" >"$deployed_file"
   log "OK $new läuft (Sicherung: Image $IMAGE:auto-vorher-$stamp, Datenbank jokesch-auto-$stamp.sql.gz)"
 else
   log "FEHLER $new startet nicht sauber – schalte zurück auf $old"
   echo "$new" >>"$failed_file"
   git reset -q --hard "$old"
   docker image tag "$IMAGE:auto-vorher-$stamp" "$IMAGE:latest"
-  docker compose up -d --no-build >>"$LOG" 2>&1 || true
+  dc up -d --no-build >>"$LOG" 2>&1 || true
   if healthy; then log "ZURÜCK auf $old, läuft wieder"; else log "ZURÜCK auf $old, aber /health antwortet nicht!"; fi
   exit 1
 fi
