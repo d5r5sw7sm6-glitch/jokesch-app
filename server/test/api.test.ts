@@ -65,6 +65,25 @@ describe.skipIf(!url)("API", () => {
     expect((await call("max", "GET", "/me")).statusCode).toBe(401);
   });
 
+  it("meldet erst nach 90 Tagen ohne Nutzung ab", async () => {
+    const id = await userId("max");
+    const left = async () => Number((await db.query(
+      "SELECT extract(epoch FROM expires_at - now()) / 86400 AS days FROM sessions WHERE user_id = $1", [id])).rows[0].days);
+    const setLeft = (time: string) => db.query("UPDATE sessions SET expires_at = now() + $2::interval WHERE user_id = $1", [id, time]);
+    // Kurz vor Ablauf benutzt: wieder volle 90 Tage
+    await setLeft("1 hour");
+    expect((await call("max", "GET", "/me")).statusCode).toBe(200);
+    expect(await left()).toBeCloseTo(90, 1);
+    // Heute schon verlängert: nicht bei jeder Anfrage schreiben
+    await setLeft("89 days 12 hours");
+    expect((await call("max", "GET", "/me")).statusCode).toBe(200);
+    expect(await left()).toBeCloseTo(89.5, 1);
+    // 90 Tage nicht benutzt: abgemeldet, und die Sitzung lebt nicht wieder auf
+    await setLeft("-1 minute");
+    expect((await call("max", "GET", "/me")).statusCode).toBe(401);
+    expect((await call("max", "GET", "/me")).statusCode).toBe(401);
+  });
+
   it("bremst wiederholte Fehlversuche", async () => {
     for (let i = 0; i < 10; i++) await login("eva", "falsch");
     expect((await login("eva", "eva-passwort")).statusCode).toBe(429);

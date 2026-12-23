@@ -39,6 +39,7 @@ declare module "fastify" {
 
 export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_see_all_projects AS "canSeeAllProjects", can_manage_projects AS "canManageProjects", can_edit_calendar AS "canEditCalendar", can_manage_users AS "canManageUsers", can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
 
+/** Abgemeldet wird nur, wer die App so viele Tage am Stück nicht benutzt; jede Nutzung verlängert die Sitzung. */
 const SESSION_DAYS = 90;
 
 /** Einfache Bremse gegen Passwort-Raten: max. 10 Fehlversuche je Benutzername in 15 Minuten. */
@@ -117,14 +118,22 @@ export function authRoutes(app: FastifyInstance, login: Login) {
   });
 }
 
-/** Benutzer zu einem gültigen Sitzungs-Token */
+/** Benutzer zu einem gültigen Sitzungs-Token; verlängert die Sitzung (höchstens einmal am Tag wird geschrieben) */
 export async function userForToken(db: Db, token: string): Promise<AppUser | undefined> {
+  const hash = sha256(token);
   const r = await db.query(
     `SELECT ${userColumns.split(", ").map((c) => `u.${c.trim()}`).join(", ")}
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > now()`,
-    [sha256(token)],
+    [hash],
   );
+  if (r.rows[0]) {
+    await db.query(
+      `UPDATE sessions SET expires_at = now() + make_interval(days => $2)
+       WHERE token_hash = $1 AND expires_at < now() + make_interval(days => $2 - 1)`,
+      [hash, SESSION_DAYS],
+    );
+  }
   return r.rows[0];
 }
 

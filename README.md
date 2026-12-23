@@ -16,7 +16,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 
 ## Stand
 
-- Eigene Anmeldung mit Benutzername und Passwort (scrypt), Sitzungen 90 Tage, Bremse gegen Passwort-Raten
+- Eigene Anmeldung mit Benutzername und Passwort (scrypt), Abmeldung erst nach 90 Tagen ohne Nutzung, Bremse gegen Passwort-Raten
 - Admins legen Konten an, vergeben Rollen (Admin, Werkstattleiter, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
 - Kunden und Projekte; jedes Projekt bekommt automatisch einen Ordner `Kunde/Projekt` mit Unterordnern (`Fotos`, `Dokumente`, `Pläne`, `Kunde`) auf der Unraid-Freigabe
 - Dateien hochladen, ansehen, herunterladen, löschen (Projektleiter/Admin)
