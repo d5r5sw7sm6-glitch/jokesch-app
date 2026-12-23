@@ -66,7 +66,7 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 
 **Fertig (Server + App):**
 
-- Eigene Anmeldung mit Benutzername und Passwort (scrypt), Sitzungen 90 Tage, Bremse gegen
+- Eigene Anmeldung mit Benutzername und Passwort (scrypt), Abmeldung erst nach 90 Tagen ohne Nutzung, Bremse gegen
   Passwort-Raten. Admin legt Konten an, vergibt Rollen, setzt Passwörter zurück, sperrt Konten.
 - Kunden (mit Adresse) und Projekte mit Beteiligten (Architekt, Handwerker).
 - Automatischer Projektordner `Kunde/Projekt/{Fotos,Dokumente,Pläne,Kunde}`.
