@@ -281,6 +281,103 @@ describe.skipIf(!url)("API", () => {
     expect((await app.inject({ method: "GET", url: `/s/${open.token}` })).statusCode).toBe(404);
   });
 
+  describe("Archiv", () => {
+    let customer: string;
+    let max: string;
+    const create = async (user: string, name: string) => {
+      const r = await call(user, "POST", "/projects", { customerId: customer, name, memberIds: [max] });
+      expect(r.statusCode).toBe(201);
+      await call("chef", "PUT", `/projects/${r.json().id}/members`, { allMembers: false, memberIds: [max] });
+      return r.json() as { id: string; folder: string };
+    };
+    const put = (user: string, id: string, file: string) => app.inject({
+      method: "PUT", url: `/api/projects/${id}/files?path=${encodeURIComponent(file)}`,
+      headers: { authorization: `Bearer ${tokens[user]}`, "content-type": "application/octet-stream" }, payload: Buffer.from("Inhalt"),
+    });
+    const names = async (user: string, query = "") =>
+      (await call(user, "GET", `/projects${query}`)).json().map((p: { name: string }) => p.name).sort();
+    beforeEach(async () => {
+      customer = (await call("chef", "POST", "/customers", { name: "Familie A" })).json().id;
+      max = await userId("max");
+    });
+
+    it("dürfen nur Ersteller und Admins, auch Werkstattleiter nur bei eigenen Projekten", async () => {
+      await call("chef", "POST", "/users", { username: "wl", displayName: "WL", role: "werkstattleiter", password: "wl-passwort" });
+      tokens.wl = (await login("wl", "wl-passwort")).json().token;
+      const p = await create("pl", "Kino");
+      const can = async (user: string) => (await call(user, "GET", `/projects/${p.id}`)).json().canArchive;
+      expect([await can("pl"), await can("chef"), await can("wl"), await can("max")]).toEqual([true, true, false, false]);
+      for (const u of ["wl", "max"]) expect((await call(u, "POST", `/projects/${p.id}/archive`)).statusCode).toBe(403);
+      expect((await call("eva", "POST", `/projects/${p.id}/archive`)).statusCode).toBe(404);
+      expect((await call("pl", "POST", `/projects/${p.id}/archive`)).json()).toMatchObject({ archived: true, canArchive: true });
+      for (const u of ["wl", "max"]) expect((await call(u, "POST", `/projects/${p.id}/restore`)).statusCode).toBe(403);
+      expect((await call("chef", "POST", `/projects/${p.id}/restore`)).json()).toMatchObject({ archived: false, folder: p.folder });
+    });
+
+    it("verschiebt den Ordner ins Archiv, bleibt ansehbar und kommt vollständig zurück", async () => {
+      const p = await create("pl", "Kino");
+      await create("pl", "Garten");
+      await put("max", p.id, "Kunde/Plan.pdf");
+      const share = (await call("pl", "POST", `/projects/${p.id}/shares`, { folder: "Kunde" })).json();
+
+      const archived = (await call("pl", "POST", `/projects/${p.id}/archive`)).json();
+      expect(archived.folder).toBe("Archiv/Familie A/Kino");
+      expect(await readdir(path.join(root, "Archiv/Familie A/Kino/Kunde"))).toEqual(["Plan.pdf"]);
+      expect(await readdir(path.join(root, "Familie A"))).toEqual(["Garten"]);
+      // aus der Übersicht verschwunden, für die Suche abrufbar
+      expect(await names("max")).toEqual(["Garten"]);
+      expect(await names("max", "?archiv=1")).toEqual(["Garten", "Kino"]);
+      // ansehen ja, ändern nein; Kunden-Link gilt weiter
+      expect((await call("max", "GET", `/projects/${p.id}/files/content?path=Kunde/Plan.pdf`)).body).toBe("Inhalt");
+      expect((await app.inject({ method: "GET", url: `/s/${share.token}` })).body).toContain("Plan.pdf");
+      expect((await put("max", p.id, "Fotos/neu.jpg")).statusCode).toBe(409);
+      expect((await call("max", "POST", `/projects/${p.id}/folders`, { path: "Neu" })).statusCode).toBe(409);
+      expect((await call("pl", "DELETE", `/projects/${p.id}/files?path=Kunde/Plan.pdf`)).statusCode).toBe(409);
+      expect((await call("pl", "PUT", `/projects/${p.id}/contacts`, [])).statusCode).toBe(409);
+      expect((await call("pl", "POST", `/projects/${p.id}/shares`, { folder: "Kunde" })).statusCode).toBe(409);
+      // zweimal archivieren ändert nichts
+      expect((await call("pl", "POST", `/projects/${p.id}/archive`)).json().folder).toBe("Archiv/Familie A/Kino");
+
+      expect((await call("pl", "POST", `/projects/${p.id}/restore`)).json()).toMatchObject({ archived: false, folder: "Familie A/Kino" });
+      expect(await readdir(path.join(root, "Familie A/Kino/Kunde"))).toEqual(["Plan.pdf"]);
+      expect(await names("max")).toEqual(["Garten", "Kino"]);
+      expect((await put("max", p.id, "Fotos/neu.jpg")).statusCode).toBe(201);
+    });
+
+    it("überschreibt nie einen vorhandenen Ordner und räumt nur leere Kundenordner weg", async () => {
+      const first = await create("pl", "Kino");
+      await put("max", first.id, "alt.txt");
+      await call("pl", "POST", `/projects/${first.id}/archive`);
+      expect(await readdir(root)).toEqual(["Archiv"]);
+      const second = await create("pl", "Kino");
+      expect(second.folder).toBe("Familie A/Kino");
+      expect((await call("pl", "POST", `/projects/${second.id}/archive`)).json().folder).toBe("Archiv/Familie A/Kino (2)");
+      expect(await readdir(path.join(root, "Archiv/Familie A/Kino"))).toContain("alt.txt");
+      const third = await create("pl", "Kino");
+      expect((await call("pl", "POST", `/projects/${first.id}/restore`)).json().folder).toBe("Familie A/Kino (2)");
+      expect(third.folder).toBe("Familie A/Kino");
+    });
+
+    it("bleibt unverändert, wenn der Ordner fehlt oder das Speichern scheitert", async () => {
+      const p = await create("pl", "Kino");
+      await db.query(`CREATE FUNCTION nein() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'nein'; END $$;
+        CREATE TRIGGER nein BEFORE UPDATE ON projects FOR EACH ROW EXECUTE FUNCTION nein()`);
+      expect((await call("pl", "POST", `/projects/${p.id}/archive`)).statusCode).toBe(500);
+      expect(await readdir(path.join(root, "Familie A"))).toEqual(["Kino"]);
+      await db.query("DROP TRIGGER nein ON projects");
+      await rm(path.join(root, "Familie A/Kino"), { recursive: true });
+      const r = await call("pl", "POST", `/projects/${p.id}/archive`);
+      expect(r.statusCode).toBe(409);
+      expect(r.json().error).toMatch(/nicht gefunden/);
+      expect((await call("pl", "GET", `/projects/${p.id}`)).json().archived).toBe(false);
+    });
+
+    it("trennt einen Kunden namens „Archiv“ vom Archivordner", async () => {
+      customer = (await call("chef", "POST", "/customers", { name: "archiv" })).json().id;
+      expect((await create("pl", "Kino")).folder).toBe("archiv (Kunde)/Kino");
+    });
+  });
+
   it("speichert Kundenadresse und Beteiligte des Projekts", async () => {
     const customer = (
       await call("pl", "POST", "/customers", {

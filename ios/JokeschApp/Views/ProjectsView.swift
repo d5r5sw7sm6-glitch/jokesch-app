@@ -41,12 +41,16 @@ struct ProjectsView: View {
         var id: String { customer }
     }
 
+    private var active: [Project] { projects.filter { !$0.archived } }
+
     private var grouped: [CustomerGroup] {
-        let filtered = search.isEmpty ? projects : projects.filter {
-            $0.name.localizedCaseInsensitiveContains(search) || $0.customerName.localizedCaseInsensitiveContains(search)
+        // Archivierte Projekte findet nur die Suche
+        let query = search.trimmingCharacters(in: .whitespaces)
+        let filtered = query.isEmpty ? active : projects.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.customerName.localizedCaseInsensitiveContains(query)
         }
         return Dictionary(grouping: filtered, by: \.customerName)
-            .map { CustomerGroup(customer: $0.key, projects: $0.value.sorted { $0.name < $1.name }) }
+            .map { CustomerGroup(customer: $0.key, projects: $0.value.sorted { ($0.archived ? 1 : 0, $0.name) < ($1.archived ? 1 : 0, $1.name) }) }
             .sorted { $0.customer.localizedCompare($1.customer) == .orderedAscending }
     }
 
@@ -86,7 +90,7 @@ struct ProjectsView: View {
             }
         }
         .overlay {
-            if loaded && projects.isEmpty && error == nil {
+            if loaded && active.isEmpty && search.isEmpty && error == nil {
                 ContentUnavailableView("Noch keine Projekte", systemImage: "folder",
                                        description: Text("Projekte, denen du zugeordnet bist, erscheinen hier."))
                     .allowsHitTesting(false) // Umschalter darunter bleibt bedienbar
@@ -114,7 +118,13 @@ struct ProjectsView: View {
     @ViewBuilder
     private var projectDetail: some View {
         if let project = projects.first(where: { $0.id == selectedId }) {
-            NavigationStack { ProjectDetailView(project: project) }
+            NavigationStack {
+                ProjectDetailView(project: project) { changed in
+                    if let i = projects.firstIndex(where: { $0.id == changed.id }) { projects[i] = changed }
+                    // Archiviert: zurück zur Übersicht, dort steht es nicht mehr
+                    if changed.archived { selectedId = nil }
+                }
+            }
                 .id(project.id)
         } else {
             ContentUnavailableView("Kein Projekt ausgewählt", systemImage: "folder",
@@ -152,8 +162,12 @@ struct ProjectRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(project.name).font(JKFont.medium(16)).foregroundStyle(Color.jkText)
-            Text(project.allMembers ? "Alle Mitarbeiter" : "\(project.memberIds.count) Mitglieder")
-                .font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+            if project.archived {
+                Label("Archiviert", systemImage: "archivebox").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+            } else {
+                Text(project.allMembers ? "Alle Mitarbeiter" : "\(project.memberIds.count) Mitglieder")
+                    .font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+            }
         }
         .padding(.vertical, 2)
     }

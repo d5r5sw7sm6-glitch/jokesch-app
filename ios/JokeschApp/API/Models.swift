@@ -184,17 +184,23 @@ struct Project: Codable, Identifiable, Hashable {
     var createdBy: String?
     var memberIds: [String]
     var contacts: [ProjectContact] = []
+    /// Im Archiv: nur noch über die Suche zu finden und nur zum Ansehen
+    var archived = false
+    /// Darf der angemeldete Benutzer archivieren und wiederherstellen? (Ersteller und Admins)
+    var canArchive = false
 
     enum CodingKeys: String, CodingKey {
-        case id, customerId, customerName, name, description, status, allMembers, folder, createdBy, memberIds, contacts
+        case id, customerId, customerName, name, description, status, allMembers, folder, createdBy, memberIds, contacts,
+             archived, canArchive
     }
 
     init(id: String, customerId: String, customerName: String, name: String, description: String?, status: String,
-         allMembers: Bool, folder: String?, createdBy: String?, memberIds: [String], contacts: [ProjectContact] = []) {
+         allMembers: Bool, folder: String?, createdBy: String?, memberIds: [String], contacts: [ProjectContact] = [],
+         canArchive: Bool = false) {
         self.id = id; self.customerId = customerId; self.customerName = customerName; self.name = name
         self.description = description; self.status = status; self.allMembers = allMembers
         self.folder = folder; self.createdBy = createdBy
-        self.memberIds = memberIds; self.contacts = contacts
+        self.memberIds = memberIds; self.contacts = contacts; self.canArchive = canArchive
     }
 
     init(from decoder: Decoder) throws {
@@ -210,6 +216,8 @@ struct Project: Codable, Identifiable, Hashable {
         createdBy = try c.decodeIfPresent(String.self, forKey: .createdBy)
         memberIds = try c.decodeIfPresent([String].self, forKey: .memberIds) ?? []
         contacts = try c.decodeIfPresent([ProjectContact].self, forKey: .contacts) ?? []
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        canArchive = try c.decodeIfPresent(Bool.self, forKey: .canArchive) ?? false
     }
 }
 

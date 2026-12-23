@@ -67,7 +67,7 @@ struct MainTabView: View {
         if #available(iOS 18.0, *) {
             TabView(selection: $tab) {
                 ForEach(AppTab.allCases, id: \.self) { t in
-                    Tab(t.title, systemImage: t.barIcon, value: t, role: t.role) { page(t) }
+                    Tab(value: t, role: t.role) { page(t) } label: { barLabel(t) }
                         .badge(badges[t] ?? 0)
                 }
             }
@@ -75,11 +75,22 @@ struct MainTabView: View {
             TabView(selection: $tab) {
                 ForEach(AppTab.allCases, id: \.self) { t in
                     page(t)
-                        .tabItem { Label(t.title, systemImage: t.barIcon) }
+                        .tabItem { barLabel(t) }
                         .badge(badges[t] ?? 0)
                         .tag(t)
                 }
             }
+        }
+    }
+
+    /// In der Leiste unten steht nur das Symbol, den Namen liest VoiceOver vor.
+    /// Das iPad hat die Leiste oben und zeigt dort nur Namen, die bleiben.
+    @ViewBuilder
+    private func barLabel(_ t: AppTab) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            Label(t.title, systemImage: t.barIcon)
+        } else {
+            Image(systemName: t.barIcon).accessibilityLabel(t.title)
         }
     }
 
@@ -180,21 +191,18 @@ struct SideTabRail: View {
             Spacer(minLength: 0)
             ForEach(AppTab.allCases, id: \.self) { t in
                 Button { selection = t } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: t.icon)
-                            .font(.system(size: 19))
-                            .overlay(alignment: .topTrailing) {
-                                if let count = badges[t], count > 0 {
-                                    Text("\(count)")
-                                        .font(JKFont.semibold(10))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 4)
-                                        .background(Capsule().fill(Color.jkBlue))
-                                        .offset(x: 10, y: -6)
-                                }
+                    Image(systemName: t.icon)
+                        .font(.system(size: 22))
+                        .overlay(alignment: .topTrailing) {
+                            if let count = badges[t], count > 0 {
+                                Text("\(count)")
+                                    .font(JKFont.semibold(10))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .background(Capsule().fill(Color.jkBlue))
+                                    .offset(x: 10, y: -6)
                             }
-                        Text(t.title).font(JKFont.medium(10))
-                    }
+                        }
                     .foregroundStyle(selection == t ? Color.jkBlue : Color.jkMuted)
                     .frame(width: 64, height: 50)
                     .contentShape(Rectangle())
@@ -226,6 +234,20 @@ struct ComingSoonView: View {
             .jkScreen()
             .navigationTitle(title)
         }
+    }
+}
+
+/// Versionsnummer der App, klein und weiß auf schwarz (auch im hellen Modus)
+struct AppVersionLabel: View {
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+
+    var body: some View {
+        Text(version)
+            .font(JKFont.regular(11))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(.black, in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityLabel("Version \(version)")
     }
 }
 
@@ -296,6 +318,12 @@ struct MoreView: View {
                     Button(auth.isDemo ? "Demo beenden" : "Abmelden", role: .destructive) { auth.signOut() }
                 }
                 .listRowBackground(Color.jkSurface)
+                Section {
+                    AppVersionLabel()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .listRowInsets(EdgeInsets())
+                }
+                .listRowBackground(Color.clear)
             }
             .font(JKFont.regular(16))
             .jkReadableWidth()

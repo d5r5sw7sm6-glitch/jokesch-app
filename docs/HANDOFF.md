@@ -71,6 +71,10 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 - Kunden (mit Adresse) und Projekte mit Beteiligten (Architekt, Handwerker).
 - Automatischer Projektordner `Kunde/Projekt/{Fotos,Dokumente,Pläne,Kunde}`.
 - Dateien hochladen, ansehen, herunterladen; löschen nur Projektleiter/Admin.
+- **Archiv:** Ersteller und Admins archivieren Projekte und stellen sie wieder her (`canArchive` vom Server, ohne Recht
+  fehlt der Knopf). Status `abgeschlossen` = archiviert, der Ordner liegt dann unter `Archiv/Kunde/Projekt`. Vorhandenes
+  wird nie überschrieben, sonst „ (2)“. Archivierte Projekte sind nur zum Ansehen; Chat und Kunden-Links laufen weiter.
+  `GET /projects` liefert sie nur mit `?archiv=1`, ältere App-Versionen und das Teilen-Menü sehen sie also nicht.
 - Kunden-Links auf einen Ordner, optional mit Passwort und Ablaufdatum, zurückziehbar.
 - Mitglieder eines Projekts legen Admins und Werkstattleiter fest.
 - iPad-Layout zweispaltig (Liste links, Detail rechts), Querformat auf dem iPad.

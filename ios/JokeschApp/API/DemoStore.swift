@@ -43,7 +43,7 @@ final class DemoStore {
         func project(_ id: String, _ cid: String, _ name: String, _ desc: String, _ members: [String], all: Bool = false) -> Project {
             Project(id: id, customerId: cid, customerName: c.first { $0.0 == cid }!.1, name: name, description: desc,
                     status: "aktiv", allMembers: all, folder: "Demo/\(id)",
-                    createdBy: "u-me", memberIds: members)
+                    createdBy: "u-me", memberIds: members, canArchive: true)
         }
         projects = [
             project("p1", "c-k", "Smart Home und Multiroom", "Basalte-Taster in allen Räumen, Multiroom-Audio in 6 Zonen.", ["u-me", "u-max", "u-lena"]),
@@ -51,7 +51,9 @@ final class DemoStore {
             project("p3", "c-praxis", "Digital Signage Wartezimmer", "Zwei Screens im Wartezimmer, Inhalte zentral gepflegt.", ["u-me", "u-sara"]),
             project("p4", "c-s", "Einbaulautsprecher Wohnbereich", "Unsichtbare Lautsprecher in der Decke, WLAN im ganzen Haus.", [], all: true),
             project("p5", "c-obk", "TV-Lift und Medienmöbel", "Maßgefertigtes Medienmöbel mit TV-Lift.", ["u-me", "u-lena"]),
+            project("p6", "c-b", "Gartenbeschallung", "Erdspieße und Subwoofer auf der Terrasse, abgeschlossen.", ["u-me", "u-tim"]),
         ]
+        projects[5].archived = true
         projects[1].contacts = [
             ProjectContact(role: .architekt, name: "Anna Lomann", company: "lomann interior designs", phone: "0211 555 10 20"),
             ProjectContact(role: .elektriker, name: "Jens Schmitz", company: "Elektro Schmitz", phone: "0211 555 30 40"),
@@ -106,6 +108,8 @@ final class DemoStore {
                           projectName: nil, attendees: ["Alle"]),
             CalendarEvent(id: "e6", title: "[Max Keller] Kabel einziehen", start: at(0, 8), end: at(0, 12), location: "Villa B",
                           projectName: "Heimkino Untergeschoss", attendees: ["Max Keller"]),
+            CalendarEvent(id: "e9", title: "[Max Keller] Aufmaß Heimkino", start: at(-40, 10), end: at(-40, 11), location: "Villa B",
+                          description: "Kunde: Familie Beispiel, Musterallee 12, 40212 Düsseldorf"),
             CalendarEvent(id: "e8", title: "[Service] Verstärker tauschen", start: at(1, 13), end: at(1, 15), location: "Haus K"),
             CalendarEvent(id: "e7", title: "[Sara Yilmaz] Urlaub", start: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!,
                           end: cal.date(byAdding: .day, value: 3, to: cal.startOfDay(for: now))!, allDay: true),
@@ -284,11 +288,30 @@ final class DemoStore {
         let project = Project(id: UUID().uuidString, customerId: p.customerId, customerName: customer?.name ?? "", name: p.name,
                               description: p.description, status: "aktiv", allMembers: p.allMembers,
                               folder: "Demo/\(p.name)", createdBy: me.id,
-                              memberIds: Array(Set(p.memberIds + [me.id])), contacts: p.contacts)
+                              memberIds: Array(Set(p.memberIds + [me.id])), contacts: p.contacts, canArchive: true)
         projects.insert(project, at: 0)
         lastRead["chat-\(project.id)"] = Date()
         chats.append(ChatThread(id: "chat-\(project.id)", title: "\(project.customerName) – \(project.name)", projectId: project.id))
         return project
+    }
+
+    func setArchived(_ archived: Bool, project id: String) -> Project {
+        let i = projects.firstIndex { $0.id == id }!
+        projects[i].archived = archived
+        return projects[i]
+    }
+
+    func searchEvents(_ query: String) -> [CalendarEvent] {
+        func fold(_ s: String) -> String {
+            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: JKDate.de).replacingOccurrences(of: "ß", with: "ss")
+        }
+        let words = fold(query).split(separator: " ")
+        let hits = events.filter { e in
+            let text = fold([e.title, e.location, e.description, e.projectName, e.createdBy].compactMap { $0 }.joined(separator: "\n"))
+            return words.allSatisfy { text.contains($0) }
+        }.sorted { $0.start < $1.start }
+        let now = Date()
+        return hits.filter { $0.end > now } + hits.filter { $0.end <= now }.reversed()
     }
 
     func updateMembers(_ id: String, _ m: MemberUpdate) -> Project {

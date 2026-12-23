@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -43,6 +43,11 @@ export function safeRelative(rel: string | undefined): string {
 /** Bereich „Daten“: fester Ordner auf oberster Ebene der Freigabe, neben den Kundenordnern der Projekte. */
 export const DATA_FOLDER = "Daten";
 
+/** Archivierte Projekte: „Archiv/<Kunde>/<Projekt>“ auf oberster Ebene der Freigabe. */
+export const ARCHIVE_FOLDER = "Archiv";
+
+const RESERVED = [DATA_FOLDER, ARCHIVE_FOLDER].map((n) => n.toLowerCase());
+
 /** Hilfsdateien von Windows, macOS, Office und Unraid, die in der App nichts zu suchen haben. */
 const isJunk = (name: string) =>
   name.startsWith(".") || name.startsWith("~$") ||
@@ -60,6 +65,8 @@ export const isImage = (name: string) => contentType(name).startsWith("image/");
 
 /** Projektordner auf dem Server (auf Unraid eine normale Freigabe, auch als Netzlaufwerk nutzbar). */
 export class Storage {
+  private moving: Promise<unknown> = Promise.resolve();
+
   constructor(readonly root: string) {}
 
   private abs(rel: string) {
@@ -113,14 +120,54 @@ export class Storage {
   /** Legt "<Kunde>/<Projekt>" mit Unterordnern an und gibt den relativen Pfad zurück. */
   async createProjectFolder(customer: string, project: string, subfolders: string[]): Promise<string> {
     let top = safeName(customer);
-    // Ein Kunde, der zufällig „Daten“ heißt, darf nicht im für alle sichtbaren Bereich „Daten“ landen
-    if (top.toLowerCase() === DATA_FOLDER.toLowerCase()) top += " (Kunde)";
+    // Ein Kunde, der zufällig „Daten“ oder „Archiv“ heißt, darf nicht in diesen festen Ordnern landen
+    if (RESERVED.includes(top.toLowerCase())) top += " (Kunde)";
     const base = `${top}/${safeName(project)}`;
     let rel = base;
     for (let n = 2; await this.exists(rel); n++) rel = `${base} (${n})`;
     for (const f of subfolders) await mkdir(this.abs(`${rel}/${safeName(f)}`), { recursive: true });
     await mkdir(this.abs(rel), { recursive: true });
     return rel;
+  }
+
+  /** Verschiebt einen Projektordner ins Archiv und gibt den neuen Pfad zurück. */
+  archiveProjectFolder(folder: string) {
+    return this.moveProjectFolder(folder, `${ARCHIVE_FOLDER}/${folder}`);
+  }
+
+  /** Holt einen Projektordner aus dem Archiv an seinen alten Platz zurück. */
+  restoreProjectFolder(folder: string) {
+    const prefix = `${ARCHIVE_FOLDER}/`;
+    return this.moveProjectFolder(folder, folder.startsWith(prefix) ? folder.slice(prefix.length) : folder);
+  }
+
+  /**
+   * Benennt einen Projektordner innerhalb der Freigabe um. Vorhandenes wird nie überschrieben:
+   * Ist das Ziel belegt, wird " (2)" usw. angehängt. Verschoben wird immer nur ein Ordner zur Zeit,
+   * damit sich Prüfung und Umbenennen nicht überschneiden.
+   */
+  moveProjectFolder(from: string, to: string): Promise<string> {
+    const run = this.moving.then(async () => {
+      if (from === to) return from;
+      const source = await lstat(this.abs(from)).catch(() => undefined);
+      if (!source?.isDirectory()) {
+        throw new StorageError(`Der Projektordner „${from}“ wurde auf dem Server nicht gefunden.`, 409);
+      }
+      let target = to;
+      for (let n = 2; await this.exists(target); n++) target = `${to} (${n})`;
+      await mkdir(this.abs(path.posix.dirname(target)), { recursive: true });
+      try {
+        await rename(this.abs(from), this.abs(target));
+      } catch {
+        throw new StorageError("Der Projektordner ließ sich nicht verschieben. Ist noch eine Datei daraus geöffnet?", 409);
+      }
+      // Kundenordner aufräumen; rmdir entfernt nur leere Ordner
+      const parent = path.posix.dirname(from);
+      if (parent !== ".") await rmdir(this.abs(parent)).catch(() => {});
+      return target;
+    });
+    this.moving = run.catch(() => {});
+    return run;
   }
 
   async list(projectFolder: string, sub = ""): Promise<FileEntry[]> {

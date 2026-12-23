@@ -13,6 +13,8 @@ struct FilesView: View {
     /// Nur auf der obersten Ebene von „Daten“ (linke Spalte): Umschalter und gewählter Ordner
     var section: Binding<ProjectsSection>?
     var selection: Binding<String?>?
+    /// Archiviertes Projekt: nur ansehen
+    var readOnly = false
 
     @State private var files: [ProjectFile] = []
     @State private var loaded = false
@@ -25,7 +27,7 @@ struct FilesView: View {
     @State private var deleting: ProjectFile?
 
     private var title: String { path.isEmpty ? (areaId == datenAreaId ? "Daten" : "Dateien") : (path as NSString).lastPathComponent }
-    private var canDelete: Bool { auth.user?.managesProjects == true }
+    private var canDelete: Bool { auth.user?.managesProjects == true && !readOnly }
 
     var body: some View {
         List(selection: selection) {
@@ -44,7 +46,7 @@ struct FilesView: View {
                         if f.isFolder, selection != nil {
                             NavigationLink(value: f.path) { row(f) }
                         } else if f.isFolder {
-                            NavigationLink { FilesView(areaId: areaId, path: f.path) } label: { row(f) }
+                            NavigationLink { FilesView(areaId: areaId, path: f.path, readOnly: readOnly) } label: { row(f) }
                         } else {
                             Button { Task { await open(f) } } label: { row(f) }
                                 .buttonStyle(.plain)
@@ -64,7 +66,7 @@ struct FilesView: View {
         .overlay {
             if loaded && files.isEmpty && error == nil {
                 ContentUnavailableView("Ordner ist leer", systemImage: "folder",
-                                       description: Text("Über + kannst du Dateien hochladen."))
+                                       description: Text(readOnly ? "Das Projekt ist archiviert." : "Über + kannst du Dateien hochladen."))
                     .allowsHitTesting(false) // Umschalter darunter bleibt bedienbar
             }
         }
@@ -75,13 +77,15 @@ struct FilesView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(section == nil ? .inline : .large)
         .toolbar {
-            Menu {
-                Button { showImporter = true } label: { Label("Datei hochladen", systemImage: "square.and.arrow.up") }
-                Button { newFolderName = ""; showNewFolder = true } label: { Label("Neuer Ordner", systemImage: "folder.badge.plus") }
-            } label: {
-                Image(systemName: "plus")
+            if !readOnly {
+                Menu {
+                    Button { showImporter = true } label: { Label("Datei hochladen", systemImage: "square.and.arrow.up") }
+                    Button { newFolderName = ""; showNewFolder = true } label: { Label("Neuer Ordner", systemImage: "folder.badge.plus") }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Hinzufügen")
             }
-            .accessibilityLabel("Hinzufügen")
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { Task { await upload(urls) } }

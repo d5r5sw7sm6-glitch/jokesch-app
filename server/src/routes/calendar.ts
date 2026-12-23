@@ -9,6 +9,17 @@ import type { News } from "../news.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Die Suche reicht zwei Jahre zurück und ein Jahr voraus. */
+const SEARCH_BACK = 2 * 365 * DAY;
+const SEARCH_AHEAD = 365 * DAY;
+/** Höchstens so viele Treffer je Richtung (kommende und vergangene) */
+const SEARCH_LIMIT = 100;
+/** So lange gilt die geladene Terminliste beim Tippen weiter */
+const SEARCH_CACHE_MS = 60_000;
+
+/** Für die Suche: Groß-/Kleinschreibung und Akzente zählen nicht („muller“ findet „Müller“) */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ß/g, "ss");
+
 /** Google-Termin-IDs: Kleinbuchstaben/Ziffern, bei Serienterminen mit „_Datum“ dahinter */
 const eventId = z.string().regex(/^[A-Za-z0-9_-]{1,1024}$/, "Ungültige Termin-ID");
 
@@ -91,8 +102,21 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
   });
   const cal = () => calendar!;
 
+  let searchable: { until: number; events: Promise<CalendarEvent[]> } | null = null;
+  /** Alle Termine im Suchzeitraum. Google selbst findet nur ganze Wörter, deshalb wird hier gesucht. */
+  function searchableEvents() {
+    const now = Date.now();
+    if (!searchable || searchable.until < now) {
+      const entry = { until: now + SEARCH_CACHE_MS, events: cal().list(new Date(now - SEARCH_BACK), new Date(now + SEARCH_AHEAD)) };
+      searchable = entry;
+      entry.events.catch(() => { if (searchable === entry) searchable = null; });
+    }
+    return searchable.events;
+  }
+
   /** Stand merken und den anderen melden. Der Termin steht schon in Google, ein Fehler hier darf ihn nicht scheitern lassen. */
   async function announce(req: FastifyRequest, change: EventChange) {
+    searchable = null;
     try {
       if (change.type === "abgesagt") await forgetEvent(db, change.event.id);
       else await rememberEvent(db, change.event);
@@ -113,6 +137,24 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     if (to.getTime() - from.getTime() > 400 * DAY) return reply.code(400).send({ error: "Zeitraum zu groß (max. 400 Tage)" });
     const [events, paint] = await Promise.all([cal().list(from, to), colorizer(categories)]);
     return events.map((e) => ({ ...paint(e), editable: mayEdit(req, e) }));
+  });
+
+  /**
+   * Volltextsuche in Titel, Ort, Notiz (dort stehen Kunde und Kundennummer aus HIW) und Ersteller.
+   * Alle Wörter müssen vorkommen. Erst kommende Termine (nächster zuerst), dann vergangene (neuester zuerst).
+   */
+  app.get("/calendar/search", async (req) => {
+    const { q } = z.object({ q: z.string().trim().min(2, "Bitte mindestens 2 Zeichen eingeben").max(200) }).parse(req.query);
+    const words = fold(q).split(/\s+/);
+    const [events, paint] = await Promise.all([searchableEvents(), colorizer(categories)]);
+    const hits = events.filter((e) => {
+      const text = fold([e.title, e.location, e.description, e.createdBy].filter(Boolean).join("\n"));
+      return words.every((w) => text.includes(w));
+    }).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    const now = Date.now();
+    const coming = hits.filter((e) => Date.parse(e.end) > now).slice(0, SEARCH_LIMIT);
+    const past = hits.filter((e) => Date.parse(e.end) <= now).reverse().slice(0, SEARCH_LIMIT);
+    return [...coming, ...past].map((e) => ({ ...paint(e), editable: mayEdit(req, e) }));
   });
 
   app.post("/calendar/events", async (req, reply) => {

@@ -194,6 +194,82 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    /// Volltextsuche nach Kunde, Stichwort und Überschrift, auch in vergangenen Terminen
+    func testTerminSuche() {
+        launch()
+        openTab("Kalender")
+        app.buttons["Termine suchen"].firstMatch.tap()
+        let field = app.textFields["Kunde, Stichwort oder Titel"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Suchfeld fehlt")
+        field.tap()
+        field.typeText("beispiel")
+        expect("Beamer kalibrieren", "Suche nach dem Kunden")
+        expect("Vergangene Termine")
+        expect("Aufmaß Heimkino")
+        XCTAssertFalse(element("Weihnachtsfeier").exists)
+        shot("suche-01-kunde")
+        app.buttons["Suche löschen"].tap()
+        field.typeText("verstarker")
+        expect("Verstärker tauschen", "ohne Umlaut gesucht")
+        app.buttons["Suche löschen"].tap()
+        field.typeText("gibtesnicht")
+        expect("Kein Termin gefunden.")
+        app.buttons["Suche löschen"].tap()
+        field.typeText("Weihnacht")
+        element("Weihnachtsfeier").tap()
+        expect("Herkunft: Online")
+        shot("suche-02-termin")
+        app.buttons["Bearbeiten"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["Titel, z. B. Montage TV-Lift"].waitForExistence(timeout: 10), "Bearbeiten aus der Suche öffnet nichts")
+    }
+
+    // MARK: Archiv
+
+    private var projectSearch: XCUIElement { app.searchFields["Kunde oder Projekt"] }
+
+    private func searchProjects(_ text: String) {
+        if !projectSearch.exists { app.swipeDown() }
+        XCTAssertTrue(projectSearch.waitForExistence(timeout: 10), "Projektsuche fehlt")
+        projectSearch.tap()
+        projectSearch.typeText(text)
+    }
+
+    private func tapScrolling(_ title: String) {
+        let button = app.buttons[title].firstMatch
+        for _ in 0..<6 where !(button.exists && button.isHittable) { app.swipeUp() }
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "\(title) fehlt")
+        button.tap()
+    }
+
+    func testArchiv() {
+        launch()
+        openTab("Content")
+        expect("Heimkino Untergeschoss")
+        XCTAssertFalse(element("Gartenbeschallung").exists, "archiviertes Projekt steht in der Übersicht")
+        element("Heimkino Untergeschoss").tap()
+        expect("Projekt-Chat")
+        tapScrolling("Projekt archivieren")
+        XCTAssertTrue(app.alerts["Projekt archivieren?"].waitForExistence(timeout: 10))
+        shot("archiv-01-frage")
+        app.alerts.buttons["Archivieren"].tap()
+        expect("Digital Signage Wartezimmer", "nach dem Archivieren in der Übersicht")
+        expectGone("Heimkino Untergeschoss", "nach dem Archivieren")
+        shot("archiv-02-uebersicht")
+
+        searchProjects("Heimkino")
+        expect("Archiviert", "in der Trefferliste")
+        shot("archiv-03-suche")
+        element("Heimkino Untergeschoss").tap()
+        expect("Archiviert, nur zum Ansehen")
+        XCTAssertFalse(app.buttons["Fotos hinzufügen"].exists)
+        XCTAssertFalse(app.buttons["Dokument hinzufügen"].exists)
+        shot("archiv-04-projekt")
+        tapScrolling("Projekt wiederherstellen")
+        XCTAssertTrue(app.buttons["Projekt archivieren"].waitForExistence(timeout: 10), "nicht wiederhergestellt")
+        expectGone("Archiviert, nur zum Ansehen")
+        shot("archiv-05-wiederhergestellt")
+    }
+
     // MARK: Untere Leiste
 
     /// Ab iOS 26 steht „Mehr“ rechts in einer eigenen Blase, abgesetzt von den übrigen Reitern
@@ -213,6 +289,21 @@ final class DemoUITests: XCTestCase {
         expect("Darstellung")
         XCUIDevice.shared.orientation = .landscapeLeft
         shot("leiste-quer")
+    }
+
+    /// Unter „Mehr“ steht ganz unten nur die Versionsnummer, ohne Build-Nummer
+    func testVersionsnummer() {
+        for look in ["hell", "dunkel"] {
+            launch(["-darstellung", look])
+            openTab("Mehr")
+            let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES 'Version [0-9]+\\\\.[0-9]+\\\\.[0-9]+'")).firstMatch
+            for _ in 0..<4 where !(version.exists && version.isHittable) { app.swipeUp() }
+            XCTAssertTrue(version.waitForExistence(timeout: 10), "Versionsnummer fehlt")
+            // iOS meldet als Rahmen die ganze Listenzeile, „rechts“ zeigt deshalb nur das Bild
+            XCTAssertGreaterThan(version.frame.minY, app.buttons["Demo beenden"].frame.midY, "Versionsnummer steht nicht ganz unten")
+            shot("version-\(look)")
+            app.terminate()
+        }
     }
 
     // MARK: Neuigkeiten
