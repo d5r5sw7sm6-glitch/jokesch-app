@@ -7,11 +7,13 @@ enum APIError: LocalizedError {
     case http(Int, String)
     /// Server nicht erreichbar. `reading`: es sollte nur etwas angezeigt werden.
     case offline(reading: Bool)
+    /// Benutzername und Passwort stimmen, es fehlt der Code aus der Authenticator-App
+    case codeRequired(LoginCodeSource, String)
 
     var errorDescription: String? {
         switch self {
         case .notSignedIn: "Bitte neu anmelden."
-        case .http(_, let message): message
+        case .http(_, let message), .codeRequired(_, let message): message
         case .offline(true): "Keine Verbindung zum Server. Dieser Inhalt ist noch nicht auf dem iPhone gespeichert."
         case .offline(false): "Keine Verbindung zum Server. Offline kannst du nur ansehen, aber nichts ändern oder hochladen."
         }
@@ -71,14 +73,59 @@ final class APIClient {
         let _: OK = try await send("POST", "me/password", ["current": current, "new": new])
     }
 
+    // MARK: Sicherheit (nur Admins)
+
+    func twoFactorStatus() async throws -> TwoFactorStatus {
+        if let demo { return demo.twoFactorStatus }
+        return try await send("GET", "security/two-factor")
+    }
+    /// Neuen Eintrag erzeugen; er gilt erst nach `confirmTwoFactor`
+    func startTwoFactor(_ entry: TwoFactorEntry, password: String) async throws -> TwoFactorSetup {
+        if demo != nil { return DemoStore.twoFactorSetup(entry) }
+        return try await send("POST", "security/two-factor/start", ["entry": entry.rawValue, "password": password])
+    }
+    func confirmTwoFactor(_ entry: TwoFactorEntry, code: String) async throws -> [String] {
+        if let demo { return try demo.confirmTwoFactor(entry, code) }
+        let r: RecoveryCodes = try await send("POST", "security/two-factor/confirm", ["entry": entry.rawValue, "code": code])
+        return r.recoveryCodes
+    }
+    /// Den gemeinsamen Eintrag „Mitarbeiter“ noch einmal zeigen, für die übrigen Admins
+    func showStaffTwoFactor(password: String) async throws -> TwoFactorSetup {
+        if demo != nil { return DemoStore.twoFactorSetup(.staff) }
+        return try await send("POST", "security/two-factor/staff", ["password": password])
+    }
+    func setCodeRequired(_ required: Bool, password: String) async throws -> TwoFactorStatus {
+        if let demo { return try demo.setCodeRequired(required) }
+        return try await send("PUT", "security/two-factor/required", CodeRequirement(required: required, password: password))
+    }
+    func resetTwoFactor(of userId: String, password: String) async throws -> TwoFactorStatus {
+        if let demo { return demo.resetTwoFactor(userId) }
+        return try await send("POST", "security/two-factor/reset", ["userId": userId, "password": password])
+    }
+    func blockedAddresses() async throws -> [BlockedAddress] {
+        if let demo { return demo.blockedAddresses }
+        return try await send("GET", "security/blocked-addresses")
+    }
+    func releaseAddress(_ address: String) async throws {
+        if let demo { demo.blockedAddresses.removeAll { $0.address == address }; return }
+        let _: OK = try await send("POST", "security/blocked-addresses/release", ["address": address])
+        await refreshNews()
+    }
+
     // MARK: Anmeldung (ohne Sitzungs-Token)
 
-    nonisolated static func login(username: String, password: String) async throws -> LoginResult {
+    nonisolated static func login(username: String, password: String, code: String = "") async throws -> LoginResult {
         var req = URLRequest(url: AppConfig.serverURL.appending(path: "api/auth/login"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(["username": username, "password": password])
+        var fields = ["username": username, "password": password]
+        if !code.isEmpty { fields["code"] = code }
+        req.httpBody = try JSONEncoder().encode(fields)
         let (data, response) = try await URLSession.shared.data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode != 200,
+           let missing = try? JSONDecoder().decode(CodeRequiredBody.self, from: data) {
+            throw APIError.codeRequired(missing.codeRequired, missing.error)
+        }
         try check(data, response)
         return try JSONDecoder().decode(LoginResult.self, from: data)
     }
@@ -368,7 +415,7 @@ final class APIClient {
 
     /// Die neuesten Fotos aus dem Ordner "Fotos" (max. 60).
     func photos(in projectId: String) async throws -> [ProjectPhoto] {
-        if let demo { return demo.photos[projectId, default: []] }
+        if let demo { return demo.projectPhotos(projectId) }
         let images = try await files(in: projectId, path: "Fotos")
             .filter { !$0.isFolder && $0.isImage }
             .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
@@ -401,6 +448,29 @@ final class APIClient {
     func files(in projectId: String, path: String) async throws -> [ProjectFile] {
         if let demo { return demo.files(projectId, path) }
         return try await send("GET", "\(Self.area(projectId))/files", query: ["path": path])
+    }
+
+    /// Ordner und Dateien, deren Name den Suchtext enthält, in allen Unterordnern
+    func searchFiles(in projectId: String, _ query: String) async throws -> FileSearchResult {
+        if let demo { return demo.searchFiles(projectId, query) }
+        return try await send("GET", "\(Self.area(projectId))/files/search", query: ["q": query])
+    }
+
+    /// Datei herunterladen und für die Vorschau bereitlegen
+    func previewRequest(for f: ProjectFile, in areaId: String) async throws -> PreviewRequest {
+        // eigener Unterordner, damit die Vorschau den echten Dateinamen zeigt
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url: URL
+        if f.size > FileThumbnails.maxBytes, !isDemo {
+            url = dir.appending(path: f.name)
+            try await downloadFile(in: areaId, path: f.path, to: url)
+        } else {
+            let shown = ImageFormat.forPreview(f.name, try await fileData(in: areaId, path: f.path))
+            url = dir.appending(path: shown.name)
+            try shown.data.write(to: url)
+        }
+        return PreviewRequest(urls: [url], start: 0, serverPaths: [url: f.path])
     }
 
     func fileData(in projectId: String, path: String) async throws -> Data {
@@ -518,6 +588,7 @@ final class APIClient {
     }
 
     private struct ErrorBody: Decodable { let error: String }
+    private struct CodeRequiredBody: Decodable { let error: String; let codeRequired: LoginCodeSource }
     private struct Empty: Encodable {}
     private struct OK: Decodable {}
 

@@ -97,6 +97,13 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 
 - **Neuigkeiten und Mitteilungen** (Server + App): Glocke, Zahl am App-Symbol, Apple Push, siehe
   [mitteilungen.md](mitteilungen.md).
+- **Mac-Ansicht** (0.1.2): Auf dem Mac läuft die iPad-App mit eigener Aufteilung (`JKPlatform.isMac`, Bausteine in
+  `ios/JokeschApp/Views/Mac/MacStyle.swift`): Seitenleiste, Liste neben dem Inhalt, Dateien aus dem Finder ablegen.
+  Im iPad-Simulator mit dem Startargument `-mac-ansicht`. macOS verkleinert iPad-Apps, `JKMac.scale` gleicht das aus.
+- **Sicherheit in der App** (0.1.2, `SecurityView.swift`, nur Admins): Zwei-Faktor einrichten, Code verlangen, gesperrte
+  Adressen aufheben. Ablauf und Notfall: `docs/sicherheit.md`.
+- **Kalender-Woche** zeigt nur 8 bis 20 Uhr (`TimelineLayout`), Termine davor und danach stehen am Rand. E-Mails öffnen
+  Spark (`MailLinks`), ohne Spark die eingestellte Mail-App.
 - **Teilen aus anderen Apps** (`ios/JokeschTeilen`): „Jokesch“ im Teilen-Menü von Fotos, Dateien, Mail usw. speichert
   bis zu 50 Dateien (je höchstens 500 MB) in einem Projektordner oder unter „Daten“. Eigene kleine Erweiterung mit
   eigenem Server-Zugang; die Anmeldung liest sie aus dem gemeinsamen Schlüsselbund.

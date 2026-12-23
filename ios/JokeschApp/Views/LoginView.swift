@@ -5,10 +5,12 @@ struct LoginView: View {
     @State private var busy = false
     @State private var username = ""
     @State private var password = ""
+    @State private var code = ""
     @FocusState private var focus: Field?
-    private enum Field { case username, password }
+    private enum Field { case username, password, code }
 
-    private var canSubmit: Bool { !username.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty && !busy }
+    private var canSubmit: Bool { !username.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty && !busy
+        && (auth.codeRequired == nil || !code.trimmingCharacters(in: .whitespaces).isEmpty) }
 
     var body: some View {
         ZStack {
@@ -50,6 +52,7 @@ struct LoginView: View {
                             .focused($focus, equals: .password)
                             .onSubmit(submit)
                             .jkInputField()
+                        if let source = auth.codeRequired { codeField(source) }
                     }
                     .padding(.top, 36)
 
@@ -86,6 +89,31 @@ struct LoginView: View {
             }
             .scrollDismissesKeyboard(.immediately)
         }
+        // anderer Benutzer: wieder von vorn, ohne Code
+        .onChange(of: username) { auth.codeRequired = nil }
+    }
+
+    /// Zweiter Schritt der Anmeldung. Admins können statt des Codes auch einen Notfall-Code eingeben.
+    private func codeField(_ source: LoginCodeSource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(source == .own
+                 ? "Gib den 6-stelligen Code aus deiner Authenticator-App ein, Eintrag mit deinem Namen. Handy nicht da? Dann geht auch einer deiner Notfall-Codes."
+                 : "Dieses Gerät ist neu. Frag einen Admin nach dem aktuellen 6-stelligen Code für Mitarbeiter und gib ihn gleich ein, er gilt nur kurz.")
+                .font(JKFont.light(14))
+                .foregroundStyle(Color.jkMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            TextField("Code", text: $code)
+                .textContentType(.oneTimeCode)
+                .keyboardType(source == .own ? .asciiCapable : .numberPad)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($focus, equals: .code)
+                .onSubmit(submit)
+                .jkInputField()
+        }
+        .onAppear { focus = .code }
     }
 
     private func submit() {
@@ -93,8 +121,10 @@ struct LoginView: View {
         busy = true
         focus = nil
         Task {
-            await auth.signIn(username: username.trimmingCharacters(in: .whitespaces), password: password)
-            if auth.state != .signedIn { password = "" }
+            await auth.signIn(username: username.trimmingCharacters(in: .whitespaces), password: password,
+                              code: auth.codeRequired == nil ? "" : code.trimmingCharacters(in: .whitespaces))
+            code = ""
+            if auth.state != .signedIn && auth.codeRequired == nil { password = "" }
             busy = false
         }
     }

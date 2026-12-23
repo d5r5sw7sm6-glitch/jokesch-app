@@ -1,3 +1,4 @@
+import Network
 import XCTest
 
 /// Bedient die App im Demo-Modus (erfundene Daten, kein Server) und legt Bildschirmfotos ab.
@@ -223,6 +224,183 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Titel, z. B. Montage TV-Lift"].waitForExistence(timeout: 10), "Bearbeiten aus der Suche öffnet nichts")
     }
 
+    /// Woche nur von 8 bis 20 Uhr, Termine davor und danach am Rand mit ihrer echten Uhrzeit
+    func testWocheAchtBisZwanzig() {
+        launch()
+        openTab("Kalender")
+        app.segmentedControls.buttons["Woche"].tap()
+        XCTAssertTrue(mine.waitForExistence(timeout: 10))
+        if mine.isSelected { mine.tap() }
+        let first = app.staticTexts["08:00"].firstMatch, last = app.staticTexts["20:00"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10) && first.isHittable, "8 Uhr fehlt")
+        XCTAssertTrue(last.exists && last.isHittable, "20 Uhr ist nicht ohne Schieben zu sehen")
+        for hour in ["00:00", "07:00", "21:00", "23:00"] { XCTAssertFalse(app.staticTexts[hour].exists, "\(hour) steht im Raster") }
+        let early = element("06:30–07:15")
+        XCTAssertTrue(early.waitForExistence(timeout: 10), "Termin vor 8 Uhr fehlt")
+        XCTAssertEqual(early.frame.minY, first.frame.midY, accuracy: 6, "Termin vor 8 Uhr steht nicht am oberen Rand")
+        let party = element("Weihnachtsfeier")
+        XCTAssertTrue(party.exists)
+        XCTAssertTrue(party.label.contains("18:00–23:00"), party.label)
+        XCTAssertLessThanOrEqual(party.frame.maxY, last.frame.midY + 6, "Termin ragt über 20 Uhr hinaus")
+        shot("woche-01-hochkant")
+        let y = first.frame.minY
+        app.swipeUp()
+        XCTAssertEqual(first.frame.minY, y, accuracy: 1, "Woche lässt sich noch schieben")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(last.waitForExistence(timeout: 10) && last.isHittable, "quer fehlt 20 Uhr")
+        shot("woche-02-quer")
+    }
+
+    // MARK: Sicherheit
+
+    func testSicherheit() {
+        launch()
+        openTab("Mehr")
+        tapScrolling("Sicherheit")
+        expect("Noch nicht eingerichtet")
+        XCTAssertFalse(app.switches["Code beim Anmelden verlangen"].firstMatch.isEnabled, "lässt sich zu früh einschalten")
+        shot("sicherheit-01-leer")
+        for (row, name) in [("Meine Anmeldung", "eigen"), ("Mitarbeiter, Noch nicht", "mitarbeiter")] {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", row)).firstMatch.tap()
+            let password = app.secureTextFields["Dein Passwort"]
+            XCTAssertTrue(password.waitForExistence(timeout: 10))
+            password.tap()
+            password.typeText("demo")
+            app.buttons["Weiter"].tap()
+            XCTAssertTrue(app.buttons["Schlüssel kopieren"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.images["QR-Code für die Authenticator-App"].exists)
+            shot("sicherheit-02-\(name)")
+            let code = app.textFields["6-stelliger Code"]
+            for _ in 0..<3 where !(code.exists && code.isHittable) { app.swipeUp() }
+            code.tap()
+            code.typeText("123456")
+            app.buttons["Bestätigen"].tap()
+            expect("ist eingerichtet")
+            if name == "eigen" { expect("Notfall-Codes") }
+            shot("sicherheit-03-\(name)-fertig")
+            app.buttons["Fertig"].tap()
+        }
+        let toggle = app.switches["Code beim Anmelden verlangen"].firstMatch
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        XCTAssertTrue(app.alerts["Code beim Anmelden verlangen?"].waitForExistence(timeout: 10))
+        app.alerts.secureTextFields.firstMatch.tap()
+        app.alerts.secureTextFields.firstMatch.typeText("demo")
+        app.alerts.buttons["Verlangen"].tap()
+        expect("Jede neue Anmeldung braucht einen Code")
+        shot("sicherheit-04-an")
+        let release = app.buttons["Sperre für 203.0.113.7 aufheben"]
+        for _ in 0..<4 where !(release.exists && release.isHittable) { app.swipeUp() }
+        release.tap()
+        expect("Zurzeit ist keine Adresse gesperrt")
+        shot("sicherheit-05-aufgehoben")
+    }
+
+    /// Anmeldung in zwei Schritten gegen einen nachgebauten Server im Test
+    func testAnmeldungMitCode() throws {
+        let server = try LoginServer()
+        defer { server.stop() }
+        app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-test-server", "http://127.0.0.1:\(server.port)"]
+        app.launch()
+        let user = app.textFields["Benutzername"], password = app.secureTextFields["Passwort"], code = app.textFields["Code"]
+        XCTAssertTrue(user.waitForExistence(timeout: 30))
+        XCTAssertFalse(code.exists)
+        func fill(_ name: String) {
+            user.tap()
+            user.typeText(name)
+            password.tap()
+            password.typeText("geheim")
+            app.buttons["Anmelden"].tap()
+        }
+        fill("eva")
+        XCTAssertTrue(code.waitForExistence(timeout: 10), "Feld für den Code fehlt")
+        expect("Frag einen Admin")
+        XCTAssertFalse(element("Bitte zuerst die App aktualisieren").exists)
+        shot("anmeldung-01-code")
+        code.tap()
+        code.typeText("000000")
+        app.buttons["Anmelden"].tap()
+        expect("Der Code stimmt nicht")
+        shot("anmeldung-02-falsch")
+        code.tap()
+        code.typeText("123456")
+        app.buttons["Anmelden"].tap()
+        XCTAssertTrue(app.buttons["Mehr"].firstMatch.waitForExistence(timeout: 20) || app.tabBars.buttons["Mehr"].exists, "nicht angemeldet")
+        let later = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 0)
+        if later.waitForExistence(timeout: 5) { later.tap() }
+        openTab("Mehr")
+        tapScrolling("Abmelden")
+        XCTAssertTrue(user.waitForExistence(timeout: 10))
+    }
+
+    // MARK: Mac-Ansicht (auf dem iPad quer nachgestellt)
+
+    func testMacAnsicht() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Die Mac-Ansicht braucht die Breite eines iPads")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        for look in ["hell", "dunkel"] {
+            launch(["-mac-ansicht", "-darstellung", look])
+            // Projekte
+            expect("Beteiligte")
+            expect("Dokumente und Pläne")
+            expect("Angebot Beispiel.pdf")
+            expect("Dateien aus dem Finder einfach hierher ziehen")
+            shot("mac-01-projekt-\(look)")
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Heimkino Untergeschoss'")).firstMatch.tap()
+            expect("Jens Schmitz")
+            app.buttons["Alle Ordner"].tap()
+            expect("Pläne")
+            app.navigationBars.buttons.firstMatch.tap()
+            app.segmentedControls.buttons["Daten"].tap()
+            let folders = app.textFields["Ordner oder Datei"]
+            XCTAssertTrue(folders.waitForExistence(timeout: 10))
+            folders.tap()
+            folders.typeText("briefe")
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Briefe'")).firstMatch.tap()
+            expect("Anschreiben Vorlage.pdf")
+            shot("mac-02-daten-\(look)")
+            app.segmentedControls.buttons["Projekte"].tap()
+
+            // Chat: Eingabefeld immer da, Eingabetaste sendet
+            openTab("Chat")
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Heimkino Untergeschoss'")).firstMatch.tap()
+            expect("Kalibrierung mache ich übermorgen.")
+            let field = app.textViews["Nachricht"].exists ? app.textViews["Nachricht"] : app.textFields["Nachricht"]
+            XCTAssertTrue(field.waitForExistence(timeout: 10) && field.isHittable, "Eingabefeld fehlt")
+            field.tap()
+            field.typeText("Test vom Mac\n")
+            XCTAssertTrue(app.staticTexts["Test vom Mac"].waitForExistence(timeout: 10), "Eingabetaste sendet nicht")
+            shot("mac-03-chat-\(look)")
+            app.buttons["Projekt öffnen"].tap()
+            expect("Jens Schmitz", "nach „Projekt öffnen“")
+
+            // Kalender
+            openTab("Kalender")
+            app.segmentedControls.buttons["Woche"].tap()
+            XCTAssertTrue(app.staticTexts["08:00"].waitForExistence(timeout: 10) && app.staticTexts["20:00"].isHittable)
+            shot("mac-04-kalender-\(look)")
+            for view in ["Monat", "Übersicht", "Liste"] {
+                app.segmentedControls.buttons[view].tap()
+                shot("mac-05-\(view)-\(look)")
+            }
+
+            // Kunden
+            openTab("Kunden")
+            customerSearch.tap()
+            customerSearch.typeText("Muster")
+            element("Musterbau GmbH").tap()
+            expect("Kunden-Nr. 11502")
+            expect("WLAN-Access-Point")
+            shot("mac-06-kunde-\(look)")
+            openTab("Mehr")
+            expect("Darstellung")
+            shot("mac-07-mehr-\(look)")
+            app.terminate()
+        }
+    }
+
     // MARK: Archiv
 
     private var projectSearch: XCUIElement { app.searchFields["Kunde oder Projekt"] }
@@ -296,7 +474,7 @@ final class DemoUITests: XCTestCase {
         for look in ["hell", "dunkel"] {
             launch(["-darstellung", look])
             openTab("Mehr")
-            let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES 'Version [0-9]+\\\\.[0-9]+\\\\.[0-9]+'")).firstMatch
+            let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES 'Version: [0-9]+\\\\.[0-9]+\\\\.[0-9]+'")).firstMatch
             for _ in 0..<4 where !(version.exists && version.isHittable) { app.swipeUp() }
             XCTAssertTrue(version.waitForExistence(timeout: 10), "Versionsnummer fehlt")
             // iOS meldet als Rahmen die ganze Listenzeile, „rechts“ zeigt deshalb nur das Bild
@@ -393,6 +571,42 @@ final class DemoUITests: XCTestCase {
         shot("daten-07-projekt")
     }
 
+    /// Suche unter „Daten“: gleiches Feld an gleicher Stelle wie bei „Projekte“, findet auch in Unterordnern
+    func testDatenSuche() {
+        launch()
+        openTab("Content")
+        expect("Heimkino Untergeschoss")
+        if !projectSearch.exists { app.swipeDown() }
+        XCTAssertTrue(projectSearch.waitForExistence(timeout: 10), "Projektsuche fehlt")
+        let before = projectSearch.frame
+        app.segmentedControls.buttons["Daten"].tap()
+        expect("Vorlagen")
+        let search = app.searchFields["Ordner oder Datei"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "Suchfeld unter „Daten“ fehlt oder ist verborgen")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(search.frame.minY, before.minY, accuracy: 1, "Suchfeld springt beim Umschalten")
+        XCTAssertEqual(search.frame.width, before.width, accuracy: 1)
+        shot("suche-daten-01-feld")
+        search.tap()
+        search.typeText("vorlage")
+        expect("Anschreiben Vorlage.pdf", "aus dem Unterordner Briefe")
+        expect("Vorlagen › Briefe")
+        expectGone("Preislisten", "in den Treffern")
+        shot("suche-daten-02-treffer")
+        element("Anschreiben Vorlage.pdf").tap()
+        Thread.sleep(forTimeInterval: 3)
+        shot("suche-daten-03-pdf")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "gibtesnicht")
+        expect("Nichts gefunden")
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11) + "briefe")
+        element("Briefe").tap()
+        expect("Anschreiben Vorlage.pdf", "im geöffneten Ordner")
+        shot("suche-daten-04-ordner")
+    }
+
     /// Teilen-Menü: PDF aus der Vorschau an „Jokesch“ schicken und in einem Projektordner speichern
     func testTeilen() {
         launch()
@@ -465,5 +679,53 @@ final class DemoUITests: XCTestCase {
         expect("Foto 2026-12-11")
         expect("Foto 2026-12-12")
         shot("dateien-04-geloescht")
+    }
+}
+
+/// Nachgebaute Anmeldung: Passwort stimmt immer, danach wird der Code 123456 verlangt
+private final class LoginServer {
+    private let listener: NWListener
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    init() throws {
+        listener = try NWListener(using: .tcp)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.newConnectionHandler = { c in
+            c.start(queue: .global())
+            Self.read(c, Data())
+        }
+        listener.start(queue: .global())
+        guard ready.wait(timeout: .now() + 10) == .success else { throw URLError(.cannotConnectToHost) }
+    }
+
+    func stop() { listener.cancel() }
+
+    private static func read(_ c: NWConnection, _ sofar: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, finished, error in
+            let all = sofar + (data ?? Data())
+            let text = String(decoding: all, as: UTF8.self)
+            guard let head = text.range(of: "\r\n\r\n") else {
+                if finished || error != nil { c.cancel() } else { read(c, all) }
+                return
+            }
+            let length = text[..<head.lowerBound].lowercased().components(separatedBy: "content-length: ").dropFirst().first
+                .flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+            if text[head.upperBound...].utf8.count < length, !finished, error == nil { return read(c, all) }
+            let (status, body) = answer(String(text.prefix { $0 != "\r" }), String(text[head.upperBound...]))
+            let reply = "HTTP/1.1 \(status) X\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+
+    private static func answer(_ line: String, _ body: String) -> (Int, String) {
+        let user = #"{"id":"11111111-1111-4111-8111-111111111111","username":"eva","displayName":"Eva Beispiel","role":"mitarbeiter","active":true}"#
+        if line.contains("/auth/login") {
+            if body.contains("123456") { return (200, #"{"token":"test","user":\#(user)}"#) }
+            if body.contains("\"code\"") { return (401, #"{"error":"Der Code stimmt nicht oder wurde schon benutzt.","codeRequired":"admin"}"#) }
+            return (401, #"{"error":"Bitte zuerst die App aktualisieren.","codeRequired":"admin"}"#)
+        }
+        if line.contains("/api/me ") { return (200, user) }
+        return (404, #"{"error":"Gibt es im Test nicht"}"#)
     }
 }

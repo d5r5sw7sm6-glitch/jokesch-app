@@ -148,6 +148,7 @@ private struct NewsRow: View {
         case .projekt: AppTab.projekte.icon
         case .ueberstunden: "clock"
         case .antraege: "checkmark.circle"
+        case .sicherheit: "lock.shield"
         case .sonstiges: "bell"
         }
     }

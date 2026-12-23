@@ -8,10 +8,16 @@ struct CustomersView: View {
     @State private var searching = false
     @State private var error: String?
     @State private var recent: [HiwCustomer] = []
+    /// Mac: rechts gezeigter Kunde
+    @State private var selected: HiwCustomer?
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
+        if JKPlatform.isMac { macBody } else { phoneBody }
+    }
+
+    private var phoneBody: some View {
         NavigationStack {
             List {
                 Section { searchField }
@@ -74,6 +80,55 @@ struct CustomersView: View {
             .onAppear { recent = RecentCustomers.load() }
             .task { await refreshTiers() }
         }
+    }
+
+    private var macBody: some View {
+        let list = trimmed.count < 2 ? recent : Array(results.prefix(300))
+        return HStack(spacing: 0) {
+            MacListColumn(title: "Kunden", prompt: "Name, Straße, Ort oder Telefon", search: $query) {
+                if searching { ProgressView().controlSize(.small) }
+            } extra: {
+                EmptyView()
+            } rows: {
+                Text(macHint).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted)
+                    .padding(.horizontal, JKMac.pt(10)).padding(.bottom, JKMac.pt(4))
+                ForEach(list) { c in
+                    MacListRow(title: c.name, subtitle: c.firma ?? c.address ?? "Kunden-Nr. \(String(c.kundnr))",
+                               selected: c.kundnr == selected?.kundnr) { selected = c } leading: {
+                        CustomerAvatar(name: c.name, tier: c.stufe, size: JKMac.pt(34))
+                    }
+                }
+            }
+            Group {
+                if let selected {
+                    NavigationStack { CustomerDetailView(customer: selected) { keepRecentOrder() } }
+                        .id(selected.kundnr)
+                } else {
+                    ContentUnavailableView("Kein Kunde ausgewählt", systemImage: AppTab.kunden.icon,
+                                           description: Text("Suche links nach einem Kunden."))
+                        .jkScreen()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .tint(Color.jkBlue)
+        .task(id: query) { await search() }
+        .onAppear { recent = RecentCustomers.load() }
+        .task { await refreshTiers() }
+    }
+
+    private var macHint: String {
+        if trimmed.count < 2 { return recent.isEmpty ? "Oben nach einem Kunden aus HIW suchen. Mehrere Wörter grenzen ein." : "Zuletzt angesehen" }
+        if let error { return error }
+        if results.isEmpty { return searching ? "Wird gesucht …" : "Kein Kunde gefunden. Name, Straße, Ort oder Telefon versuchen." }
+        return results.count > 300 ? "Über 300 Treffer, bitte genauer suchen" : "\(results.count) Treffer"
+    }
+
+    /// Mac: Die Liste steht daneben und soll beim Anklicken nicht umspringen
+    private func keepRecentOrder() {
+        let fresh = RecentCustomers.load()
+        if Set(fresh.map(\.kundnr)) != Set(recent.map(\.kundnr)) { recent = fresh; return }
+        recent = recent.map { old in fresh.first { $0.kundnr == old.kundnr } ?? old }
     }
 
     /// Eigenes Suchfeld in der Liste: Mit `.searchable` war beim ersten Öffnen entweder das Feld verborgen oder der Titel klein
@@ -237,6 +292,7 @@ struct CustomerDetailView: View {
     @State private var filter = ""
     @State private var newEvent = false
     @State private var eventSaved = false
+    @Environment(\.openURL) private var openURL
     @FocusState private var filterFocused: Bool
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -275,6 +331,46 @@ struct CustomerDetailView: View {
     }
 
     var body: some View {
+        Group {
+            if JKPlatform.isMac {
+                macPage
+            } else {
+                phonePage
+            }
+        }
+        .sheet(isPresented: $newEvent) {
+            EventFormView(event: nil, customer: contact.asCustomer) { input in
+                _ = try await api.addEvent(input)
+                eventSaved = true
+            }
+        }
+        .task {
+            RecentCustomers.add(customer)
+            onSeen()
+            await load()
+        }
+    }
+
+    private var phonePage: some View {
+        phoneList
+        .font(JKFont.regular(16))
+        .jkReadableWidth()
+        .jkScreen()
+        .navigationTitle(contact.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if bigButton { eventButton }
+        }
+        .toolbar {
+            if !bigButton {
+                Button { newEvent = true } label: { Image(systemName: eventSaved ? "checkmark" : "calendar.badge.plus") }
+                    .accessibilityLabel("Termin für diesen Kunden")
+            }
+        }
+        .refreshable { await load() }
+    }
+
+    private var phoneList: some View {
         List {
             Section {
                 VStack(spacing: 4) {
@@ -311,7 +407,7 @@ struct CustomerDetailView: View {
                 link("Telefon 1", contact.telefon1, url: contact.telefon1.flatMap { PhoneLinks.url(for: $0) })
                 link("Telefon 2", contact.telefon2, url: contact.telefon2.flatMap { PhoneLinks.url(for: $0) })
                 link("Mobil", contact.mobil, url: contact.mobil.flatMap { PhoneLinks.url(for: $0) })
-                link("E-Mail", contact.email, url: contact.email.flatMap { URL(string: "mailto:\($0)") })
+                link("E-Mail", contact.email, url: contact.email.flatMap { MailLinks.url(for: $0) })
             } header: {
                 Text("Kontakt").font(JKFont.semibold(14)).foregroundStyle(Color.jkMuted)
             } footer: {
@@ -382,32 +478,147 @@ struct CustomerDetailView: View {
                 .listRowBackground(Color.jkSurface)
             }
         }
-        .font(JKFont.regular(16))
-        .jkReadableWidth()
-        .jkScreen()
-        .navigationTitle(contact.displayName)
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            if bigButton { eventButton }
-        }
-        .toolbar {
-            if !bigButton {
-                Button { newEvent = true } label: { Image(systemName: eventSaved ? "checkmark" : "calendar.badge.plus") }
-                    .accessibilityLabel("Termin für diesen Kunden")
+    }
+
+    // MARK: Mac
+
+    private var macPage: some View {
+        MacPage { width in
+            if width >= JKMac.pt(640) {
+                HStack(spacing: JKMac.pt(16)) { macTitle; Spacer(minLength: 0); macButtons }
+            } else {
+                VStack(alignment: .leading, spacing: JKMac.pt(14)) { macTitle; macButtons }
+            }
+            if width >= JKMac.pt(740) {
+                HStack(alignment: .top, spacing: JKMac.pt(24)) {
+                    macContact.frame(width: JKMac.pt(260))
+                    macKartei.frame(maxWidth: .infinity)
+                }
+            } else {
+                macContact
+                macKartei
             }
         }
-        .sheet(isPresented: $newEvent) {
-            EventFormView(event: nil, customer: contact.asCustomer) { input in
-                _ = try await api.addEvent(input)
-                eventSaved = true
+        .jkMacHideBar()
+    }
+
+    private var macTitle: some View {
+        HStack(spacing: JKMac.pt(16)) {
+            CustomerAvatar(name: contact.displayName, tier: contact.stufe, size: JKMac.pt(56)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(contact.displayName).font(JKMac.heavy(24)).foregroundStyle(Color.jkText).accessibilityAddTraits(.isHeader)
+                if let firma = contact.firmaZusatz { Text(firma).font(JKMac.medium(13)).foregroundStyle(Color.jkText) }
+                Text("Kunden-Nr. \(String(contact.kundnr)) aus HIW" + (contact.stufe.map { ", \($0.title)" } ?? ""))
+                    .font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
             }
         }
-        .refreshable { await load() }
-        .task {
-            RecentCustomers.add(customer)
-            onSeen()
-            await load()
+    }
+
+    private var macButtons: some View {
+        let phone = contact.mobil ?? contact.telefon1 ?? contact.telefon2
+        return HStack(spacing: JKMac.pt(8)) {
+            macLink("Anrufen", phone.flatMap { PhoneLinks.url(for: $0) })
+            macLink("E-Mail", contact.email.flatMap { MailLinks.url(for: $0) })
+            macLink("Karte", contact.address.flatMap { MapLinks.url(for: $0) })
+            Button(eventSaved ? "Termin eingetragen" : "Neuer Termin") { newEvent = true }
+                .buttonStyle(MacButtonStyle(prominent: true))
         }
+    }
+
+    private func macLink(_ title: String, _ url: URL?) -> some View {
+        Button(title) { if let url { openURL(url) } }
+            .buttonStyle(MacButtonStyle())
+            .disabled(url == nil)
+    }
+
+    private var macContact: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+            MacSectionTitle("Kontakt")
+            VStack(alignment: .leading, spacing: JKMac.pt(12)) {
+                if let address = contact.address {
+                    macField("Adresse", [contact.streetLine, contact.cityLine].compactMap { $0 }.joined(separator: "\n"), MapLinks.url(for: address))
+                }
+                if let t = contact.telefon1 { macField("Telefon", t, PhoneLinks.url(for: t)) }
+                if let t = contact.telefon2 { macField("Telefon 2", t, PhoneLinks.url(for: t)) }
+                if let t = contact.mobil { macField("Mobil", t, PhoneLinks.url(for: t)) }
+                if let m = contact.email { macField("E-Mail", m, MailLinks.url(for: m)) }
+                if contact.address == nil && contact.telefon1 == nil && contact.mobil == nil && contact.email == nil {
+                    Text("Keine Kontaktdaten in HIW").font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
+                }
+                if let detailError { Text(detailError).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+            }
+            .padding(.horizontal, JKMac.pt(16))
+            .padding(.vertical, JKMac.pt(14))
+            .macCard()
+        }
+    }
+
+    private func macField(_ label: String, _ value: String, _ url: URL?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted)
+            if let url {
+                Link(destination: url) { Text(value).multilineTextAlignment(.leading) }
+                    .font(JKMac.medium(13)).foregroundStyle(Color.jkBlue)
+                    .contextMenu { Button { UIPasteboard.general.string = value } label: { Label("Kopieren", systemImage: "doc.on.doc") } }
+            } else {
+                Text(value).font(JKMac.medium(13)).foregroundStyle(Color.jkText).textSelection(.enabled)
+            }
+        }
+    }
+
+    private var macKartei: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+            HStack(spacing: JKMac.pt(12)) {
+                MacSectionTitle("Kartei")
+                if !items.isEmpty { Text(countText).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+                Spacer()
+                MacSearchField(prompt: "Gerät oder Fabrikat", text: $filter, width: 220)
+            }
+            LazyVStack(spacing: 0) {
+                macRow("Datum", "Bezeichnung", "Fabrikat", "Menge", head: true)
+                ForEach(Array(filtered.enumerated()), id: \.offset) { _, i in
+                    Rectangle().fill(Color.jkLine).frame(height: 1)
+                    macRow(i.date?.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(JKDate.de)) ?? "–",
+                           i.bezeichnung + (i.art == "L" ? " (Lieferschein)" : ""), i.fabrikat ?? "", i.mengeText ?? "",
+                           negative: (i.menge ?? 0) < 0)
+                }
+                if let note = karteiNote {
+                    Text(note).font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(JKMac.pt(16))
+                }
+            }
+            .macCard()
+            if more {
+                HStack(spacing: JKMac.pt(10)) {
+                    Button("Ältere Positionen laden") { Task { await loadMore() } }
+                        .buttonStyle(MacButtonStyle())
+                        .disabled(loadingMore)
+                    if loadingMore { ProgressView().controlSize(.small) }
+                    if !filter.isEmpty { Text("Der Filter durchsucht nur die geladenen Positionen.").font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+                }
+            }
+        }
+    }
+
+    private var karteiNote: String? {
+        if loading && items.isEmpty { return "Wird geladen …" }
+        if let karteiError { return karteiError }
+        if items.isEmpty { return "In der Kartei steht noch nichts." }
+        return filtered.isEmpty ? "Nichts passt zum Filter." : nil
+    }
+
+    private func macRow(_ date: String, _ name: String, _ brand: String, _ count: String, head: Bool = false, negative: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: JKMac.pt(16)) {
+            Text(date).foregroundStyle(Color.jkMuted).frame(width: JKMac.pt(84), alignment: .leading)
+            Text(name).font(head ? JKMac.medium(12) : JKMac.medium(13)).frame(maxWidth: .infinity, alignment: .leading)
+            Text(brand).frame(width: JKMac.pt(120), alignment: .leading)
+            Text(count).foregroundStyle(negative ? Color.orange : head ? Color.jkMuted : Color.jkText).frame(width: JKMac.pt(56), alignment: .trailing)
+        }
+        .font(head ? JKMac.medium(12) : JKMac.regular(13))
+        .foregroundStyle(head ? Color.jkMuted : Color.jkText)
+        .padding(.horizontal, JKMac.pt(16))
+        .padding(.vertical, JKMac.pt(9))
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Teile
@@ -432,7 +643,7 @@ struct CustomerDetailView: View {
         return HStack(spacing: 8) {
             ActionButton(title: "Anrufen", icon: "phone.fill", url: phone.flatMap { PhoneLinks.url(for: $0) })
             ActionButton(title: "Nachricht", icon: "message.fill", url: contact.mobil.flatMap { PhoneLinks.url(for: $0, scheme: "sms") })
-            ActionButton(title: "E-Mail", icon: "envelope.fill", url: contact.email.flatMap { URL(string: "mailto:\($0)") })
+            ActionButton(title: "E-Mail", icon: "envelope.fill", url: contact.email.flatMap { MailLinks.url(for: $0) })
             ActionButton(title: "Karte", icon: "map.fill", url: contact.address.flatMap { MapLinks.url(for: $0) })
         }
     }

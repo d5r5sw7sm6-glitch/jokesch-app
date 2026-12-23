@@ -42,6 +42,28 @@ extension UIColor {
     }
 }
 
+/// Läuft die iPad-App auf einem Mac? Dort gilt eine eigene Aufteilung (Seitenleiste links, Liste neben dem Inhalt).
+/// `-mac-ansicht` beim Start zeigt sie auch im iPad-Simulator, für die Tests.
+enum JKPlatform {
+    static let isMac = ProcessInfo.processInfo.isiOSAppOnMac || ProcessInfo.processInfo.arguments.contains("-mac-ansicht")
+}
+
+/// Maße und Schrift der Mac-Ansicht. Alle Werte sind Mac-Punkte wie im Entwurf.
+enum JKMac {
+    /// macOS zeigt iPad-Apps verkleinert (77 %). `-mac-mass 1.0` beim Start überschreibt den Ausgleich.
+    static let scale: CGFloat = {
+        let given = UserDefaults.standard.double(forKey: "mac-mass")
+        if given > 0 { return given }
+        return ProcessInfo.processInfo.isiOSAppOnMac ? 1.3 : 1
+    }()
+    static func pt(_ value: CGFloat) -> CGFloat { (value * scale).rounded() }
+
+    static func regular(_ size: CGFloat) -> Font { .custom("Poppins-Regular", fixedSize: size * scale) }
+    static func medium(_ size: CGFloat) -> Font { .custom("Poppins-Medium", fixedSize: size * scale) }
+    static func semibold(_ size: CGFloat) -> Font { .custom("Poppins-SemiBold", fixedSize: size * scale) }
+    static func heavy(_ size: CGFloat) -> Font { .custom("Poppins-ExtraBold", fixedSize: size * scale) }
+}
+
 /// Darstellung, die jeder Benutzer unter Mehr › Darstellung für sein Gerät wählt.
 enum Appearance: String, CaseIterable, Identifiable {
     case system, hell, dunkel
@@ -50,7 +72,7 @@ enum Appearance: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .system: "Wie iPhone"
+        case .system: JKPlatform.isMac ? "Wie Mac" : "Wie iPhone"
         case .hell: "Hell"
         case .dunkel: "Dunkel"
         }

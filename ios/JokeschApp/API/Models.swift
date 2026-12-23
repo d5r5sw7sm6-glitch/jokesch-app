@@ -308,6 +308,63 @@ struct ProjectFile: Codable, Identifiable, Hashable {
     }
 }
 
+/// Treffer der Suche nach Ordner- und Dateinamen; `complete` ist falsch, wenn es zu viele gibt
+struct FileSearchResult: Decodable {
+    let files: [ProjectFile]
+    let complete: Bool
+}
+
+// MARK: Zwei-Faktor-Anmeldung und gesperrte Adressen
+
+/// Woher der Code beim Anmelden kommt: aus der eigenen Authenticator-App (Admins) oder von einem Admin (alle anderen)
+enum LoginCodeSource: String, Decodable { case own, admin }
+
+/// Eintrag in der Authenticator-App: die eigene Anmeldung oder der gemeinsame für alle Mitarbeiter
+enum TwoFactorEntry: String, Identifiable {
+    case own, staff
+    var id: String { rawValue }
+}
+
+struct TwoFactorStatus: Decodable {
+    struct Admin: Decodable, Identifiable {
+        let id: String
+        let displayName: String
+        var enabled: Bool
+    }
+    var own: Bool
+    var staff: Bool
+    /// Beim Anmelden wird ein Code verlangt
+    var required: Bool
+    var recoveryCodesLeft: Int
+    var admins: [Admin]
+
+    /// Erst wenn alles eingerichtet ist, lässt sich der Code verlangen, sonst sperrt sich jemand aus
+    var ready: Bool { staff && admins.allSatisfy(\.enabled) }
+}
+
+struct TwoFactorSetup: Decodable, Equatable {
+    /// Schlüssel zum Eintippen
+    let secret: String
+    /// otpauth-Link, auch als QR-Code
+    let url: String
+}
+
+struct RecoveryCodes: Decodable { let recoveryCodes: [String] }
+
+struct CodeRequirement: Encodable {
+    let required: Bool
+    let password: String
+}
+
+struct BlockedAddress: Decodable, Identifiable {
+    let address: String
+    let reason: String
+    let blockedAt: String
+    let until: String
+    var id: String { address }
+    var untilDate: Date? { ISODate.parse(until) }
+}
+
 /// Kunden-Link auf einen Projektordner.
 struct ProjectShare: Codable, Identifiable, Hashable {
     let id: String

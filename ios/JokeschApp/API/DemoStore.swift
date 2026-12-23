@@ -111,6 +111,8 @@ final class DemoStore {
             CalendarEvent(id: "e9", title: "[Max Keller] Aufmaß Heimkino", start: at(-40, 10), end: at(-40, 11), location: "Villa B",
                           description: "Kunde: Familie Beispiel, Musterallee 12, 40212 Düsseldorf"),
             CalendarEvent(id: "e8", title: "[Service] Verstärker tauschen", start: at(1, 13), end: at(1, 15), location: "Haus K"),
+            // vor 8 Uhr: steht in der Wochenansicht am oberen Rand
+            CalendarEvent(id: "e10", title: "[Tim Becker] Material laden", start: at(1, 6, 30), end: at(1, 7, 15), location: "Lager"),
             CalendarEvent(id: "e7", title: "[Sara Yilmaz] Urlaub", start: cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!,
                           end: cal.date(byAdding: .day, value: 3, to: cal.startOfDay(for: now))!, allDay: true),
         ]
@@ -188,6 +190,64 @@ final class DemoStore {
         }
         return demoFiles[key(projectId, path), default: []]
             .sorted { ($0.isFolder ? 0 : 1, $0.name) < ($1.isFolder ? 0 : 1, $1.name) }
+    }
+
+    /// Die Beispielfotos aus dem Ordner „Fotos“
+    func projectPhotos(_ projectId: String) -> [ProjectPhoto] {
+        if photos[projectId] == nil {
+            _ = files(projectId, "")
+            photos[projectId] = files(projectId, "Fotos").map {
+                ProjectPhoto(id: $0.path, data: fileData[key(projectId, $0.path)] ?? Data(), uploadedBy: "", createdAt: $0.modified ?? Date())
+            }
+        }
+        return photos[projectId, default: []]
+    }
+
+    func searchFiles(_ projectId: String, _ query: String) -> FileSearchResult {
+        _ = files(projectId, "") // legt beim ersten Mal die Beispieldateien an
+        func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: JKDate.de) }
+        let words = fold(query).split(separator: " ")
+        let hits = demoFiles.filter { $0.key.hasPrefix(projectId + "|") }.flatMap(\.value)
+            .filter { f in words.allSatisfy { fold(f.name).contains($0) } }
+            .sorted { ($0.isFolder ? 0 : 1, $0.path) < ($1.isFolder ? 0 : 1, $1.path) }
+        return FileSearchResult(files: hits, complete: true)
+    }
+
+    // MARK: Sicherheit (Demo)
+
+    var twoFactorStatus = TwoFactorStatus(own: false, staff: false, required: false, recoveryCodesLeft: 0,
+                                          admins: [TwoFactorStatus.Admin(id: "u-me", displayName: "Du (Demo)", enabled: false)])
+    /// Adresse aus dem Bereich für Beispiele (RFC 5737)
+    var blockedAddresses: [BlockedAddress] = {
+        let f = ISO8601DateFormatter()
+        return [BlockedAddress(address: "203.0.113.7", reason: "10 falsche Anmeldungen, zuletzt „admin“",
+                               blockedAt: f.string(from: Date().addingTimeInterval(-3600)),
+                               until: f.string(from: Date().addingTimeInterval(23 * 3600)))]
+    }()
+
+    static func twoFactorSetup(_ entry: TwoFactorEntry) -> TwoFactorSetup {
+        let label = entry == .own ? "demo" : "Mitarbeiter"
+        return TwoFactorSetup(secret: "JBSWY3DPEHPK3PXP", url: "otpauth://totp/Jokesch%20Demo:\(label)?secret=JBSWY3DPEHPK3PXP&issuer=Jokesch%20Demo")
+    }
+
+    func confirmTwoFactor(_ entry: TwoFactorEntry, _ code: String) throws -> [String] {
+        guard code.filter(\.isNumber).count == 6 else { throw APIError.http(400, "Der Code stimmt nicht. Bitte den aktuellen Code aus der Authenticator-App eingeben.") }
+        if entry == .staff { twoFactorStatus.staff = true; return [] }
+        twoFactorStatus.own = true
+        twoFactorStatus.admins[0].enabled = true
+        twoFactorStatus.recoveryCodesLeft = 8
+        return (1...8).map { "demo\($0)-beispiel" }
+    }
+
+    func setCodeRequired(_ required: Bool) throws -> TwoFactorStatus {
+        if required && !twoFactorStatus.ready { throw APIError.http(409, "Erst müssen alle Admins ihren Eintrag einrichten.") }
+        twoFactorStatus.required = required
+        return twoFactorStatus
+    }
+
+    func resetTwoFactor(_ userId: String) -> TwoFactorStatus {
+        if let i = twoFactorStatus.admins.firstIndex(where: { $0.id == userId }) { twoFactorStatus.admins[i].enabled = false }
+        return twoFactorStatus
     }
 
     /// Erfundene Fotos und PDFs, damit die Vorschaubilder in den Ordnern zu sehen sind

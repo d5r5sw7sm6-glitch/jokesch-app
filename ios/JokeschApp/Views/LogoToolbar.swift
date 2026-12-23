@@ -9,7 +9,10 @@ struct JKLogoToolbar: ViewModifier {
     func body(content: Content) -> some View {
         // Auf dem iPad (breite Seitenleiste) bleibt der Platz für Titel und Knöpfe
         // Die Seitenspalte selbst meldet .compact, daher zusätzlich aufs iPad prüfen
-        if inSidebar && (sizeClass == .regular || UIDevice.current.userInterfaceIdiom == .pad) {
+        if JKPlatform.isMac {
+            // Logo und Glocke stehen in der Seitenleiste
+            content
+        } else if inSidebar && (sizeClass == .regular || UIDevice.current.userInterfaceIdiom == .pad) {
             content.toolbar { ToolbarItem(placement: .topBarTrailing) { NewsBell() } }
         } else {
             withLogo(content)

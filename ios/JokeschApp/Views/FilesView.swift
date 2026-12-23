@@ -15,7 +15,18 @@ struct FilesView: View {
     var selection: Binding<String?>?
     /// Archiviertes Projekt: nur ansehen
     var readOnly = false
+    /// Suchtext aus dem Suchfeld über der Liste (nur oberste Ebene von „Daten“)
+    var search = ""
+    /// Nach dem Laden gleich diese Datei öffnen (Mac: Treffer der Suche)
+    var openPath: String?
 
+    @State private var results: [ProjectFile] = []
+    @State private var complete = true
+    @State private var searching = false
+    /// Suchtext, zu dem `results` gehört
+    @State private var searchedFor = ""
+    @State private var opened = false
+    @State private var dropTargeted = false
     @State private var files: [ProjectFile] = []
     @State private var loaded = false
     @State private var error: String?
@@ -27,6 +38,10 @@ struct FilesView: View {
     @State private var deleting: ProjectFile?
 
     private var title: String { path.isEmpty ? (areaId == datenAreaId ? "Daten" : "Dateien") : (path as NSString).lastPathComponent }
+    private var query: String {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return q.count < 2 ? "" : q
+    }
     private var canDelete: Bool { auth.user?.managesProjects == true && !readOnly }
 
     var body: some View {
@@ -41,7 +56,8 @@ struct FilesView: View {
                     HStack(spacing: 10) { ProgressView(); Text(busy).font(JKFont.light(14)) }
                         .listRowBackground(Color.jkSurface)
                 }
-                ForEach(files) { f in
+                if !query.isEmpty { searchHint }
+                ForEach(query.isEmpty ? files : results) { f in
                     Group {
                         if f.isFolder, selection != nil {
                             NavigationLink(value: f.path) { row(f) }
@@ -55,7 +71,7 @@ struct FilesView: View {
                     }
                     .listRowBackground(selection?.wrappedValue == f.path ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
                     .swipeActions {
-                        if canDelete {
+                        if canDelete && query.isEmpty {
                             Button("Löschen", role: .destructive) { deleting = f }
                                 .tint(.red)
                         }
@@ -64,7 +80,7 @@ struct FilesView: View {
             }
         }
         .overlay {
-            if loaded && files.isEmpty && error == nil {
+            if loaded && files.isEmpty && error == nil && query.isEmpty {
                 ContentUnavailableView("Ordner ist leer", systemImage: "folder",
                                        description: Text(readOnly ? "Das Projekt ist archiviert." : "Über + kannst du Dateien hochladen."))
                     .allowsHitTesting(false) // Umschalter darunter bleibt bedienbar
@@ -110,8 +126,24 @@ struct FilesView: View {
             }
             .ignoresSafeArea()
         }
+        .jkFileDrop(enabled: !readOnly, targeted: $dropTargeted) { dropped in
+            Task { await upload(dropped) }
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 20).strokeBorder(Color.jkBlue, style: StrokeStyle(lineWidth: 3, dash: [10]))
+                    .padding(8).allowsHitTesting(false)
+            }
+        }
+        .task(id: query) { await runSearch() }
         // Jedes Mal neu einlesen: im Büro ändern sich die Ordner auch über das Netzlaufwerk
-        .task { await load() }
+        .task {
+            await load()
+            if !opened, let openPath, let f = files.first(where: { $0.path == openPath }) {
+                opened = true
+                await open(f)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await load() } }
         }
@@ -120,7 +152,45 @@ struct FilesView: View {
 
     private func row(_ f: ProjectFile) -> some View {
         // Ordner stehen nur dann eingerückt, wenn daneben Dateien mit Vorschaubild liegen
-        FileRow(file: f, projectId: areaId, wide: files.contains { !$0.isFolder })
+        FileRow(file: f, projectId: areaId, wide: (query.isEmpty ? files : results).contains { !$0.isFolder },
+                place: query.isEmpty ? nil : FileRow.place(of: f))
+    }
+
+    @ViewBuilder
+    private var searchHint: some View {
+        if searching && results.isEmpty {
+            HStack(spacing: 10) { ProgressView(); Text("Wird gesucht …").font(JKFont.light(14)) }
+                .listRowBackground(Color.clear)
+        } else if results.isEmpty && searchedFor == query {
+            Text("Nichts gefunden. Gesucht wird nach Ordner- und Dateinamen, nicht im Inhalt der Dateien.")
+                .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+        } else if !complete {
+            Text("Es gibt noch mehr Treffer. Bitte genauer suchen.")
+                .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+        }
+    }
+
+    private func runSearch() async {
+        let q = query
+        guard !q.isEmpty else { results = []; complete = true; searchedFor = ""; return }
+        // kurz warten, bis das Tippen pausiert
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        searching = true
+        defer { searching = false }
+        do {
+            let found = try await api.searchFiles(in: areaId, q)
+            guard !Task.isCancelled else { return }
+            results = found.files
+            complete = found.complete
+            searchedFor = q
+            error = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch {
+            results = []
+            self.error = error.localizedDescription
+        }
     }
 
     private func load() async {
@@ -137,20 +207,7 @@ struct FilesView: View {
         busy = "„\(f.name)“ wird geladen …"
         defer { busy = nil }
         do {
-            // eigener Unterordner, damit die Vorschau den echten Dateinamen zeigt
-            let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            if f.size > FileThumbnails.maxBytes, !api.isDemo {
-                let url = dir.appending(path: f.name)
-                try await api.downloadFile(in: areaId, path: f.path, to: url)
-                preview = PreviewRequest(urls: [url], start: 0, serverPaths: [url: f.path])
-                return
-            }
-            let data = try await api.fileData(in: areaId, path: f.path)
-            let shown = ImageFormat.forPreview(f.name, data)
-            let url = dir.appending(path: shown.name)
-            try shown.data.write(to: url)
-            preview = PreviewRequest(urls: [url], start: 0, serverPaths: [url: f.path])
+            preview = try await api.previewRequest(for: f, in: areaId)
         } catch {
             self.error = error.localizedDescription
         }
@@ -190,6 +247,21 @@ struct FilesView: View {
         await load()
     }
 
+    private func upload(_ dropped: [DroppedFile]) async {
+        if dropped.isEmpty { error = "Die Dateien konnten nicht gelesen werden. Ordner bitte einzeln anlegen." }
+        for f in dropped {
+            busy = "„\(f.name)“ wird hochgeladen …"
+            do {
+                try await api.upload(f.data, to: areaId, path: path.isEmpty ? f.name : "\(path)/\(f.name)")
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+        busy = nil
+        await load()
+    }
+
     private func createFolder() async {
         let name = newFolderName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
@@ -218,6 +290,8 @@ struct FileRow: View {
     let projectId: String
     /// Platz für Vorschaubilder lassen (Liste mit Dateien), sonst kleine Symbole (nur Ordner)
     var wide = true
+    /// Ordner, in dem der Treffer liegt (nur bei der Suche)
+    var place: String?
     @Environment(APIClient.self) private var api
     @State private var thumbnail: UIImage?
 
@@ -226,6 +300,9 @@ struct FileRow: View {
             leading.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(JKFont.medium(15)).foregroundStyle(Color.jkText).lineLimit(2)
+                if let place {
+                    Text(place).font(JKFont.light(13)).foregroundStyle(Color.jkMuted).lineLimit(2)
+                }
                 if !file.isFolder {
                     HStack(spacing: 6) {
                         Text(file.sizeText)
@@ -242,6 +319,11 @@ struct FileRow: View {
             let image = await FileThumbnails.shared.image(for: file, in: projectId, api: api)
             if !Task.isCancelled { thumbnail = image }
         }
+    }
+
+    static func place(of f: ProjectFile) -> String {
+        let parts = f.path.split(separator: "/").dropLast()
+        return parts.isEmpty ? "Daten" : parts.joined(separator: " › ")
     }
 
     @ViewBuilder
