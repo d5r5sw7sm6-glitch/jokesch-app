@@ -27,6 +27,17 @@ Ohne `xcodegen` im Suchpfad: `XCODEGEN=/pfad/zu/xcodegen ./testflight.sh`.
 Die Build-Nummer entsteht aus Datum und Uhrzeit. Eine TestFlight-Version läuft 90 Tage, spätestens
 dann muss eine neue hochgeladen sein.
 
+### Upload-Schlüssel
+
+Ohne Schlüssel nutzt Xcode das angemeldete Apple-Konto, dann muss der Mac entsperrt sein (sonst
+„Failed to Use Accounts“). Mit einem API-Schlüssel aus App Store Connect (Team-Schlüssel, Zugriff
+„Admin“, sonst verweigert Apple die Signatur) entfällt das. Er liegt nur auf dem Mac, nie im Repository:
+
+- `~/.appstoreconnect/private_keys/AuthKey_<Schlüssel-ID>.p8` (Rechte 600, Ordner 700)
+- `~/.appstoreconnect/jokesch.env` mit `ASC_KEY_ID=…` und `ASC_ISSUER_ID=…`
+
+Widerrufen unter „Benutzer und Zugriff“ › „Integrationen“.
+
 ## Hinweise
 
 - `ITSAppUsesNonExemptEncryption` steht auf „nein“: Die App nutzt nur HTTPS und Funktionen von iOS.
