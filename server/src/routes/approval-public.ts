@@ -6,6 +6,7 @@ import type { News } from "../news.js";
 import { accountOf, canApprove, decide, durationText, dateText, findEntry, openFor, OvertimeError, type OvertimeRow } from "../overtime.js";
 import { facts } from "../overtime-mail.js";
 import { sha256 } from "../password.js";
+import type { CodeSource } from "../two-factor.js";
 import { decisionBody } from "./overtime.js";
 
 const COOKIE = "jk_freigabe";
@@ -47,11 +48,14 @@ export function approvalPages(app: FastifyInstance, db: Db, login: Login, news: 
   const cookie = (value: string, maxAge: number) =>
     `${COOKIE}=${value}; Path=/freigabe; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${publicUrl?.startsWith("https:") ? "; Secure" : ""}`;
 
-  const loginForm = (reply: FastifyReply, next: string, error = "", code = 200) => html(reply, code, "Anmelden", `<h1>Anmelden</h1>
+  /** `codeFor`: Es fehlt der Code. Der Name bleibt stehen, das Passwort wird nie zurückgeschickt. */
+  const loginForm = (reply: FastifyReply, next: string, error = "", code = 200, codeFor?: { username: string; source: CodeSource }) => html(reply, code, "Anmelden", `<h1>Anmelden</h1>
 <p class="muted">Bitte melde dich mit deinem Konto der Jokesch-App an.</p>${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
 <form method="post" action="/freigabe/anmelden"><input type="hidden" name="next" value="${esc(next)}">
-<label for="u">Benutzername</label><input id="u" name="username" required autocapitalize="none" autocomplete="username">
+<label for="u">Benutzername</label><input id="u" name="username" value="${esc(codeFor?.username ?? "")}" required autocapitalize="none" autocomplete="username">
 <label for="p">Passwort</label><input id="p" name="password" type="password" required autocomplete="current-password">
+${codeFor ? `<label for="c">${codeFor.source === "own" ? "Code aus deiner Authenticator-App" : "Code von einem Administrator"}</label>
+<input id="c" name="code" required autocomplete="one-time-code">` : ""}
 <button type="submit">Anmelden</button></form>`);
 
   const forbidden = (reply: FastifyReply, u: AppUser) => html(reply, 403, "Kein Zugriff", `<h1>Kein Zugriff</h1>
@@ -93,11 +97,14 @@ ${state}<p style="margin-top:22px"><a href="/freigabe">Alle offenen Anträge</a>
       : `<p class="muted">Alles erledigt. Es wartet kein Antrag.</p>`}${logout}`);
   });
 
-  app.post<{ Body: { username?: string; password?: string; next?: string } }>("/freigabe/anmelden", { bodyLimit: LOGIN_BODY_LIMIT }, async (req, reply) => {
-    const { username, password, next } = req.body ?? {};
-    const r = await login(String(username ?? "").trim(), String(password ?? ""), req.ip);
+  app.post<{ Body: { username?: string; password?: string; code?: string; next?: string } }>("/freigabe/anmelden", { bodyLimit: LOGIN_BODY_LIMIT }, async (req, reply) => {
+    const { username, password, code, next } = req.body ?? {};
+    const name = String(username ?? "").trim();
+    const r = await login(name, String(password ?? ""), req.ip, String(code ?? ""));
     const target = UUID.test(String(next)) ? String(next) : "";
-    if (!r.ok) return loginForm(reply, target, r.error, r.status);
+    if (!r.ok) {
+      return loginForm(reply, target, r.error, r.status, r.codeRequired && { username: name, source: r.codeRequired });
+    }
     return reply.header("set-cookie", cookie(r.token, 90 * 86_400)).redirect(target ? `/freigabe/${target}` : "/freigabe", 303);
   });
 

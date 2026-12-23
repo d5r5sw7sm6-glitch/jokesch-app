@@ -3,12 +3,13 @@ import { z } from "zod";
 import { managesUsers, passwordSchema, requireRight, roles, userColumns, type AppUser, type Role } from "../auth.js";
 import type { Db } from "../db.js";
 import type { HiwCategory, HiwCategoryCache } from "../hiw.js";
+import type { TwoFactor } from "../two-factor.js";
 import { hashPassword, verifyPassword } from "../password.js";
 
 /** Konten mit diesen Rollen ändert und vergibt nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten. */
 const adminOnly = (role?: Role) => role === "admin" || role === "werkstattleiter";
 
-export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache) {
+export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache, twoFactor: TwoFactor) {
   app.get("/me", async (req) => req.user);
 
   app.post("/auth/logout", async (req) => {
@@ -122,6 +123,8 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
         body.canSeeAllProjects ?? right, body.canManageProjects ?? right, body.canEditCalendar ?? right, body.canManageUsers ?? right],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
+    // Der eigene Eintrag gehört zur Admin-Rolle; wer sie später wieder bekommt, richtet ihn neu ein
+    if (allowed.role === "admin" && newRole !== "admin") await twoFactor.reset(req.params.id);
     if (body.active === false) await db.query("DELETE FROM sessions WHERE user_id = $1", [req.params.id]);
     return r.rows[0];
   });

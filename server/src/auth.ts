@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Db } from "./db.js";
 import { hashPassword, MIN_PASSWORD_LENGTH, newToken, sha256, verifyPassword } from "./password.js";
-import { LoginThrottle } from "./throttle.js";
+import { blockedText, type AddressGuard } from "./address-guard.js";
+import type { LoginThrottle } from "./throttle.js";
+import type { CodeSource, TwoFactor } from "./two-factor.js";
 
 export const roles = ["admin", "werkstattleiter", "projektleiter", "mitarbeiter"] as const;
 export type Role = (typeof roles)[number];
@@ -64,46 +66,88 @@ export async function ensureAdmin(db: Db, username?: string, password?: string) 
   return true;
 }
 
-export type LoginResult = { ok: true; token: string; user: AppUser } | { ok: false; status: number; error: string };
-export type Login = (username: string, password: string, ip: string) => Promise<LoginResult>;
+export type LoginResult =
+  | { ok: true; token: string; user: AppUser }
+  /** codeRequired: Benutzername und Passwort stimmen, es fehlt der Code (aus der eigenen App oder von einem Administrator) */
+  | { ok: false; status: number; error: string; codeRequired?: CodeSource };
+export type Login = (username: string, password: string, ip: string, code?: string) => Promise<LoginResult>;
 
 /** Länger ist kein Benutzername und kein Passwort (siehe passwordSchema); Anfragen an die Anmeldung bleiben klein. */
 const MAX_LENGTH = 200;
 export const LOGIN_BODY_LIMIT = 10 * 1024;
 
-/** Anmeldung mit Bremse gegen Passwort-Raten; App und Freigabeseite teilen sich dieselbe Zählung. */
-export function createLogin(db: Db): Login {
-  const throttle = new LoginThrottle();
+const TOO_MANY = { ok: false, status: 429, error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." } as const;
+const CODE_TEXT = {
+  own: "Bitte den Code aus deiner Authenticator-App eingeben.",
+  admin: "Bitte einen Administrator nach dem Code fragen.",
+};
+
+/**
+ * Anmeldung mit Bremse gegen Passwort-Raten, Sperre der Adresse und (wenn eingerichtet) einem Code;
+ * App und Freigabeseite teilen sich dieselbe Zählung.
+ */
+export function createLogin(db: Db, throttle: LoginThrottle, guard: AddressGuard, twoFactor: TwoFactor): Login {
   // Bei unbekannten Namen wird genauso lange gerechnet, sonst verrät die Antwortzeit, welche Konten es gibt
   const unknownUser = hashPassword(newToken());
-  return async (username, password, ip) => {
+  return async (username, password, ip, code = "") => {
     const wrong = { ok: false, status: 401, error: "Benutzername oder Passwort falsch" } as const;
-    if (username.length > MAX_LENGTH || password.length > MAX_LENGTH) return wrong;
+    if (username.length > MAX_LENGTH || password.length > MAX_LENGTH || code.length > MAX_LENGTH) return wrong;
     // Bremse und Datenbank müssen denselben Namen meinen, deshalb nur einmal hier in Kleinbuchstaben
     const name = username.toLowerCase();
-    const success = throttle.take(name, ip);
-    if (!success) {
-      return { ok: false, status: 429, error: "Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen." };
+    const slot = throttle.take(name, ip);
+    const taken = await guard.take(ip, `konto ${name}`);
+    if (!taken.attempt) return { ok: false, status: 429, error: blockedText(taken.until) };
+    const { attempt } = taken;
+    if (!slot) {
+      await attempt.cancel();
+      return TOO_MANY;
     }
     const r = await db.query(`SELECT ${userColumns}, password_hash FROM users WHERE lower(username) = $1`, [name]);
     const row = r.rows[0];
     const matches = await verifyPassword(password, row ? row.password_hash : await unknownUser);
-    if (!row || !matches) return wrong;
-    success();
-    if (!row.active) return { ok: false, status: 403, error: "Konto ist deaktiviert" };
-    const { password_hash: _, ...user } = row;
+    if (!row || !matches) {
+      await attempt.wrong(row ? row.username : "unbekannter Benutzername");
+      return wrong;
+    }
+    const { password_hash: _, ...user } = row as AppUser & { password_hash: string };
+    if (!user.active) {
+      slot.success();
+      await attempt.success();
+      return { ok: false, status: 403, error: "Konto ist deaktiviert" };
+    }
+    const codeRequired = await twoFactor.needed(user);
+    if (codeRequired) {
+      const missing = { ok: false, status: 401, codeRequired } as const;
+      if (!code.trim()) {
+        // Nur diesen Versuch zurücknehmen: Sonst ließe sich mit dem Passwort die Zählung falscher Codes löschen
+        slot.cancel();
+        await attempt.cancel();
+        return { ...missing, error: `${CODE_TEXT[codeRequired]} Fehlt das Feld dafür, bitte zuerst die App aktualisieren.` };
+      }
+      if (!throttle.takeCode(user.id)) {
+        await attempt.cancel();
+        return { ...TOO_MANY, codeRequired };
+      }
+      if (!(await twoFactor.check(user, codeRequired, code))) {
+        await attempt.wrong(user.username);
+        return { ...missing, error: `Der Code stimmt nicht oder wurde schon benutzt. ${CODE_TEXT[codeRequired]}` };
+      }
+      throttle.codeAccepted(user.id);
+    }
+    slot.success();
+    await attempt.success();
     return { ok: true, token: await createSession(db, user.id), user };
   };
 }
 
 /** Öffentliche Anmelde-Routen: POST /auth/login */
 export function authRoutes(app: FastifyInstance, login: Login) {
-  const body = z.object({ username: z.string().trim().min(1), password: z.string().min(1) });
+  const body = z.object({ username: z.string().trim().min(1), password: z.string().min(1), code: z.string().optional() });
 
   app.post("/auth/login", { bodyLimit: LOGIN_BODY_LIMIT }, async (req, reply) => {
     const b = body.parse(req.body);
-    const r = await login(b.username, b.password, req.ip);
-    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    const r = await login(b.username, b.password, req.ip, b.code);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error, codeRequired: r.codeRequired });
     return { token: r.token, user: r.user };
   });
 }

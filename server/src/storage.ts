@@ -63,6 +63,9 @@ const mime: Record<string, string> = {
 export const contentType = (name: string) => mime[path.extname(name).toLowerCase()] ?? "application/octet-stream";
 export const isImage = (name: string) => contentType(name).startsWith("image/");
 
+/** Zum Vergleichen: ohne Unterschied zwischen groß und klein, Umlauten und Akzenten („Gerate“ findet „Geräte“) */
+const searchKey = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ß/g, "ss").toLowerCase();
+
 /** Projektordner auf dem Server (auf Unraid eine normale Freigabe, auch als Netzlaufwerk nutzbar). */
 export class Storage {
   private moving: Promise<unknown> = Promise.resolve();
@@ -259,6 +262,38 @@ export class Storage {
     const rel = await this.resolve(projectFolder, folderPath);
     if (!rel) throw new StorageError("Ordnername fehlt");
     await mkdir(this.abs(path.posix.join(projectFolder, rel)), { recursive: true });
+  }
+
+  /**
+   * Sucht Ordner und Dateien nach dem Namen, auch in allen Unterordnern. Bricht nach `limit` Treffern oder
+   * `maxMs` ab (`complete: false`), damit eine riesige Freigabe den Server nicht aufhält.
+   */
+  async search(folder: string, query: string, limit = 200, maxMs = 10_000): Promise<{ files: FileEntry[]; complete: boolean }> {
+    const words = searchKey(query).split(/\s+/).filter(Boolean);
+    const files: FileEntry[] = [];
+    const end = Date.now() + maxMs;
+    // Ebene für Ebene: Treffer weit oben kommen zuerst
+    let level = [""];
+    while (level.length) {
+      const next: string[] = [];
+      for (const dir of level) {
+        if (Date.now() > end) return { files, complete: false };
+        const entries = await readdir(this.abs(path.posix.join(folder, dir)), { withFileTypes: true }).catch(() => []);
+        for (const e of entries.sort((a, b) => a.name.localeCompare(b.name, "de"))) {
+          if (isJunk(e.name) || e.isSymbolicLink()) continue;
+          const rel = path.posix.join(dir, e.name);
+          if (e.isDirectory()) next.push(rel);
+          const name = searchKey(e.name);
+          if (!words.every((w) => name.includes(w))) continue;
+          const s = await stat(this.abs(path.posix.join(folder, rel))).catch(() => undefined);
+          if (!s) continue;
+          if (files.length >= limit) return { files, complete: false };
+          files.push({ name: e.name, path: rel, isFolder: e.isDirectory(), size: e.isDirectory() ? 0 : s.size, modifiedAt: s.mtime.toISOString() });
+        }
+      }
+      level = next;
+    }
+    return { files, complete: true };
   }
 
   /** Alle Dateien unterhalb eines Ordners (für die Kunden-Seite). */
