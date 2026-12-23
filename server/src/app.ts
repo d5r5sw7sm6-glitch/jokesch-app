@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import { ZodError } from "zod";
+import { AddressGuard } from "./address-guard.js";
 import { authRoutes, createAuth, createLogin } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
@@ -18,14 +19,11 @@ import { newsRoutes } from "./routes/news.js";
 import { overtimeRoutes } from "./routes/overtime.js";
 import { projectRoutes } from "./routes/projects.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
+import { securityRoutes } from "./routes/security.js";
 import { userRoutes } from "./routes/users.js";
 import { DATA_FOLDER, StorageError, type Storage } from "./storage.js";
-
-/**
- * Nur Caddy darf die Adresse des Besuchers mitteilen (X-Forwarded-For). Caddy läuft auf derselben Maschine und kommt
- * über das Docker-Netz an; Geräte im Büronetz, die Port 8090 direkt aufrufen, könnten sonst eine falsche Adresse angeben.
- */
-const TRUSTED_PROXIES = ["loopback", "172.16.0.0/12"];
+import { LoginThrottle, TRUSTED_PROXIES } from "./throttle.js";
+import { TwoFactor } from "./two-factor.js";
 
 export function buildApp(opts: {
   db: Db;
@@ -76,9 +74,15 @@ export function buildApp(opts: {
     }
   });
 
-  const login = createLogin(opts.db);
+  const throttle = new LoginThrottle();
+  const guard = new AddressGuard(opts.db, (b) => news.addressBlocked(b), (address) => {
+    throttle.forget(address);
+    news.addressReleased(address);
+  });
+  const twoFactor = new TwoFactor(opts.db);
+  const login = createLogin(opts.db, throttle, guard, twoFactor);
   const categories = new HiwCategoryCache(opts.hiw ?? null);
-  publicShareRoutes(app, opts.db, opts.storage);
+  publicShareRoutes(app, opts.db, opts.storage, guard);
   approvalPages(app, opts.db, login, news, opts.config.PUBLIC_URL);
 
   app.register(async (api) => {
@@ -86,7 +90,8 @@ export function buildApp(opts: {
     api.register(async (secured) => {
       // vor dem Lesen des Inhalts, damit Unangemeldete dem Server keine großen Datenmengen schicken können
       secured.addHook("onRequest", createAuth(opts.db));
-      userRoutes(secured, opts.db, categories);
+      userRoutes(secured, opts.db, categories, twoFactor);
+      securityRoutes(secured, opts.db, { guard, twoFactor, throttle });
       customerRoutes(secured, opts.db);
       projectRoutes(secured, opts.db, {
         storage: opts.storage,

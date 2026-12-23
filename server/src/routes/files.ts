@@ -25,6 +25,13 @@ export function fileRoutes(
     return storage.list(folder, req.query.path);
   });
 
+  /** Ordner und Dateien suchen, deren Name alle Wörter enthält, auch in Unterordnern: ?q=anleitung denon */
+  app.get<{ Querystring: { q?: string } }>(`${prefix}/files/search`, async (req, reply) => {
+    const folder = await folderOf(req as FastifyRequest, reply);
+    if (!folder) return;
+    return storage.search(folder, z.string().trim().min(1).max(100).parse(req.query.q));
+  });
+
   /** Datei herunterladen bzw. anzeigen: ?path=Fotos/bild.jpg */
   app.get<FileReq>(`${prefix}/files/content`, async (req, reply) => {
     const folder = await folderOf(req as FastifyRequest, reply);

@@ -1,4 +1,5 @@
 import type { AppUser } from "./auth.js";
+import type { BlockedAddress } from "./address-guard.js";
 import { userColumns } from "./auth.js";
 import { TIME_ZONE, type CalendarEvent } from "./calendar.js";
 import { HIW_PREFIX, type EventChange } from "./calendar-watch.js";
@@ -7,7 +8,7 @@ import { canApprove, dateText, durationText, openFor, type OvertimeRow } from ".
 import type { Pusher } from "./push.js";
 import { chatQuery } from "./routes/chats.js";
 
-export type NewsKind = "chat" | "termin" | "projekt" | "ueberstunden" | "antraege";
+export type NewsKind = "chat" | "termin" | "projekt" | "ueberstunden" | "antraege" | "sicherheit";
 
 export interface NewsItem {
   id: string;
@@ -25,7 +26,7 @@ export interface NewsItem {
 
 interface Notice {
   userId: string;
-  kind: "termin" | "projekt" | "ueberstunden";
+  kind: "termin" | "projekt" | "ueberstunden" | "sicherheit";
   ref: string;
   personal: boolean;
   title: string;
@@ -189,6 +190,26 @@ export class News {
     if (!this.push) return;
     this.background(async () => {
       for (const u of await this.users()) if (canApprove(u)) await this.deliver(u.id, []);
+    });
+  }
+
+  /** Eine Adresse wurde nach falschen Anmeldungen gesperrt: alle Administratoren erfahren es */
+  addressBlocked(b: BlockedAddress) {
+    this.background(async () => {
+      const admins = (await this.users()).filter((u) => u.role === "admin");
+      await this.add(admins.map((u): Notice => ({
+        userId: u.id, kind: "sicherheit", ref: b.address, personal: true, title: "Internetadresse gesperrt",
+        body: `${b.address} nach 10 falschen Anmeldungen, zuletzt: ${b.reason}. Aufheben unter „Mehr“, „Sicherheit“.`,
+      })));
+    });
+  }
+
+  /** Sperre aufgehoben: Der Hinweis hat sich bei allen erledigt */
+  addressReleased(address: string) {
+    this.background(async () => {
+      const r = await this.db.query(
+        "UPDATE news SET read_at = now() WHERE kind = 'sicherheit' AND ref = $1 AND read_at IS NULL RETURNING user_id", [address]);
+      this.refresh(r.rows.map((n) => n.user_id));
     });
   }
 

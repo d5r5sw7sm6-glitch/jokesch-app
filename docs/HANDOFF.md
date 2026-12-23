@@ -67,10 +67,11 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 **Fertig (Server + App):**
 
 - Eigene Anmeldung mit Benutzername und Passwort (scrypt), Abmeldung erst nach 90 Tagen ohne Nutzung, Bremse gegen
-  Passwort-Raten. Admin legt Konten an, vergibt Rollen, setzt Passwörter zurück, sperrt Konten.
+  Passwort-Raten, Adressen nach 10 falschen Anmeldungen 24 Stunden gesperrt, Zwei-Faktor-Anmeldung mit
+  Authenticator-App, siehe [sicherheit.md](sicherheit.md). Admin legt Konten an, vergibt Rollen, setzt Passwörter zurück, sperrt Konten.
 - Kunden (mit Adresse) und Projekte mit Beteiligten (Architekt, Handwerker).
 - Automatischer Projektordner `Kunde/Projekt/{Fotos,Dokumente,Pläne,Kunde}`.
-- Dateien hochladen, ansehen, herunterladen; löschen nur Projektleiter/Admin.
+- Dateien hochladen, ansehen, herunterladen, im Bereich „Daten“ nach Namen suchen; löschen nur Projektleiter/Admin.
 - **Archiv:** Ersteller und Admins archivieren Projekte und stellen sie wieder her (`canArchive` vom Server, ohne Recht
   fehlt der Knopf). Status `abgeschlossen` = archiviert, der Ordner liegt dann unter `Archiv/Kunde/Projekt`. Vorhandenes
   wird nie überschrieben, sonst „ (2)“. Archivierte Projekte sind nur zum Ansehen; Chat und Kunden-Links laufen weiter.

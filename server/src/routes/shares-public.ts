@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { blockedText, type AddressGuard } from "../address-guard.js";
+import { LOGIN_BODY_LIMIT } from "../auth.js";
 import type { Db } from "../db.js";
 import { esc } from "../html.js";
 import { sha256, verifyPassword } from "../password.js";
@@ -34,7 +36,7 @@ interface ShareRow {
 }
 
 /** Öffentliche Kunden-Seite /s/<token>: Dateiliste und Downloads eines freigegebenen Ordners. */
-export function publicShareRoutes(app: FastifyInstance, db: Db, storage: Storage) {
+export function publicShareRoutes(app: FastifyInstance, db: Db, storage: Storage, guard: AddressGuard) {
   app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
     done(null, Object.fromEntries(new URLSearchParams(body as string)));
   });
@@ -90,14 +92,19 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 ${s.expires_at ? `<p class="muted">Dieser Link ist gültig bis ${new Date(s.expires_at).toLocaleDateString("de-DE")}.</p>` : ""}`));
   });
 
-  app.post<{ Params: { token: string }; Body: { password?: string } }>("/s/:token", async (req, reply) => {
+  app.post<{ Params: { token: string }; Body: { password?: string } }>("/s/:token", { bodyLimit: LOGIN_BODY_LIMIT }, async (req, reply) => {
     const s = await find(req.params.token);
     if (!s) return notFound(reply);
     if (!s.password_hash) return reply.redirect(`/s/${req.params.token}`, 303);
-    if (!(await verifyPassword(req.body?.password ?? "", s.password_hash))) {
+    const taken = await guard.take(req.ip, `link ${s.id}`);
+    const form = (code: number, error: string) => reply.code(code).type("text/html").send(passwordForm(req.params.token, error));
+    if (!taken.attempt) return form(429, blockedText(taken.until));
+    if (!(await verifyPassword(String(req.body?.password ?? "").slice(0, 200), s.password_hash))) {
+      await taken.attempt.wrong(`Kunden-Link ${s.customer_name} – ${s.project_name}`);
       await new Promise((r) => setTimeout(r, 800));
-      return reply.code(401).type("text/html").send(passwordForm(req.params.token, "Passwort ist falsch."));
+      return form(401, "Passwort ist falsch.");
     }
+    await taken.attempt.success();
     return reply
       .header("set-cookie", `${cookieName(s)}=${cookieValue(s)}; Path=/s/${req.params.token}; HttpOnly; SameSite=Lax; Max-Age=86400`)
       .redirect(`/s/${req.params.token}`, 303);
