@@ -17,6 +17,9 @@ Gebaut wird auf dem Mac des Inhabers. Xcode muss dort im Team „Jokesch GmbH“
 
 ## Neue Version
 
+Vor jedem Upload `MARKETING_VERSION` in `ios/project.yml` um einen Schritt erhöhen (0.1.0, 0.1.1, …, 0.1.9, 0.2.0).
+Die App zeigt sie unter „Mehr“ ganz unten rechts.
+
 ```bash
 cd ios
 ./testflight.sh               # nur bauen und prüfen

@@ -35,6 +35,7 @@ struct CalendarView: View {
     @State private var draft: NewDraft?
     @State private var editing: CalendarEvent?
     @State private var showing: CalendarEvent?
+    @State private var searching = false
     @State private var deleting: CalendarEvent?
     @State private var loaded = false
     @State private var loading = false
@@ -106,8 +107,9 @@ struct CalendarView: View {
                         .padding(.vertical, 4)
                     } else {
                         // „Aktualisieren“ steht hier statt oben: Dort reicht der Platz neben Logo und Glocke nicht
-                        HStack(spacing: 12) {
+                        HStack(spacing: 14) {
                             modePicker
+                            searchButton
                             reloadButton
                         }
                         .padding(.horizontal, 16)
@@ -142,10 +144,16 @@ struct CalendarView: View {
             .navigationBarTitleDisplayMode(.inline)
             .jkLogoToolbar()
             .toolbar {
-                if verticalSizeClass == .compact { reloadButton }
+                if verticalSizeClass == .compact {
+                    searchButton
+                    reloadButton
+                }
                 if error == nil || mode != .liste {
                     Button { draft = NewDraft() } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Termin")
                 }
+            }
+            .sheet(isPresented: $searching) {
+                EventSearchView(onEdit: { e in after { editing = e } }, onDelete: { e in after { deleting = e } })
             }
             .sheet(item: $draft) { d in
                 EventFormView(event: nil, defaultStart: d.start) { input in
@@ -195,6 +203,17 @@ struct CalendarView: View {
     /// Platz für die Ganztags-Zeile über dem Raster (quer), damit 8–20 Uhr trotzdem ganz sichtbar sind
     private var allDayReserve: CGFloat {
         shown.contains { $0.allDay } ? 26 : 0
+    }
+
+    /// Erst die Suche schließen, dann das nächste Fenster öffnen
+    private func after(_ next: @escaping () -> Void) {
+        searching = false
+        Task { try? await Task.sleep(for: .milliseconds(600)); next() }
+    }
+
+    private var searchButton: some View {
+        Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+            .accessibilityLabel("Termine suchen")
     }
 
     private var reloadButton: some View {

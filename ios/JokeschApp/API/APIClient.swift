@@ -98,9 +98,15 @@ final class APIClient {
         if let demo { return demo.createCustomer(c) }
         return try await send("POST", "customers", c)
     }
+    /// Alle sichtbaren Projekte, auch die archivierten (`archived`)
     func projects() async throws -> [Project] {
         if let demo { return demo.projects }
-        return try await send("GET", "projects")
+        return try await send("GET", "projects", query: ["archiv": "1"])
+    }
+    /// Ins Archiv verschieben (`true`) oder wiederherstellen (`false`)
+    func setArchived(_ archived: Bool, project id: String) async throws -> Project {
+        if let demo { return demo.setArchived(archived, project: id) }
+        return try await send("POST", "projects/\(id)/\(archived ? "archive" : "restore")")
     }
     func createProject(_ p: NewProject) async throws -> Project {
         if let demo { return demo.createProject(p) }
@@ -229,6 +235,12 @@ final class APIClient {
         let list: [CalendarEvent] = try await send("GET", "calendar/events",
                                                    query: ["from": ISODate.string(from), "to": ISODate.string(to)])
         return list.sorted { $0.start < $1.start }
+    }
+    /// Volltextsuche: Titel, Kunde, Ort und Notiz, zwei Jahre zurück und ein Jahr voraus.
+    /// Kommende Termine zuerst, danach vergangene (neueste zuerst).
+    func searchEvents(_ query: String) async throws -> [CalendarEvent] {
+        if let demo { return demo.searchEvents(query) }
+        return try await send("GET", "calendar/search", query: ["q": query])
     }
     @discardableResult
     func addEvent(_ e: EventInput) async throws -> CalendarEvent {

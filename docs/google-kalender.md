@@ -41,6 +41,7 @@ Ohne diese Werte läuft die App normal weiter; der Kalender meldet dann „noch 
 | Methode | Pfad | Zweck |
 |---|---|---|
 | GET | `/api/calendar/events?from=&to=` | Termine im Zeitraum (Standard: ab gestern, 60 Tage; max. 400 Tage) |
+| GET | `/api/calendar/search?q=` | Volltextsuche in Titel, Ort, Notiz und Ersteller, zwei Jahre zurück und ein Jahr voraus; je 100 kommende und vergangene Treffer |
 | POST | `/api/calendar/events` | Termin anlegen: `title`, `start`, `end`, `allDay`, `location`, `description` |
 | PATCH | `/api/calendar/events/:id` | Termin ändern (Beginn und Ende nur zusammen) |
 | DELETE | `/api/calendar/events/:id` | Termin löschen |

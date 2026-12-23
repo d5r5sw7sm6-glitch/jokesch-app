@@ -37,6 +37,34 @@ async function insertContacts(c: { query: Db["query"] }, projectId: string, cont
   }
 }
 
+/**
+ * Archivierte Projekte tragen den Status „abgeschlossen“, ihr Ordner liegt dann unter „Archiv“.
+ * Sie lassen sich ansehen, aber nicht mehr ändern.
+ */
+const ARCHIVED = "abgeschlossen";
+
+interface ProjectRow {
+  id: string;
+  name: string;
+  customerName: string;
+  status: string;
+  allMembers: boolean;
+  folder: string | null;
+  createdBy: string | null;
+  memberIds: string[];
+}
+
+/** Archivieren und wiederherstellen darf nur, wer das Projekt angelegt hat, und jeder Admin. */
+const mayArchive = (user: AppUser, p: { createdBy: string | null }) => user.role === "admin" || p.createdBy === user.id;
+
+const forUser = <T extends ProjectRow>(user: AppUser, p: T) => ({
+  ...p,
+  archived: p.status === ARCHIVED,
+  canArchive: mayArchive(user, p),
+});
+
+const ARCHIVED_ERROR = { error: "Das Projekt ist archiviert und kann nur angesehen werden." };
+
 /** Projekte, die dieser Mitarbeiter sehen darf. */
 export function visibleWhere(user: AppUser, param: string) {
   return seesAllProjects(user)
@@ -61,9 +89,8 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
        WHERE p.id = $1 AND ${visibleWhere(user, "$2")}`,
       [id, user.id],
     );
-    return r.rows[0] as
-      | { id: string; name: string; customerName: string; allMembers: boolean; folder: string | null; createdBy: string; memberIds: string[] }
-      | undefined;
+    const p = r.rows[0] as ProjectRow | undefined;
+    return p && forUser(user, p);
   }
 
   /** Verwalten darf man nur Projekte, die man auch sieht. */
@@ -77,13 +104,14 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     return p;
   }
 
-  app.get("/projects", async (req) => {
+  /** Aktive Projekte; mit ?archiv=1 auch die archivierten (`archived`), z. B. für die Suche in der App */
+  app.get<{ Querystring: { archiv?: string } }>("/projects", async (req) => {
     const r = await db.query(
       `SELECT ${columns} FROM projects p JOIN customers c ON c.id = p.customer_id
-       WHERE ${visibleWhere(req.user, "$1")} ORDER BY p.created_at DESC`,
-      [req.user.id],
+       WHERE ${visibleWhere(req.user, "$1")} AND ($2 OR p.status <> '${ARCHIVED}') ORDER BY p.created_at DESC`,
+      [req.user.id, req.query.archiv === "1"],
     );
-    return r.rows;
+    return (r.rows as ProjectRow[]).map((p) => forUser(req.user, p));
   });
 
   app.get<{ Params: { id: string } }>("/projects/:id", async (req, reply) => {
@@ -165,6 +193,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
   app.put<{ Params: { id: string } }>("/projects/:id/contacts", async (req, reply) => {
     const p = await loadManaged(req, reply);
     if (!p) return;
+    if (p.archived) return reply.code(409).send(ARCHIVED_ERROR);
     const contacts = z.array(contactBody).max(50).parse(req.body);
     await tx(db, async (c) => {
       await c.query("DELETE FROM project_contacts WHERE project_id = $1", [p.id]);
@@ -172,6 +201,39 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     });
     return load(req.user, p.id);
   });
+
+  // ---------- Archiv ----------
+
+  /** Ordner verschieben und Status setzen. Klappt das Speichern nicht, kommt der Ordner zurück an seinen Platz. */
+  async function setArchived(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, archive: boolean) {
+    const p = await load(req.user, req.params.id);
+    if (!p) return reply.code(404).send({ error: "Projekt nicht gefunden" });
+    if (!p.canArchive) {
+      return reply.code(403).send({ error: "Nur wer das Projekt angelegt hat oder ein Admin darf das." });
+    }
+    let moved: { from: string; to: string } | undefined;
+    try {
+      await tx(db, async (c) => {
+        const now = (await c.query("SELECT status, folder FROM projects WHERE id = $1 FOR UPDATE", [p.id])).rows[0] as
+          | { status: string; folder: string | null }
+          | undefined;
+        if (!now || (now.status === ARCHIVED) === archive) return;
+        let folder = now.folder;
+        if (folder) {
+          folder = await (archive ? storage.archiveProjectFolder(folder) : storage.restoreProjectFolder(folder));
+          moved = { from: now.folder!, to: folder };
+        }
+        await c.query("UPDATE projects SET status = $2, folder = $3 WHERE id = $1", [p.id, archive ? ARCHIVED : "aktiv", folder]);
+      });
+    } catch (e) {
+      if (moved) await storage.moveProjectFolder(moved.to, moved.from).catch((err) => req.log.error(err));
+      throw e;
+    }
+    return load(req.user, p.id);
+  }
+
+  app.post<{ Params: { id: string } }>("/projects/:id/archive", (req, reply) => setArchived(req, reply, true));
+  app.post<{ Params: { id: string } }>("/projects/:id/restore", (req, reply) => setArchived(req, reply, false));
 
   // ---------- Dateien ----------
 
@@ -183,6 +245,10 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     }
     if (!p.folder) {
       reply.code(409).send({ error: "Projekt hat keinen Ordner" });
+      return undefined;
+    }
+    if (p.archived && req.method !== "GET" && req.method !== "HEAD") {
+      reply.code(409).send(ARCHIVED_ERROR);
       return undefined;
     }
     return p.folder;
@@ -210,6 +276,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
   app.post<{ Params: { id: string } }>("/projects/:id/shares", async (req, reply) => {
     const p = await loadManaged(req, reply);
     if (!p) return;
+    if (p.archived) return reply.code(409).send(ARCHIVED_ERROR);
     if (!p.folder) return reply.code(409).send({ error: "Projekt hat keinen Ordner" });
     const b = shareBody.parse(req.body ?? {});
     const folder = (await storage.list(p.folder, b.folder).then(() => b.folder));

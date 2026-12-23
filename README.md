@@ -20,6 +20,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Admins legen Konten an, vergeben Rollen (Admin, Werkstattleiter, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
 - Kunden und Projekte; jedes Projekt bekommt automatisch einen Ordner `Kunde/Projekt` mit Unterordnern (`Fotos`, `Dokumente`, `Pläne`, `Kunde`) auf der Unraid-Freigabe
 - Dateien hochladen, ansehen, herunterladen, löschen (Projektleiter/Admin)
+- Projekte archivieren und wiederherstellen (wer sie angelegt hat, und Admins): Der Ordner wandert nach `Archiv/Kunde/Projekt`, in der App findet sie nur noch die Projektsuche, zum Ansehen
 - Kunden-Links auf einen Projektordner, optional mit Passwort und Ablaufdatum, öffentliche Seite unter `/s/<token>`
 - Werkstattleiter dürfen anfangs alles wie ein Admin; ein Admin schaltet einzelne Funktionen ab (siehe unten)
 - Mitglieder legen Admins und Werkstattleiter fest
@@ -65,7 +66,8 @@ Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich
 | POST | `/users/:id/password` (`password`) | Admin |
 | GET | `/customers` | alle (Mitarbeiter nur Kunden ihrer Projekte) |
 | POST / PATCH | `/customers`, `/customers/:id` | Admin, Projektleiter |
-| GET | `/projects`, `/projects/:id` | sichtbare Projekte |
+| GET | `/projects` (`?archiv=1`: auch archivierte), `/projects/:id` | sichtbare Projekte |
+| POST | `/projects/:id/archive`, `/projects/:id/restore` | wer das Projekt angelegt hat, Admin |
 | POST | `/projects` | Admin, Projektleiter |
 | PUT | `/projects/:id/members` | Admin |
 | PUT | `/projects/:id/contacts` (Architekt, Handwerker) | Admin, Projektleiter |

@@ -254,6 +254,35 @@ describe.skipIf(!url)("Kalender-API", () => {
     expect((await call("max", "DELETE", `/calendar/events/..%2Fx`)).statusCode).toBe(400);
   });
 
+  it("sucht Termine nach Kunde, Stichwort und Titel, auch vergangene", async () => {
+    const DAY = 86_400_000;
+    const at = (days: number) => ({
+      start: new Date(Date.now() + days * DAY).toISOString(),
+      end: new Date(Date.now() + days * DAY + 3600_000).toISOString(),
+    });
+    const by = { id: "", name: "" };
+    await cal.create({ title: "[Montage] TV-Lift", description: "HIW-Kunde 4711: Familie Müßig, Beispielweg 1", ...at(20) }, by);
+    await cal.create({ title: "Aufmaß Küche", location: "Familie Müßig", ...at(3) }, by);
+    await cal.create({ title: "Wartung", description: "Familie Müßig", ...at(-300) }, by);
+    await cal.create({ title: "Wartung", description: "Familie Müßig", ...at(-100) }, by);
+    await cal.create({ title: "Familie Müßig, viel zu alt", ...at(-900) }, by);
+    const search = async (q: string) => (await call("eva", "GET", `/calendar/search?q=${encodeURIComponent(q)}`)).json() as { title: string; start: string; editable: boolean }[];
+
+    // kommende zuerst (nächster zuerst), dann vergangene (neuester zuerst); Umlaute und Groß/Klein egal
+    const hits = await search("mussig");
+    expect(hits.map((e) => e.title)).toEqual(["Aufmaß Küche", "[Montage] TV-Lift", "Wartung", "Wartung"]);
+    expect(Date.parse(hits[2]!.start)).toBeGreaterThan(Date.parse(hits[3]!.start));
+    expect(hits[0]!.editable).toBe(false);
+    // alle Wörter müssen vorkommen, auch Wortteile und Kundennummer
+    expect((await search("tv-li MÜSSIG")).map((e) => e.title)).toEqual(["[Montage] TV-Lift"]);
+    expect(await search("4711")).toHaveLength(1);
+    expect(await search("gibtesnicht")).toEqual([]);
+    // eben angelegter Termin ist sofort zu finden
+    expect((await call("eva", "POST", "/calendar/events", { title: "Neu bei Müßig", ...at(1) })).statusCode).toBe(201);
+    expect((await search("Müßig"))[0]).toMatchObject({ title: "Neu bei Müßig", editable: true });
+    expect((await call("eva", "GET", "/calendar/search?q=x")).statusCode).toBe(400);
+  });
+
   it("gibt neuen Terminen automatisch die HIW-Farbe des Benutzers", async () => {
     const hiw = {
       search: async () => [],

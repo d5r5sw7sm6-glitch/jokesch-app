@@ -5,6 +5,8 @@ struct ProjectDetailView: View {
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth
     @State var project: Project
+    /// Archiviert oder wiederhergestellt: die Übersicht zieht nach
+    var onArchiveChange: (Project) -> Void = { _ in }
     @State private var users: [AppUser] = []
     @State private var editMembers = false
     @State private var editContacts = false
@@ -19,6 +21,9 @@ struct ProjectDetailView: View {
     @State private var pendingDocs: [(name: String, data: Data)] = []
     @State private var folders: [String] = []
     @State private var docStatus: String?
+    @State private var confirmArchive = false
+    @State private var archiving = false
+    @State private var archiveError: String?
 
     private var members: [AppUser] {
         project.allMembers ? users.filter(\.active) : users.filter { project.memberIds.contains($0.id) }
@@ -31,6 +36,10 @@ struct ProjectDetailView: View {
                     Text(project.customerName.uppercased())
                         .font(JKFont.medium(12)).foregroundStyle(Color.jkBlue)
                     Text(project.name).font(JKFont.heavy(28)).foregroundStyle(Color.jkText)
+                    if project.archived {
+                        Label("Archiviert, nur zum Ansehen", systemImage: "archivebox")
+                            .font(JKFont.medium(14)).foregroundStyle(Color.jkMuted)
+                    }
                     if let d = project.description, !d.isEmpty {
                         Text(d).font(JKFont.light(15)).foregroundStyle(Color.jkMuted)
                     }
@@ -46,10 +55,11 @@ struct ProjectDetailView: View {
                     Label("Projekt-Chat", systemImage: "bubble.left.and.bubble.right")
                 }
                 NavigationLink {
-                    FilesView(areaId: project.id, path: "")
+                    FilesView(areaId: project.id, path: "", readOnly: project.archived)
                 } label: {
                     Label("Dateien", systemImage: "folder")
                 }
+                // auch im Archiv: Kunden-Links gelten weiter und müssen sich zurückziehen lassen
                 if auth.user?.managesProjects == true {
                     NavigationLink {
                         SharesView(project: project)
@@ -61,10 +71,14 @@ struct ProjectDetailView: View {
             .listRowBackground(Color.jkSurface)
 
             Section {
-                PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
-                    Label(uploading ? "Wird hochgeladen …" : "Fotos hinzufügen", systemImage: "camera")
+                if !project.archived {
+                    PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
+                        Label(uploading ? "Wird hochgeladen …" : "Fotos hinzufügen", systemImage: "camera")
+                    }
+                    .disabled(uploading)
+                } else if photos.isEmpty {
+                    Text("Keine Fotos").foregroundStyle(Color.jkMuted)
                 }
-                .disabled(uploading)
                 if let photoError {
                     Text(photoError).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                 }
@@ -93,20 +107,22 @@ struct ProjectDetailView: View {
             }
             .listRowBackground(Color.jkSurface)
 
-            Section {
-                Button { showDocImporter = true } label: {
-                    Label("Dokument hinzufügen", systemImage: "doc.badge.plus")
+            if !project.archived {
+                Section {
+                    Button { showDocImporter = true } label: {
+                        Label("Dokument hinzufügen", systemImage: "doc.badge.plus")
+                    }
+                    if let docStatus {
+                        Text(docStatus).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                    }
+                } header: {
+                    Text("Dokumente, Pläne, PDFs")
+                } footer: {
+                    Text("Nach der Auswahl fragt die App, in welchen Projektordner die Datei soll.")
+                        .font(JKFont.light(12))
                 }
-                if let docStatus {
-                    Text(docStatus).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
-                }
-            } header: {
-                Text("Dokumente, Pläne, PDFs")
-            } footer: {
-                Text("Nach der Auswahl fragt die App, in welchen Projektordner die Datei soll.")
-                    .font(JKFont.light(12))
+                .listRowBackground(Color.jkSurface)
             }
-            .listRowBackground(Color.jkSurface)
 
             Section {
                 if project.contacts.isEmpty {
@@ -117,7 +133,7 @@ struct ProjectDetailView: View {
                 HStack {
                     Text("Architekt und Handwerker")
                     Spacer()
-                    if auth.user?.managesProjects == true {
+                    if auth.user?.managesProjects == true && !project.archived {
                         Button("Bearbeiten") { editContacts = true }.font(JKFont.medium(13))
                     }
                 }
@@ -139,10 +155,31 @@ struct ProjectDetailView: View {
                 }
             }
             .listRowBackground(Color.jkSurface)
+
+            // Ohne Recht (Ersteller oder Admin) fehlt der Knopf ganz
+            if project.canArchive {
+                Section {
+                    Button { if project.archived { Task { await setArchived(false) } } else { confirmArchive = true } } label: {
+                        Label(project.archived ? "Projekt wiederherstellen" : "Projekt archivieren",
+                              systemImage: project.archived ? "arrow.uturn.backward" : "archivebox")
+                    }
+                    .disabled(archiving)
+                    if let archiveError {
+                        Text(archiveError).font(JKFont.light(13)).foregroundStyle(.red)
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+            }
         }
         .font(JKFont.regular(16))
         .jkScreen()
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Projekt archivieren?", isPresented: $confirmArchive) {
+            Button("Abbrechen", role: .cancel) {}
+            Button("Archivieren") { Task { await setArchived(true) } }
+        } message: {
+            Text("„\(project.name)“ verschwindet aus der Übersicht, der Ordner wandert auf dem Server ins Archiv. Über die Projektsuche bleibt es auffindbar und lässt sich wiederherstellen.")
+        }
         .fullScreenCover(item: $photoPreview) { req in
             QuickLookSheet(request: req) { url, serverPath in
                 Task { await saveEditedPhoto(url, to: serverPath) }
@@ -185,6 +222,18 @@ struct ProjectDetailView: View {
 }
 
 extension ProjectDetailView {
+    fileprivate func setArchived(_ archived: Bool) async {
+        archiving = true
+        defer { archiving = false }
+        do {
+            project = try await api.setArchived(archived, project: project.id)
+            archiveError = nil
+            onArchiveChange(project)
+        } catch {
+            archiveError = error.localizedDescription
+        }
+    }
+
     /// Fotos als temporäre Dateien ablegen und die Vorschau beim angetippten Foto öffnen
     fileprivate func showPhoto(_ photo: ProjectPhoto) {
         let dir = FileManager.default.temporaryDirectory.appending(path: "projekt-fotos-\(project.id)")
@@ -212,6 +261,7 @@ extension ProjectDetailView {
 
     /// Bearbeitetes Foto (Zeichnung) auf den Server: ersetzt das Original, bei anderem Format neue Datei daneben
     fileprivate func saveEditedPhoto(_ url: URL, to serverPath: String) async {
+        guard !project.archived else { photoError = "Das Projekt ist archiviert, die Zeichnung wurde nicht gespeichert."; return }
         do {
             let data = try Data(contentsOf: url)
             let target = editedTarget(for: serverPath, ext: url.pathExtension)
