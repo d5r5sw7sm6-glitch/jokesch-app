@@ -20,7 +20,7 @@
     "nodemailer": "^10.6.10",
     "pg": "^8.23.1",
     "tedious": "20.4.4",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -29,5 +29,11 @@
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    }
   }
 }
