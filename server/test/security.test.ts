@@ -59,6 +59,8 @@ describe.skipIf(!url)("Sicherheit", () => {
   };
 
   beforeEach(async () => {
+    // Mitteilungen des vorigen Tests laufen im Hintergrund: erst fertig werden lassen, sonst sperren sie die Tabellen
+    await news?.idle();
     await db.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
     await migrate(db);
     if (root) await rm(root, { recursive: true, force: true });
