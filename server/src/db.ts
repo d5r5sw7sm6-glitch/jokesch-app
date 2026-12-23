@@ -3,7 +3,8 @@ import pg from "pg";
 export type Db = pg.Pool;
 
 export function createDb(url: string): Db {
-  return new pg.Pool({ connectionString: url, max: 10 });
+  // Ohne Wartezeitgrenze hingen Anfragen für immer, wenn alle Verbindungen belegt sind
+  return new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 10_000 });
 }
 
 /** Führt fn in einer Transaktion aus. */

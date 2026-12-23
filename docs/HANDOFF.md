@@ -85,7 +85,7 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   nicht eingerichtet (braucht Schlüsseldatei und `GOOGLE_CALENDAR_ID`).
 
 - **Chat** (Server + App): Firmen-Chat für alle, ein Chat pro Projekt (nur Projektmitglieder),
-  Fotos/Dateien anhängen, Emojis, Reaktionen, Standort teilen, Ungelesen-Markierung, Firmen-Chat
+  Fotos/Dateien anhängen (je höchstens 50 MB), Emojis, Reaktionen, Standort teilen, Ungelesen-Markierung, Firmen-Chat
   immer oben. Routen in `server/src/routes/chats.ts`, Tabellen aus `004_chat.sql`. Anhänge liegen
   in der Datenbank (`chat_attachments`), nicht im Projektordner. Die App holt neue Nachrichten
   per Abfrage (offener Chat alle 4 s, Tab-Markierung alle 20 s).

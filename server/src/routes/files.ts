@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { managesProjects, requireRight } from "../auth.js";
+import { onlyRawBody } from "../upload.js";
 import { disposition, isImage, type Storage } from "../storage.js";
 
 type FileReq = { Querystring: { path?: string; replace?: string } };
@@ -40,7 +41,7 @@ export function fileRoutes(
    * Datei hochladen: Rohdaten als application/octet-stream, Ziel in ?path=Fotos/bild.jpg.
    * ?replace=1 ersetzt eine vorhandene Datei (bearbeitetes Foto), sonst wird „(2)“ angehängt.
    */
-  app.put<FileReq>(`${prefix}/files`, { bodyLimit: maxUploadBytes }, async (req, reply) => {
+  app.put<FileReq>(`${prefix}/files`, { bodyLimit: maxUploadBytes, onRequest: onlyRawBody }, async (req, reply) => {
     const folder = await folderOf(req as FastifyRequest, reply);
     if (!folder) return;
     if (!req.body || typeof (req.body as { pipe?: unknown }).pipe !== "function") {

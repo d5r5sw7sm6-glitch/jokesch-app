@@ -2,13 +2,16 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import type { AppUser } from "../auth.js";
-import type { Db } from "../db.js";
+import { tx, type Db } from "../db.js";
 import type { News } from "../news.js";
-import { contentType, disposition, isImage, safeName } from "../storage.js";
+import { contentType, disposition, isImage, safeName, StorageError } from "../storage.js";
+import { onlyRawBody } from "../upload.js";
 import { visibleWhere } from "./projects.js";
 
 /** So viele Nachrichten liefert ein Chat höchstens (die neuesten). */
 const MESSAGE_LIMIT = 300;
+/** Anhänge liegen in der Datenbank und werden am Stück geladen, deshalb kleiner als Projektdateien. */
+const MAX_ATTACHMENT_MB = 50;
 
 const messageColumns = `m.id, m.chat_id AS "chatId", m.user_id AS "userId", u.display_name AS "userName", m.body,
   m.created_at AS "createdAt",
@@ -52,6 +55,8 @@ export interface ChatRouteOptions {
 }
 
 export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions) {
+  const maxAttachmentBytes = Math.min(opts.maxUploadBytes, MAX_ATTACHMENT_MB * 1024 * 1024);
+  const maxAttachmentMb = Math.round(maxAttachmentBytes / 1024 / 1024);
   type ChatReq = FastifyRequest<{ Params: { id: string } }>;
 
   async function loadChat(req: ChatReq, reply: FastifyReply) {
@@ -114,45 +119,36 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
     if (!body && !b.attachmentIds.length && !b.location) {
       return reply.code(400).send({ error: "Die Nachricht ist leer" });
     }
-    const c = await db.connect();
-    try {
-      await c.query("BEGIN");
+    const id = await tx(db, async (c) => {
       const m = await c.query(
         `INSERT INTO messages (chat_id, user_id, body, latitude, longitude, address)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
         [chat.id, req.user.id, body, b.location?.latitude ?? null, b.location?.longitude ?? null, b.location?.address ?? null],
       );
-      const id: string = m.rows[0].id;
+      const messageId: string = m.rows[0].id;
       if (b.attachmentIds.length) {
         // nur eigene, noch nicht verwendete Anhänge dieses Chats
         const a = await c.query(
           `UPDATE chat_attachments SET message_id = $1
            WHERE id = ANY($2::uuid[]) AND chat_id = $3 AND user_id = $4 AND message_id IS NULL`,
-          [id, b.attachmentIds, chat.id, req.user.id],
+          [messageId, b.attachmentIds, chat.id, req.user.id],
         );
-        if (a.rowCount !== new Set(b.attachmentIds).size) {
-          await c.query("ROLLBACK");
-          return reply.code(400).send({ error: "Anhang nicht gefunden" });
-        }
+        if (a.rowCount !== new Set(b.attachmentIds).size) throw new StorageError("Anhang nicht gefunden");
       }
-      await c.query("COMMIT");
-      // eigene Nachricht gilt als gelesen
-      await markRead(chat.id, req.user.id);
-      const sent = await loadMessage(chat.id, id);
-      opts.news.chatMessage(chat.id, req.user, body || (b.location ? "📍 Standort" : sent.attachments[0]?.kind === "image" ? "📷 Foto" : "📎 Datei"));
-      return reply.code(201).send(sent);
-    } catch (e) {
-      await c.query("ROLLBACK").catch(() => {});
-      throw e;
-    } finally {
-      c.release();
-    }
+      return messageId;
+    });
+    // Erst nach der Transaktion: Sonst belegt jede Nachricht zwei Verbindungen, und viele gleichzeitig blockieren sich.
+    // Die eigene Nachricht gilt als gelesen.
+    await markRead(chat.id, req.user.id);
+    const sent = await loadMessage(chat.id, id);
+    opts.news.chatMessage(chat.id, req.user, body || (b.location ? "📍 Standort" : sent.attachments[0]?.kind === "image" ? "📷 Foto" : "📎 Datei"));
+    return reply.code(201).send(sent);
   });
 
-  /** Anhang hochladen (Rohdaten als application/octet-stream), ?name=Foto.jpg – danach mit der Nachricht senden. */
+  /** Anhang hochladen (Rohdaten als application/octet-stream), ?name=Foto.jpg – danach mit der Nachricht senden (höchstens 50 MB). */
   app.post<{ Params: { id: string }; Querystring: { name?: string } }>(
     "/chats/:id/attachments",
-    { bodyLimit: opts.maxUploadBytes },
+    { bodyLimit: opts.maxUploadBytes, onRequest: onlyRawBody },
     async (req, reply) => {
       const chat = await loadChat(req, reply);
       if (!chat) return;
@@ -160,14 +156,17 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
       if (!stream || typeof stream.pipe !== "function") {
         return reply.code(415).send({ error: "Bitte als application/octet-stream senden" });
       }
+      const tooBig = () => reply.code(413)
+        .send({ error: `Im Chat gehen Dateien bis ${maxAttachmentMb} MB. Größere bitte ins Projekt hochladen.` });
+      if (Number(req.headers["content-length"] ?? 0) > maxAttachmentBytes) return tooBig();
       const name = safeName(req.query.name ?? "Datei");
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of stream) {
         size += (chunk as Buffer).length;
-        if (size > opts.maxUploadBytes) {
+        if (size > maxAttachmentBytes) {
           stream.destroy();
-          return reply.code(413).send({ error: "Datei ist zu groß" });
+          return tooBig();
         }
         chunks.push(chunk as Buffer);
       }

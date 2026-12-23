@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { userForToken, type AppUser, type Login } from "../auth.js";
+import { LOGIN_BODY_LIMIT, userForToken, type AppUser, type Login } from "../auth.js";
 import type { Db } from "../db.js";
 import { esc } from "../html.js";
 import type { News } from "../news.js";
@@ -93,10 +93,10 @@ ${state}<p style="margin-top:22px"><a href="/freigabe">Alle offenen Anträge</a>
       : `<p class="muted">Alles erledigt. Es wartet kein Antrag.</p>`}${logout}`);
   });
 
-  app.post<{ Body: { username?: string; password?: string; next?: string } }>("/freigabe/anmelden", async (req, reply) => {
-    const { username = "", password = "", next = "" } = req.body ?? {};
-    const r = await login(username.trim(), password);
-    const target = UUID.test(next) ? next : "";
+  app.post<{ Body: { username?: string; password?: string; next?: string } }>("/freigabe/anmelden", { bodyLimit: LOGIN_BODY_LIMIT }, async (req, reply) => {
+    const { username, password, next } = req.body ?? {};
+    const r = await login(String(username ?? "").trim(), String(password ?? ""), req.ip);
+    const target = UUID.test(String(next)) ? String(next) : "";
     if (!r.ok) return loginForm(reply, target, r.error, r.status);
     return reply.header("set-cookie", cookie(r.token, 90 * 86_400)).redirect(target ? `/freigabe/${target}` : "/freigabe", 303);
   });

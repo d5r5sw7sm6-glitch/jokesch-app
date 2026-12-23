@@ -89,6 +89,59 @@ describe.skipIf(!url)("API", () => {
     expect((await login("eva", "eva-passwort")).statusCode).toBe(429);
   });
 
+  const loginFrom = (ip: string, username: string, password: string) =>
+    app.inject({ method: "POST", url: "/api/auth/login", headers: { "x-forwarded-for": ip }, payload: { username, password } });
+
+  it("lässt auch viele gleichzeitige Anmeldeversuche nicht durch", async () => {
+    const tries = await Promise.all(Array.from({ length: 60 }, (_, i) => login("eva", i === 40 ? "eva-passwort" : `falsch-${i}`)));
+    expect(tries.filter((r) => r.statusCode === 401)).toHaveLength(10);
+    expect(tries.filter((r) => r.statusCode === 429)).toHaveLength(50);
+  });
+
+  it("sperrt nur die Adresse mit den Fehlversuchen, nicht das Konto", async () => {
+    for (let i = 0; i < 12; i++) await loginFrom("203.0.113.7", "chef", "falsch");
+    expect((await loginFrom("203.0.113.7", "chef", "chef-passwort")).statusCode).toBe(429);
+    expect((await loginFrom("198.51.100.4", "chef", "chef-passwort")).statusCode).toBe(200);
+  });
+
+  it("nimmt Adressen nur vom eigenen Proxy an", async () => {
+    // Direkt aus dem Büronetz: der mitgeschickte Wert zählt nicht, also hilft Wechseln nicht
+    const direct = (i: number, password: string) => app.inject({
+      method: "POST", url: "/api/auth/login", remoteAddress: "192.168.1.50",
+      headers: { "x-forwarded-for": `203.0.113.${i}` }, payload: { username: "eva", password },
+    });
+    for (let i = 0; i < 10; i++) await direct(i, "falsch");
+    expect((await direct(99, "eva-passwort")).statusCode).toBe(429);
+  });
+
+  it("lehnt überlange Anmeldedaten ab, ohne sie sich zu merken", async () => {
+    expect((await login("x".repeat(500), "falsch")).statusCode).toBe(401);
+    expect((await login("eva", "x".repeat(20_000))).statusCode).toBe(413);
+    const form = await app.inject({
+      method: "POST", url: "/freigabe/anmelden", headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: `username=${"x".repeat(20_000)}&password=y`,
+    });
+    expect(form.statusCode).toBe(413);
+  });
+
+  it("prüft die Anmeldung, bevor der Inhalt gelesen wird", async () => {
+    const put = (token: string, type: string) => app.inject({
+      method: "PUT", url: "/api/daten/files?path=x.txt",
+      headers: { authorization: `Bearer ${token}`, "content-type": type }, payload: "{kein json",
+    });
+    expect((await put("falsch", "application/json")).statusCode).toBe(401);
+    // Große Inhalte nur als Rohdaten, nie als JSON
+    expect((await put(tokens.max, "application/json")).statusCode).toBe(415);
+    expect((await put(tokens.max, "application/octet-stream")).statusCode).toBe(201);
+  });
+
+  it("übersteht viele gleichzeitige Chat-Nachrichten", async () => {
+    const chat = (await call("max", "GET", "/chats")).json()[0].id;
+    const sent = await Promise.all(Array.from({ length: 40 }, (_, i) => call("max", "POST", `/chats/${chat}/messages`, { body: `Nr. ${i}` })));
+    expect(sent.every((r) => r.statusCode === 201)).toBe(true);
+    expect((await app.inject({ method: "GET", url: "/health" })).json()).toEqual({ ok: true });
+  });
+
   it("erlaubt nur Admins die Benutzerverwaltung, Sperren beendet Sitzungen", async () => {
     const eva = await userId("eva");
     expect((await call("max", "PATCH", `/users/${eva}`, { role: "admin" })).statusCode).toBe(403);
