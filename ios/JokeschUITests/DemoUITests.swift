@@ -299,7 +299,8 @@ final class DemoUITests: XCTestCase {
             let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES 'Version [0-9]+\\\\.[0-9]+\\\\.[0-9]+'")).firstMatch
             for _ in 0..<4 where !(version.exists && version.isHittable) { app.swipeUp() }
             XCTAssertTrue(version.waitForExistence(timeout: 10), "Versionsnummer fehlt")
-            XCTAssertGreaterThan(version.frame.midX, app.frame.midX, "Versionsnummer steht nicht rechts")
+            // iOS meldet als Rahmen die ganze Listenzeile, „rechts“ zeigt deshalb nur das Bild
+            XCTAssertGreaterThan(version.frame.minY, app.buttons["Demo beenden"].frame.midY, "Versionsnummer steht nicht ganz unten")
             shot("version-\(look)")
             app.terminate()
         }
