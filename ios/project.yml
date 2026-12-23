@@ -9,7 +9,7 @@ configFiles:
   Release: Config.xcconfig
 settings:
   base:
-    MARKETING_VERSION: 0.1.1
+    MARKETING_VERSION: 0.1.2
     CURRENT_PROJECT_VERSION: 1
     SWIFT_VERSION: "5.10"
 targets:
@@ -44,6 +44,8 @@ targets:
           - Poppins-SemiBold.ttf
           - Poppins-ExtraBold.ttf
         AppServerURL: $(APP_SERVER_URL)
+        # Spark für E-Mails, otpauth für die Authenticator-App (Zwei-Faktor)
+        LSApplicationQueriesSchemes: [readdle-spark, otpauth]
         # nur HTTPS und iOS-Funktionen, daher keine Ausfuhr-Erklärung bei jedem Upload
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:

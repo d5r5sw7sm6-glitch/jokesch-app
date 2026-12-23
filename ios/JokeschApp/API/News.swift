@@ -2,7 +2,7 @@ import Foundation
 
 /// Eine ungelesene Neuigkeit: Chat, Termin, Projekt, Überstunden oder wartende Anträge
 struct NewsItem: Identifiable, Hashable, Decodable {
-    enum Kind: String, Decodable { case chat, termin, projekt, ueberstunden, antraege, sonstiges }
+    enum Kind: String, Decodable { case chat, termin, projekt, ueberstunden, antraege, sicherheit, sonstiges }
 
     let id: String
     let kind: Kind

@@ -1,5 +1,6 @@
 import PhotosUI
 import QuickLook
+import GameController
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -8,8 +9,13 @@ struct ChatListView: View {
     @State private var chats: [ChatThread] = []
     @State private var error: String?
     @State private var selectedId: ChatThread.ID?
+    @State private var search = ""
 
     var body: some View {
+        if JKPlatform.isMac { macBody } else { splitView }
+    }
+
+    private var splitView: some View {
         // iPad: Chatliste links, Chat rechts. iPhone: normale Navigation.
         NavigationSplitView {
             List(selection: $selectedId) {
@@ -48,6 +54,58 @@ struct ChatListView: View {
             }
         }
         .tint(Color.jkBlue)
+    }
+
+    private var macBody: some View {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        let shown = query.isEmpty ? chats : chats.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        return HStack(spacing: 0) {
+            MacListColumn(title: "Chat", prompt: "Chat suchen", search: $search) {
+                EmptyView()
+            } extra: {
+                EmptyView()
+            } rows: {
+                if let error { Text(error).font(JKMac.regular(12)).foregroundStyle(.red).padding(JKMac.pt(10)) }
+                ForEach(shown) { chat in
+                    MacListRow(title: chat.title, subtitle: chat.lastMessage ?? "Noch keine Nachrichten", time: Self.time(chat.lastDate),
+                               count: chat.unreadCount, selected: chat.id == selectedId) { selectedId = chat.id } leading: {
+                        if chat.projectId == nil {
+                            Image(systemName: "person.3.fill").font(.system(size: 12 * JKMac.scale)).foregroundStyle(Color.jkBlue)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.jkBlue.opacity(0.15), in: Circle())
+                        } else {
+                            MacInitials(name: chat.title.components(separatedBy: " – ").first ?? chat.title)
+                        }
+                    }
+                }
+            }
+            Group {
+                if let chat = chats.first(where: { $0.id == selectedId }) {
+                    NavigationStack { ChatView(chat: chat).jkMacHideBar() }
+                        .id(chat.id)
+                } else {
+                    ContentUnavailableView("Kein Chat ausgewählt", systemImage: "bubble.left.and.bubble.right",
+                                           description: Text("Wähle links einen Chat aus."))
+                        .jkScreen()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .tint(Color.jkBlue)
+        .onAppear {
+            openRequested()
+            Task { await load() }
+        }
+        .onChange(of: AppRouter.shared.chatId) { openRequested() }
+        .onChange(of: api.unreadTotal) { Task { await load() } }
+    }
+
+    /// „15:20“, „gestern“ oder „18.12.“
+    private static func time(_ date: Date?) -> String {
+        guard let date else { return "" }
+        if Calendar.jk.isDateInToday(date) { return JKDate.time(date) }
+        if Calendar.jk.isDateInYesterday(date) { return "gestern" }
+        return date.formatted(.dateTime.day(.twoDigits).month(.twoDigits).locale(JKDate.de))
     }
 
     /// Chat aus einer angetippten Mitteilung oder Neuigkeit öffnen
@@ -135,7 +193,10 @@ struct ChatView: View {
     @State private var showEmojis = false
     @State private var showLocation = false
     @State private var preview: URL?
+    @State private var sending = false
     @FocusState private var inputFocused: Bool
+    /// Mac: Umschalt+Eingabe wurde gedrückt, der nächste Umbruch bleibt stehen
+    @State private var keepLineBreak = false
 
     static let quickEmojis = ["👍", "❤️", "😂", "🎉", "👏", "🙏", "✅", "🔧", "📸", "🏠", "⚡️", "🎄"]
 
@@ -144,32 +205,22 @@ struct ChatView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(messages) { m in
-                        MessageBubble(
-                            message: m,
-                            isMine: m.userId == auth.user?.id,
-                            myName: auth.user?.displayName ?? "",
-                            onReact: { emoji in Task { await react(emoji, m) } },
-                            onOpen: open
-                        )
-                        .id(m.id)
-                    }
+        Group {
+            if JKPlatform.isMac {
+                // Eingabefeld fest unter den Nachrichten: als Einsatz am unteren Rand war es am Mac nicht zu sehen
+                VStack(spacing: 0) {
+                    macHeader
+                    messageList
+                    macComposer
                 }
-                .padding(16)
-            }
-            .scrollDismissesKeyboard(.immediately)
-            .background(Color.jkBackground.ignoresSafeArea())
-            .onChange(of: messages.count) {
-                if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
-            }
-            .onAppear {
-                if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                .background(Color.jkBackground.ignoresSafeArea())
+                .jkFileDrop { files in
+                    for f in files { attach(f.name, f.data) }
+                }
+            } else {
+                messageList.safeAreaInset(edge: .bottom) { composer }
             }
         }
-        .safeAreaInset(edge: .bottom) { composer }
         .navigationTitle(chat.title)
         .navigationBarTitleDisplayMode(.inline)
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 10, matching: .images)
@@ -218,18 +269,137 @@ struct ChatView: View {
         }
     }
 
-    private var composer: some View {
-        VStack(spacing: 6) {
-            if let error { Text(error).font(JKFont.light(12)).foregroundStyle(.red) }
-            if !pending.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(pending) { a in
-                            AttachmentChip(attachment: a) { pending.removeAll { $0.id == a.id } }
-                        }
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    ForEach(messages) { m in
+                        MessageBubble(
+                            message: m,
+                            isMine: m.userId == auth.user?.id,
+                            myName: auth.user?.displayName ?? "",
+                            onReact: { emoji in Task { await react(emoji, m) } },
+                            onOpen: open
+                        )
+                        .id(m.id)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: JKPlatform.isMac ? JKMac.pt(792) : .infinity)
+                .frame(maxWidth: .infinity)
+            }
+            .modifier(StayAtBottom {
+                if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            })
+            .scrollDismissesKeyboard(.immediately)
+            .background(Color.jkBackground.ignoresSafeArea())
+            .onChange(of: messages.count) {
+                if let last = messages.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+            }
+            .onAppear {
+                if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            }
+        }
+    }
+
+    // MARK: Mac
+
+    private var macHeader: some View {
+        HStack {
+            Text(chat.title).font(JKMac.semibold(15)).foregroundStyle(Color.jkText).lineLimit(1).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let id = chat.projectId {
+                Button("Projekt öffnen") {
+                    AppRouter.shared.projectId = id
+                    AppRouter.shared.tab = .projekte
+                }
+                .buttonStyle(MacButtonStyle(height: 32))
+            }
+        }
+        .padding(.horizontal, JKMac.pt(28))
+        .frame(height: JKMac.pt(56))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.macBorder).frame(height: 1) }
+    }
+
+    private var macComposer: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(6)) {
+            if let error { Text(error).font(JKMac.regular(12)).foregroundStyle(.red) }
+            pendingAttachments
+            HStack(alignment: .bottom, spacing: JKMac.pt(8)) {
+                Menu { attachMenu } label: {
+                    Image(systemName: "plus").foregroundStyle(Color.jkBlue)
+                }
+                .menuStyle(.button)
+                .buttonStyle(MacButtonStyle(height: 40))
+                .accessibilityLabel("Foto, Datei oder Standort anhängen")
+                TextField("Nachricht", text: $draft, axis: .vertical)
+                    .font(JKMac.regular(14))
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...6)
+                    .focused($inputFocused)
+                    // Eingabetaste sendet, mit Umschalttaste neue Zeile
+                    .onKeyPress(keys: [.return], phases: .down) { press in
+                        if press.modifiers.contains(.shift) { keepLineBreak = true; return .ignored }
+                        Task { await send() }
+                        return .handled
+                    }
+                    // Kommt die Eingabetaste nur als Umbruch im Text an, trotzdem senden
+                    .onChange(of: draft) { old, new in
+                        guard new.count == old.count + 1,
+                              new.filter(\.isNewline).count == old.filter(\.isNewline).count + 1 else { return }
+                        if keepLineBreak || Self.shiftPressed { keepLineBreak = false; return }
+                        draft = old
+                        Task { await send() }
+                    }
+                    .padding(.horizontal, JKMac.pt(14))
+                    .padding(.vertical, JKMac.pt(9))
+                    .frame(minHeight: JKMac.pt(40))
+                    .background(Color.jkBackground2, in: RoundedRectangle(cornerRadius: JKMac.pt(12)))
+                    .overlay(RoundedRectangle(cornerRadius: JKMac.pt(12)).stroke(inputFocused ? Color.jkBlue : Color.macBorder))
+                Button("Senden") { Task { await send() } }
+                    .buttonStyle(MacButtonStyle(prominent: true, height: 40))
+                    .disabled(!canSend)
+            }
+        }
+        .frame(maxWidth: JKMac.pt(760))
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, JKMac.pt(28))
+        .padding(.top, JKMac.pt(12))
+        .padding(.bottom, JKMac.pt(18))
+        .onAppear { inputFocused = true }
+    }
+
+    private static var shiftPressed: Bool {
+        let keys = GCKeyboard.coalesced?.keyboardInput
+        return keys?.button(forKeyCode: .leftShift)?.isPressed == true || keys?.button(forKeyCode: .rightShift)?.isPressed == true
+    }
+
+    // MARK: Eingabe
+
+    @ViewBuilder
+    private var attachMenu: some View {
+        Button { showPhotoPicker = true } label: { Label("Foto aus Mediathek", systemImage: "photo.on.rectangle") }
+        Button { showFileImporter = true } label: { Label("Datei", systemImage: "doc") }
+        Button { showLocation = true } label: { Label("Standort teilen", systemImage: "location.fill") }
+    }
+
+    @ViewBuilder
+    private var pendingAttachments: some View {
+        if !pending.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(pending) { a in
+                        AttachmentChip(attachment: a) { pending.removeAll { $0.id == a.id } }
                     }
                 }
             }
+        }
+    }
+
+    private var composer: some View {
+        VStack(spacing: 6) {
+            if let error { Text(error).font(JKFont.light(12)).foregroundStyle(.red) }
+            pendingAttachments
             if showEmojis {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
@@ -242,11 +412,7 @@ struct ChatView: View {
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button { showPhotoPicker = true } label: { Label("Foto aus Mediathek", systemImage: "photo.on.rectangle") }
-                    Button { showFileImporter = true } label: { Label("Datei", systemImage: "doc") }
-                    Button { showLocation = true } label: { Label("Standort teilen", systemImage: "location.fill") }
-                } label: {
+                Menu { attachMenu } label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(Color.jkText)
                         .frame(width: 40, height: 40)
@@ -316,11 +482,14 @@ struct ChatView: View {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 guard let data = try? Data(contentsOf: url) else { continue }
-                let isImage = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
-                pending.append(ChatAttachment(id: UUID().uuidString, kind: isImage ? .image : .file,
-                                              fileName: url.lastPathComponent, data: data))
+                attach(url.lastPathComponent, data)
             }
         }
+    }
+
+    private func attach(_ name: String, _ data: Data) {
+        let isImage = UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true
+        pending.append(ChatAttachment(id: UUID().uuidString, kind: isImage ? .image : .file, fileName: name, data: data))
     }
 
     /// Öffnet einen Anhang in der Vorschau (Bilder, PDFs, Office-Dateien).
@@ -351,15 +520,42 @@ struct ChatView: View {
 
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend else { return }
+        guard canSend, !sending else { return }
+        // zweimal schnell gedrückt darf nicht zweimal senden
+        sending = true
+        defer { sending = false }
+        // Feld gleich leeren: Was während des Sendens getippt wird, gehört zur nächsten Nachricht
+        let typed = draft
+        draft = ""
         do {
             messages.append(try await api.sendMessage(text, attachments: pending, to: chat.id))
-            draft = ""
             pending = []
             showEmojis = false
             error = nil
         } catch {
+            if draft.isEmpty { draft = typed }
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Hält den Chat bei neuen Nachrichten und eingeblendeter Tastatur am Ende
+private struct StayAtBottom: ViewModifier {
+    let scrollToEnd: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            // wenige Nachrichten stehen weiter oben statt über dem Eingabefeld
+            content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                // Passte vorher alles ins Bild, rückt die Liste beim Einblenden der Tastatur nicht von selbst nach
+                .onScrollGeometryChange(for: CGRect.self) { g in
+                    CGRect(x: 0, y: g.contentOffset.y, width: g.contentSize.height, height: g.containerSize.height - g.contentInsets.bottom)
+                } action: { old, new in
+                    let wasAtEnd = old.minY + old.height >= old.width - 40
+                    if new.height < old.height, wasAtEnd { scrollToEnd() }
+                }
+        } else {
+            content.defaultScrollAnchor(.bottom)
         }
     }
 }
@@ -404,12 +600,15 @@ struct MessageBubble: View {
     let onReact: (String) -> Void
     let onOpen: (ChatAttachment) -> Void
 
+    /// Am Mac höchstens 70 % der Spalte, wie im Entwurf
+    private var gap: CGFloat { JKPlatform.isMac ? JKMac.pt(228) : 48 }
+
     private var images: [ChatAttachment] { message.attachments.filter { $0.kind == .image } }
     private var files: [ChatAttachment] { message.attachments.filter { $0.kind == .file } }
 
     var body: some View {
         HStack {
-            if isMine { Spacer(minLength: 48) }
+            if isMine { Spacer(minLength: gap) }
             VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
                 VStack(alignment: isMine ? .trailing : .leading, spacing: 6) {
                     if !isMine {
@@ -447,7 +646,7 @@ struct MessageBubble: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(isMine ? Color.jkBlue : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
+                .background(isMine ? (JKPlatform.isMac ? Color.macFill : Color.jkBlue) : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
                 .contextMenu {
                     ControlGroup {
                         ForEach(["👍", "❤️", "😂", "🎉", "🙏"], id: \.self) { e in
@@ -473,7 +672,7 @@ struct MessageBubble: View {
                     }
                 }
             }
-            if !isMine { Spacer(minLength: 48) }
+            if !isMine { Spacer(minLength: gap) }
         }
     }
 }

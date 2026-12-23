@@ -24,12 +24,73 @@ struct ProjectDetailView: View {
     @State private var confirmArchive = false
     @State private var archiving = false
     @State private var archiveError: String?
+    // Mac: Tabelle „Dokumente und Pläne“
+    @State private var documents: [ProjectFile] = []
+    @State private var documentsLoaded = false
+    @State private var showPhotoPicker = false
+    @State private var dropTargeted = false
+    @State private var opening = false
 
     private var members: [AppUser] {
         project.allMembers ? users.filter(\.active) : users.filter { project.memberIds.contains($0.id) }
     }
 
     var body: some View {
+        Group {
+            if JKPlatform.isMac { macPage } else { phoneList }
+        }
+        .font(JKFont.regular(16))
+        .jkScreen()
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Projekt archivieren?", isPresented: $confirmArchive) {
+            Button("Abbrechen", role: .cancel) {}
+            Button("Archivieren") { Task { await setArchived(true) } }
+        } message: {
+            Text("„\(project.name)“ verschwindet aus der Übersicht, der Ordner wandert auf dem Server ins Archiv. Über die Projektsuche bleibt es auffindbar und lässt sich wiederherstellen.")
+        }
+        .fullScreenCover(item: $photoPreview) { req in
+            QuickLookSheet(request: req) { url, serverPath in
+                Task { await saveEditedPhoto(url, to: serverPath) }
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $showDocImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { readDocs(urls) }
+        }
+        .confirmationDialog(pendingDocs.count == 1 ? "„\(pendingDocs[0].name)“ ablegen in …" : "\(pendingDocs.count) Dateien ablegen in …",
+                            isPresented: Binding(get: { !pendingDocs.isEmpty }, set: { if !$0 { pendingDocs = [] } }),
+                            titleVisibility: .visible) {
+            ForEach(folders, id: \.self) { folder in
+                Button(folder) { let docs = pendingDocs; pendingDocs = []; Task { await uploadDocs(docs, to: folder) } }
+            }
+            Button("Hauptordner des Projekts") { let docs = pendingDocs; pendingDocs = []; Task { await uploadDocs(docs, to: "") } }
+            Button("Abbrechen", role: .cancel) { pendingDocs = [] }
+        }
+        .task {
+            users = (try? await api.users()) ?? []
+            if JKPlatform.isMac { await loadDocuments() }
+            do { photos = try await api.photos(in: project.id) } catch { photoError = error.localizedDescription }
+        }
+        .sheet(isPresented: $editContacts) {
+            ContactsEditorSheet(contacts: project.contacts) { list in
+                project = try await api.updateContacts(project.id, list)
+            }
+        }
+        .onChange(of: pickerItems) {
+            let items = pickerItems
+            guard !items.isEmpty else { return }
+            pickerItems = []
+            Task { await upload(items) }
+        }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $pickerItems, maxSelectionCount: 20, matching: .images)
+        .sheet(isPresented: $editMembers) {
+            MemberPickerSheet(users: users, allMembers: project.allMembers, selected: Set(project.memberIds)) { all, ids in
+                project = try await api.updateMembers(project.id, MemberUpdate(allMembers: all, memberIds: Array(ids)))
+            }
+        }
+    }
+
+    private var phoneList: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
@@ -171,53 +232,6 @@ struct ProjectDetailView: View {
                 .listRowBackground(Color.jkSurface)
             }
         }
-        .font(JKFont.regular(16))
-        .jkScreen()
-        .navigationBarTitleDisplayMode(.inline)
-        .alert("Projekt archivieren?", isPresented: $confirmArchive) {
-            Button("Abbrechen", role: .cancel) {}
-            Button("Archivieren") { Task { await setArchived(true) } }
-        } message: {
-            Text("„\(project.name)“ verschwindet aus der Übersicht, der Ordner wandert auf dem Server ins Archiv. Über die Projektsuche bleibt es auffindbar und lässt sich wiederherstellen.")
-        }
-        .fullScreenCover(item: $photoPreview) { req in
-            QuickLookSheet(request: req) { url, serverPath in
-                Task { await saveEditedPhoto(url, to: serverPath) }
-            }
-            .ignoresSafeArea()
-        }
-        .fileImporter(isPresented: $showDocImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { readDocs(urls) }
-        }
-        .confirmationDialog(pendingDocs.count == 1 ? "„\(pendingDocs[0].name)“ ablegen in …" : "\(pendingDocs.count) Dateien ablegen in …",
-                            isPresented: Binding(get: { !pendingDocs.isEmpty }, set: { if !$0 { pendingDocs = [] } }),
-                            titleVisibility: .visible) {
-            ForEach(folders, id: \.self) { folder in
-                Button(folder) { let docs = pendingDocs; pendingDocs = []; Task { await uploadDocs(docs, to: folder) } }
-            }
-            Button("Hauptordner des Projekts") { let docs = pendingDocs; pendingDocs = []; Task { await uploadDocs(docs, to: "") } }
-            Button("Abbrechen", role: .cancel) { pendingDocs = [] }
-        }
-        .task {
-            users = (try? await api.users()) ?? []
-            do { photos = try await api.photos(in: project.id) } catch { photoError = error.localizedDescription }
-        }
-        .sheet(isPresented: $editContacts) {
-            ContactsEditorSheet(contacts: project.contacts) { list in
-                project = try await api.updateContacts(project.id, list)
-            }
-        }
-        .onChange(of: pickerItems) {
-            let items = pickerItems
-            guard !items.isEmpty else { return }
-            pickerItems = []
-            Task { await upload(items) }
-        }
-        .sheet(isPresented: $editMembers) {
-            MemberPickerSheet(users: users, allMembers: project.allMembers, selected: Set(project.memberIds)) { all, ids in
-                project = try await api.updateMembers(project.id, MemberUpdate(allMembers: all, memberIds: Array(ids)))
-            }
-        }
     }
 }
 
@@ -266,6 +280,11 @@ extension ProjectDetailView {
             let data = try Data(contentsOf: url)
             let target = editedTarget(for: serverPath, ext: url.pathExtension)
             let file = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
+            guard serverPath.hasPrefix("Fotos/") || photos.contains(where: { $0.id == serverPath }) else {
+                docStatus = "Änderung gespeichert: \((file.path as NSString).lastPathComponent)"
+                await loadDocuments()
+                return
+            }
             let photo = ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
             if let i = photos.firstIndex(where: { $0.id == file.path }) {
                 photos[i] = photo
@@ -286,6 +305,11 @@ extension ProjectDetailView {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             if let data = try? Data(contentsOf: url) { docs.append((url.lastPathComponent, data)) }
         }
+        askForFolder(docs)
+    }
+
+    /// Fragt, in welchen Projektordner die Dateien sollen; die Antwort lädt sie hoch
+    fileprivate func askForFolder(_ docs: [(name: String, data: Data)]) {
         guard !docs.isEmpty else { docStatus = "Die Datei konnte nicht gelesen werden."; return }
         Task {
             let top = (try? await api.files(in: project.id, path: "")) ?? []
@@ -310,6 +334,35 @@ extension ProjectDetailView {
         docStatus = done == 1 ? "1 Datei in \(place) hochgeladen." : "\(done) Dateien in \(place) hochgeladen."
         // Bilder, die in „Fotos“ landen, gleich in der Vorschau zeigen
         if folder == "Fotos" { photos = (try? await api.photos(in: project.id)) ?? photos }
+        if JKPlatform.isMac { await loadDocuments() }
+    }
+
+    /// Dateien aus dem Hauptordner und allen Ordnern außer „Fotos“, neueste zuerst
+    fileprivate func loadDocuments() async {
+        guard let top = try? await api.files(in: project.id, path: "") else { documentsLoaded = true; return }
+        var found = top.filter { !$0.isFolder }
+        for folder in top where folder.isFolder && folder.name != "Fotos" {
+            found += ((try? await api.files(in: project.id, path: folder.path)) ?? []).filter { !$0.isFolder }
+        }
+        documents = Array(found.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }.prefix(30))
+        documentsLoaded = true
+    }
+
+    fileprivate func openDocument(_ f: ProjectFile) async {
+        opening = true
+        defer { opening = false }
+        do {
+            photoPreview = try await api.previewRequest(for: f, in: project.id)
+            docStatus = nil
+        } catch {
+            docStatus = error.localizedDescription
+        }
+    }
+
+    /// Mac: vom Projekt in den Reiter „Chat“ wechseln
+    fileprivate func openChat() async {
+        guard let chat = try? await api.chat(for: project) else { return }
+        AppRouter.shared.open(.chat, ref: chat.id)
     }
 
     fileprivate func upload(_ items: [PhotosPickerItem]) async {
@@ -324,6 +377,225 @@ extension ProjectDetailView {
                 photoError = error.localizedDescription
             }
         }
+    }
+}
+
+// MARK: Mac
+
+extension ProjectDetailView {
+    private var manages: Bool { auth.user?.managesProjects == true }
+
+    fileprivate var macPage: some View {
+        MacPage { width in
+            if width >= JKMac.pt(640) {
+                HStack(alignment: .top, spacing: JKMac.pt(20)) {
+                    macTitle.frame(maxWidth: .infinity, alignment: .leading)
+                    macButtons
+                }
+            } else {
+                VStack(alignment: .leading, spacing: JKMac.pt(14)) { macTitle; macButtons }
+            }
+            if width >= JKMac.pt(700) {
+                HStack(alignment: .top, spacing: JKMac.pt(24)) {
+                    VStack(alignment: .leading, spacing: JKMac.pt(22)) { macPhotos; macDocuments }.frame(maxWidth: .infinity)
+                    macAside.frame(width: JKMac.pt(280))
+                }
+            } else {
+                macPhotos
+                macDocuments
+                macAside
+            }
+        }
+        .jkMacHideBar()
+        .jkFileDrop(enabled: !project.archived, targeted: $dropTargeted) { files in askForFolder(files.map { ($0.name, $0.data) }) }
+    }
+
+    private var macTitle: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(2)) {
+            Text(project.customerName).font(JKMac.medium(13)).foregroundStyle(Color.jkBlue)
+            Text(project.name).font(JKMac.heavy(26)).foregroundStyle(Color.jkText).accessibilityAddTraits(.isHeader)
+            if project.archived {
+                Label("Archiviert, nur zum Ansehen", systemImage: "archivebox").font(JKMac.medium(13)).foregroundStyle(Color.jkMuted)
+            }
+            if let d = project.description, !d.isEmpty {
+                Text(d).font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
+            }
+        }
+    }
+
+    private var macButtons: some View {
+        HStack(spacing: JKMac.pt(8)) {
+            Button("Chat") { Task { await openChat() } }
+            if manages {
+                NavigationLink("Kunden-Link") { SharesView(project: project) }
+            }
+            if !project.archived {
+                Menu {
+                    Button { showDocImporter = true } label: { Label("Dateien auswählen", systemImage: "doc.badge.plus") }
+                    Button { showPhotoPicker = true } label: { Label("Fotos aus der Mediathek", systemImage: "photo.on.rectangle") }
+                } label: {
+                    Text(uploading ? "Wird hochgeladen …" : "Hochladen")
+                }
+                .menuStyle(.button)
+                .buttonStyle(MacButtonStyle(prominent: true))
+                .disabled(uploading)
+            }
+        }
+        .buttonStyle(MacButtonStyle())
+    }
+
+    private var macPhotos: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+            MacSectionTitle("Fotos")
+            if let photoError { Text(photoError).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+            if photos.isEmpty {
+                Text("Noch keine Fotos").font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: JKMac.pt(132)), spacing: JKMac.pt(10))], spacing: JKMac.pt(10)) {
+                ForEach(photos) { photo in
+                    if let image = UIImage(data: photo.data) {
+                        Button { showPhoto(photo) } label: {
+                            Color.clear
+                                .aspectRatio(4 / 3, contentMode: .fit)
+                                .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                                .clipShape(RoundedRectangle(cornerRadius: JKMac.pt(12)))
+                                .contentShape(RoundedRectangle(cornerRadius: JKMac.pt(12)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Foto groß anzeigen")
+                    }
+                }
+            }
+        }
+    }
+
+    private var macDocuments: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+            HStack {
+                MacSectionTitle("Dokumente und Pläne")
+                if opening { ProgressView().controlSize(.small) }
+                Spacer()
+                NavigationLink("Alle Ordner") { FilesView(areaId: project.id, path: "", readOnly: project.archived) }
+                    .font(JKMac.medium(13)).foregroundStyle(Color.jkBlue).buttonStyle(.plain)
+            }
+            if let docStatus { Text(docStatus).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+            VStack(spacing: 0) {
+                ForEach(documents) { f in
+                    MacDocumentRow(file: f) { Task { await openDocument(f) } }
+                    Rectangle().fill(Color.jkLine).frame(height: 1)
+                }
+                if documentsLoaded && documents.isEmpty {
+                    Text("Noch keine Dokumente").font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
+                        .frame(maxWidth: .infinity).padding(.top, JKMac.pt(16))
+                }
+                if !project.archived {
+                    Text(dropTargeted ? "Loslassen zum Hochladen" : "Dateien aus dem Finder einfach hierher ziehen")
+                        .font(dropTargeted ? JKMac.semibold(13) : JKMac.regular(13))
+                        .foregroundStyle(dropTargeted ? Color.jkBlue : Color.jkMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(JKMac.pt(16))
+                        .background(dropTargeted ? Color.jkBlue.opacity(0.12) : Color.clear)
+                } else if documents.isEmpty {
+                    Color.clear.frame(height: JKMac.pt(16))
+                }
+            }
+            .macCard()
+        }
+    }
+
+    private var macAside: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(22)) {
+            VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+                HStack {
+                    MacSectionTitle("Beteiligte")
+                    Spacer()
+                    if manages && !project.archived {
+                        Button("Bearbeiten") { editContacts = true }.font(JKMac.medium(13)).foregroundStyle(Color.jkBlue).buttonStyle(.plain)
+                            .accessibilityLabel("Beteiligte bearbeiten")
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    if project.contacts.isEmpty {
+                        Text("Noch keine Beteiligten").font(JKMac.regular(13)).foregroundStyle(Color.jkMuted).padding(.vertical, JKMac.pt(10))
+                    }
+                    ForEach(Array(project.contacts.enumerated()), id: \.element.id) { i, c in
+                        if i > 0 { Rectangle().fill(Color.jkLine).frame(height: 1) }
+                        macContact(c)
+                    }
+                }
+                .padding(.horizontal, JKMac.pt(16))
+                .padding(.vertical, JKMac.pt(4))
+                .macCard()
+            }
+            VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+                HStack {
+                    MacSectionTitle("Mitglieder")
+                    Spacer()
+                    if auth.user?.managesMembers == true {
+                        Button("Bearbeiten") { editMembers = true }.font(JKMac.medium(13)).foregroundStyle(Color.jkBlue).buttonStyle(.plain)
+                            .accessibilityLabel("Mitglieder bearbeiten")
+                    }
+                }
+                Text(project.allMembers ? "Alle Mitarbeiter" : members.map(\.displayName).joined(separator: "\n"))
+                    .font(JKMac.regular(13)).foregroundStyle(Color.jkText)
+                    .padding(.horizontal, JKMac.pt(16)).padding(.vertical, JKMac.pt(12))
+                    .macCard()
+            }
+            // Ohne Recht (Ersteller oder Admin) fehlt der Knopf ganz
+            if project.canArchive {
+                Button(project.archived ? "Projekt wiederherstellen" : "Projekt archivieren") {
+                    if project.archived { Task { await setArchived(false) } } else { confirmArchive = true }
+                }
+                .font(JKMac.regular(13)).foregroundStyle(Color.jkMuted).buttonStyle(.plain)
+                .disabled(archiving)
+                if let archiveError { Text(archiveError).font(JKMac.regular(12)).foregroundStyle(.red) }
+            }
+        }
+    }
+
+    private func macContact(_ c: ProjectContact) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(c.name).font(JKMac.medium(13)).foregroundStyle(Color.jkText)
+            Text([c.role.title, c.company].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ", "))
+                .font(JKMac.regular(12)).foregroundStyle(Color.jkMuted)
+            if let phone = c.phone, !phone.isEmpty, let url = PhoneLinks.url(for: phone) {
+                Link(phone, destination: url).font(JKMac.regular(12)).foregroundStyle(Color.jkBlue)
+            }
+        }
+        .padding(.vertical, JKMac.pt(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct MacDocumentRow: View {
+    let file: ProjectFile
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var folder: String {
+        let dir = (file.path as NSString).deletingLastPathComponent
+        return dir.isEmpty ? "Hauptordner" : dir
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: JKMac.pt(12)) {
+                Text(file.name).font(JKMac.medium(13)).foregroundStyle(Color.jkText).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(folder).foregroundStyle(Color.jkMuted).lineLimit(1).frame(width: JKMac.pt(110), alignment: .leading)
+                Text(file.modified.map { $0.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(JKDate.de)) } ?? "")
+                    .foregroundStyle(Color.jkMuted).lineLimit(1).frame(width: JKMac.pt(90), alignment: .trailing)
+            }
+            .font(JKMac.regular(13))
+            .padding(.horizontal, JKMac.pt(16))
+            .padding(.vertical, JKMac.pt(10))
+            .background(hovering ? Color.macHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

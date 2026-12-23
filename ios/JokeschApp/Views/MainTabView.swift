@@ -105,12 +105,13 @@ struct MainTabView: View {
             }
         }
         .offlineBanner()
-        .toolbar(sideRail ? .hidden : .automatic, for: .tabBar)
+        .toolbar(sideRail || JKPlatform.isMac ? .hidden : .automatic, for: .tabBar)
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            if sideRail { SideTabRail(selection: $tab, badges: badges) }
+            if JKPlatform.isMac { MacSidebar(selection: $tab, badges: badges) }
+            else if sideRail { SideTabRail(selection: $tab, badges: badges) }
             tabs
         }
         .task {
@@ -132,7 +133,10 @@ struct MainTabView: View {
                 if round % 3 == 0 { await api.refreshOvertimePending() }
             }
         }
-        .onAppear { openRequestedTab() }
+        .onAppear {
+            openRequestedTab()
+            MacWindow.limitSize()
+        }
         .onChange(of: AppRouter.shared.tab) { openRequestedTab() }
         .onChange(of: scenePhase) { _, phase in
             // Beim Zurückkehren in die App den gespeicherten Stand auffrischen (höchstens alle 10 Minuten)
@@ -237,17 +241,17 @@ struct ComingSoonView: View {
     }
 }
 
-/// Versionsnummer der App, klein und weiß auf schwarz (auch im hellen Modus)
+/// Versionsnummer der App, klein in Jokesch-Blau auf schwarz (auch im hellen Modus)
 struct AppVersionLabel: View {
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     var body: some View {
-        Text(version)
+        Text("Version: \(version)")
             .font(JKFont.regular(11))
-            .foregroundStyle(.white)
+            // auf Schwarz immer das hellere Blau, das dunkle aus dem hellen Modus wäre schlecht lesbar
+            .foregroundStyle(Color(hex: 0x4FA8E4))
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(.black, in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityLabel("Version \(version)")
     }
 }
 
@@ -255,12 +259,20 @@ struct MoreView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(APIClient.self) private var api
     @State private var changePassword = false
+    @State private var showSecurity = false
     /// Hell/Dunkel gilt nur für dieses Gerät
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
 
     var body: some View {
         NavigationStack {
             List {
+                if JKPlatform.isMac {
+                    // Überschrift über den Karten statt in der Leiste ganz links
+                    Text("Mehr").font(JKMac.heavy(26)).foregroundStyle(Color.jkText)
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
                 if auth.isDemo {
                     Section {
                         Label("Demo-Modus: Beispieldaten, nichts wird gespeichert.", systemImage: "sparkles")
@@ -297,6 +309,9 @@ struct MoreView: View {
                     if user.managesUsers {
                         Section {
                             NavigationLink("Mitarbeiter und Rollen") { TeamView() }
+                            if user.role == .admin {
+                                NavigationLink("Sicherheit") { SecurityView() }
+                            }
                         }
                         .listRowBackground(Color.jkSurface)
                     }
@@ -310,7 +325,8 @@ struct MoreView: View {
                 } header: {
                     Text("Darstellung").font(JKFont.semibold(14)).foregroundStyle(Color.jkBlue)
                 } footer: {
-                    Text("„Wie iPhone“ wechselt mit dem iPhone zwischen hell und dunkel. Die Schriftgröße folgt der Textgröße aus den iPhone-Einstellungen (Anzeige & Helligkeit › Textgröße).")
+                    Text(JKPlatform.isMac ? "„Wie Mac“ wechselt mit dem Mac zwischen hell und dunkel."
+                         : "„Wie iPhone“ wechselt mit dem iPhone zwischen hell und dunkel. Die Schriftgröße folgt der Textgröße aus den iPhone-Einstellungen (Anzeige & Helligkeit › Textgröße).")
                         .font(JKFont.light(13))
                 }
                 .listRowBackground(Color.jkSurface)
@@ -326,9 +342,14 @@ struct MoreView: View {
                 .listRowBackground(Color.clear)
             }
             .font(JKFont.regular(16))
-            .jkReadableWidth()
+            .frame(maxWidth: JKPlatform.isMac ? JKMac.pt(560) : 760)
+            .frame(maxWidth: .infinity)
             .jkScreen()
             .navigationTitle("Mehr")
+            .jkMacHideBar()
+            .navigationDestination(isPresented: $showSecurity) { SecurityView() }
+            .onAppear { openSecurity() }
+            .onChange(of: AppRouter.shared.security) { openSecurity() }
             .sheet(isPresented: $changePassword) {
                 PasswordSheet(title: "Passwort ändern",
                               hint: "Andere Geräte, auf denen du angemeldet bist, werden abgemeldet.",
@@ -339,5 +360,12 @@ struct MoreView: View {
             .jkLogoToolbar()
             .task { await api.refreshOvertimePending() }
         }
+    }
+
+    /// Aus der Mitteilung „Internetadresse gesperrt“
+    private func openSecurity() {
+        guard AppRouter.shared.security else { return }
+        AppRouter.shared.security = false
+        if auth.user?.role == .admin { showSecurity = true }
     }
 }

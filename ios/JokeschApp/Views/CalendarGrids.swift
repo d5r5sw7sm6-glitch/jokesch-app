@@ -90,14 +90,14 @@ enum JKDate {
 struct TimelineGrid: View {
     let days: [Date]
     let events: [CalendarEvent]
-    /// Höhe einer Stunde; quer auf dem iPhone kleiner, damit 8–20 Uhr auf einen Blick passen
-    var hourHeight: CGFloat = 52
     /// Kompakte Kopfzeile (iPhone quer)
     var dense = false
     let onSelect: (CalendarEvent) -> Void
     let onCreate: (Date) -> Void
 
-    private let gutter: CGFloat = 46
+    private let gutter: CGFloat = JKPlatform.isMac ? JKMac.pt(52) : 46
+    /// Platz über 8 und unter 20 Uhr für die halbe Höhe der Uhrzeit
+    private let edge: CGFloat = 8
     private let cal = Calendar.jk
 
     private var compact: Bool { days.count > 3 }
@@ -107,10 +107,12 @@ struct TimelineGrid: View {
             header
             allDayRow
             Rectangle().fill(Color.jkLine).frame(height: 1)
-            ScrollViewReader { proxy in
+            // Nur 8 bis 20 Uhr, auf die ganze Höhe verteilt. Reicht sie nicht (kleines iPhone), lässt sich schieben.
+            GeometryReader { geo in
+                let hourHeight = max(dense ? 15 : 38, (geo.size.height - 2 * edge) / CGFloat(TimelineLayout.hours))
                 ScrollView(.vertical) {
                     ZStack(alignment: .topLeading) {
-                        hourLines
+                        hourLines(hourHeight)
                         HStack(spacing: 0) {
                             Color.clear.frame(width: gutter)
                             ForEach(days, id: \.self) { day in
@@ -123,20 +125,31 @@ struct TimelineGrid: View {
                         }
                         .padding(.trailing, 6)
                     }
-                    .frame(height: hourHeight * 24)
-                    .padding(.bottom, 12)
+                    .frame(height: hourHeight * CGFloat(TimelineLayout.hours))
+                    .padding(.vertical, edge)
                 }
-                // auch nach dem Drehen (andere Stundenhöhe) wieder auf den Arbeitstag springen
-                .task(id: dense) {
-                    try? await Task.sleep(for: .milliseconds(80))
-                    proxy.scrollTo(dense ? "h8" : "h7", anchor: .top)
-                }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
     }
 
     @ViewBuilder private var header: some View {
-        if dense { denseHeader } else { fullHeader }
+        if JKPlatform.isMac { macHeader } else if dense { denseHeader } else { fullHeader }
+    }
+
+    /// Mac: „Mo 21.“ in einer Zeile, die Kalenderwoche steht schon darüber
+    private var macHeader: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: gutter, height: 1)
+            ForEach(days, id: \.self) { day in
+                Text("\(JKDate.weekdayShort(day)) \(JKDate.dayNumber(day)).")
+                    .font(JKMac.medium(13))
+                    .foregroundStyle(cal.isDateInToday(day) ? Color.jkBlue : Color.jkText)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.trailing, 6)
+        .frame(height: JKMac.pt(44))
     }
 
     /// Eine Zeile „Mo 21“ statt Wochentag und großer Zahl übereinander
@@ -186,13 +199,13 @@ struct TimelineGrid: View {
         let perDay = days.map { day in events.filter { $0.allDay && $0.touches(day) } }
         if perDay.contains(where: { !$0.isEmpty }) {
             HStack(alignment: .top, spacing: 0) {
-                Text("ganzt.").font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
+                Text("ganzt.").font(small).foregroundStyle(Color.jkMuted)
                     .frame(width: gutter).padding(.top, 4)
                 ForEach(Array(days.enumerated()), id: \.offset) { i, _ in
                     VStack(spacing: 2) {
                         ForEach(perDay[i].prefix(3)) { e in
                             Text(e.boardPerson.map { "\($0): \(e.boardTitle)" } ?? e.title)
-                                .font(JKFont.medium(compact ? 10 : 11))
+                                .font(JKPlatform.isMac ? JKMac.medium(11.5) : JKFont.medium(compact ? 10 : 11))
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 4).padding(.vertical, 3)
@@ -212,19 +225,19 @@ struct TimelineGrid: View {
         }
     }
 
-    private var hourLines: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<24, id: \.self) { h in
-                HStack(alignment: .top, spacing: 4) {
+    private var small: Font { JKPlatform.isMac ? JKMac.regular(11) : JKFont.light(10) }
+
+    private func hourLines(_ hourHeight: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(TimelineLayout.firstHour...TimelineLayout.lastHour, id: \.self) { h in
+                HStack(spacing: 4) {
                     Text(String(format: "%02d:00", h))
-                        .font(JKFont.light(10)).foregroundStyle(Color.jkMuted)
+                        .font(small).foregroundStyle(Color.jkMuted)
                         .frame(width: gutter - 6, alignment: .trailing)
-                        .offset(y: -6)
-                        .opacity(h == 0 ? 0 : 1)
                     Rectangle().fill(Color.jkLine).frame(height: 1)
                 }
-                .frame(height: hourHeight, alignment: .top)
-                .id("h\(h)")
+                .frame(height: 16)
+                .offset(y: CGFloat(h - TimelineLayout.firstHour) * hourHeight - 8)
             }
         }
     }
@@ -242,7 +255,8 @@ private struct DayColumn: View {
 
     var body: some View {
         GeometryReader { geo in
-            let placed = TimelineLayout.place(events, day: day, cal: cal)
+            // Termine ganz außerhalb brauchen am Rand mindestens eine lesbare Zeile
+            let placed = TimelineLayout.place(events, day: day, cal: cal, edgeSpan: max(1800, 3600 * 20 / Double(hourHeight)))
             ZStack(alignment: .topLeading) {
                 Color.clear
                     .contentShape(Rectangle())
@@ -255,12 +269,13 @@ private struct DayColumn: View {
                     )
                 ForEach(placed) { p in
                     let width = geo.size.width / CGFloat(p.columns)
-                    EventBlock(event: p.event, start: p.start, end: p.end, compact: compact, hourHeight: hourHeight)
-                        .frame(width: max(width - 2, 4), height: max(y(p.end) - y(p.start) - 1, 18))
-                        .offset(x: width * CGFloat(p.column) + 1, y: y(p.start))
+                    let height = max(y(p.bottom) - y(p.top) - 1, 18)
+                    EventBlock(event: p.event, start: p.start, end: p.end, outside: p.outside, compact: compact, height: height)
+                        .frame(width: max(width - 2, 4), height: height)
+                        .offset(x: width * CGFloat(p.column) + 1, y: y(p.top))
                         .onTapGesture { onSelect(p.event) }
                 }
-                if cal.isDateInToday(day) {
+                if TimelineLayout.window(day, cal: cal).contains(Date()) {
                     let now = y(Date())
                     ZStack(alignment: .leading) {
                         Rectangle().fill(Color.red).frame(height: 1.5)
@@ -274,55 +289,59 @@ private struct DayColumn: View {
     }
 
     private func y(_ date: Date) -> CGFloat {
-        let minutes = date.timeIntervalSince(cal.startOfDay(for: day)) / 60
-        return CGFloat(min(max(minutes, 0), 24 * 60)) / 60 * hourHeight
+        let hours = date.timeIntervalSince(TimelineLayout.window(day, cal: cal).lowerBound) / 3600
+        return CGFloat(min(max(hours, 0), Double(TimelineLayout.hours))) * hourHeight
     }
 
     private func create(at yPos: CGFloat) {
         // auf die halbe Stunde runden
-        let halfHours = Int((yPos / hourHeight * 2).rounded(.down))
-        let minutes = min(max(halfHours, 0), 47) * 30
-        onCreate(cal.startOfDay(for: day).addingTimeInterval(TimeInterval(minutes * 60)))
+        let halfHours = min(max(Int((yPos / hourHeight * 2).rounded(.down)), 0), TimelineLayout.hours * 2 - 1)
+        onCreate(TimelineLayout.window(day, cal: cal).lowerBound.addingTimeInterval(TimeInterval(halfHours * 1800)))
     }
 }
 
 private struct EventBlock: View {
     let event: CalendarEvent
+    /// Echte Zeiten, auch wenn der Termin vor 8 Uhr beginnt oder nach 20 Uhr endet
     let start: Date
     let end: Date
+    /// Liegt ganz vor 8 oder nach 20 Uhr und steht deshalb am Rand
+    let outside: Bool
     let compact: Bool
-    var hourHeight: CGFloat = 52
-
     /// Platz im Raster: bestimmt, wie viele Zeilen hineinpassen
-    private var height: CGFloat { CGFloat(end.timeIntervalSince(start) / 3600) * hourHeight }
+    let height: CGFloat
+
+    private var detail: Font { JKPlatform.isMac ? JKMac.regular(11) : JKFont.light(compact ? 9 : 10) }
+    private var times: String { "\(JKDate.time(start))–\(JKDate.time(end))" }
 
     var body: some View {
         // Text immer oben im Termin, auch bei langen Terminen
         HStack(alignment: .top, spacing: 0) {
             Rectangle().fill(event.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
-                Text(event.boardTitle)
-                    .font(JKFont.medium(compact ? 10 : 11))
+                // am Rand stimmt die Lage nicht mit der Uhrzeit überein, deshalb steht sie immer dabei
+                Text(outside && height < 34 ? "\(times) \(event.boardTitle)" : event.boardTitle)
+                    .font(JKPlatform.isMac ? JKMac.semibold(12) : JKFont.medium(compact ? 10 : 11))
                     .foregroundStyle(Color.jkText)
                     // je höher der Block, desto mehr Zeilen
                     .lineLimit(height >= 50 ? min(max(3, Int(height / 22)), 8) : 1)
                     // lange Wörter lieber etwas kleiner als mitten im Wort umbrechen
                     .minimumScaleFactor(0.7)
                 if height >= 34 {
-                    Text("\(JKDate.time(start))–\(JKDate.time(end))")
-                        .font(JKFont.light(compact ? 9 : 10))
+                    Text(times)
+                        .font(detail)
                         .foregroundStyle(Color.jkMuted)
                         .lineLimit(1)
                 }
                 if let person = event.boardPerson, height >= 66 {
                     Text(person)
-                        .font(JKFont.light(compact ? 9 : 10))
+                        .font(detail)
                         .foregroundStyle(Color.jkMuted)
                         .lineLimit(1)
                 }
                 if let place = event.location, !place.isEmpty, height >= 110 {
                     Text(place)
-                        .font(JKFont.light(compact ? 9 : 10))
+                        .font(detail)
                         .foregroundStyle(Color.jkMuted)
                         .lineLimit(2)
                 }
@@ -343,25 +362,45 @@ private struct EventBlock: View {
 
 /// Verteilt überlappende Termine eines Tages auf nebeneinanderliegende Spalten.
 enum TimelineLayout {
+    /// Gezeigt werden nur die Arbeitsstunden. Termine davor und danach stehen am oberen und unteren Rand.
+    static let firstHour = 8, lastHour = 20
+    static var hours: Int { lastHour - firstHour }
+
+    static func window(_ day: Date, cal: Calendar = .jk) -> ClosedRange<Date> {
+        let start = cal.startOfDay(for: day)
+        let from = cal.date(bySettingHour: firstHour, minute: 0, second: 0, of: start) ?? start
+        return from...from.addingTimeInterval(TimeInterval(hours * 3600))
+    }
+
     struct Placed: Identifiable {
         let event: CalendarEvent
+        /// Echte Zeiten an diesem Tag
         let start: Date
         let end: Date
+        /// Lage im Raster, auf 8 bis 20 Uhr begrenzt
+        let top: Date
+        let bottom: Date
+        let outside: Bool
         var column = 0
         var columns = 1
         var id: String { event.id }
     }
 
-    static func place(_ events: [CalendarEvent], day: Date, cal: Calendar = .jk) -> [Placed] {
+    static func place(_ events: [CalendarEvent], day: Date, cal: Calendar = .jk, edgeSpan: TimeInterval = 1800) -> [Placed] {
         let dayStart = cal.startOfDay(for: day)
         let dayEnd = cal.addDays(1, to: dayStart)
+        let open = window(day, cal: cal)
         let items = events
             .filter { !$0.allDay && $0.start < dayEnd && $0.end > dayStart }
-            .map { e in
-                Placed(event: e, start: max(e.start, dayStart),
-                       end: min(max(e.end, e.start.addingTimeInterval(15 * 60)), dayEnd))
+            .map { e -> Placed in
+                let start = max(e.start, dayStart), end = min(e.end, dayEnd)
+                let outside = end <= open.lowerBound || start >= open.upperBound
+                let span = outside ? edgeSpan : 15 * 60
+                let top = min(max(start, open.lowerBound), open.upperBound.addingTimeInterval(-span))
+                return Placed(event: e, start: start, end: end, top: top,
+                              bottom: max(min(end, open.upperBound), top.addingTimeInterval(span)), outside: outside)
             }
-            .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+            .sorted { ($0.top, $0.bottom, $0.start) < ($1.top, $1.bottom, $1.start) }
 
         var result: [Placed] = []
         var cluster: [Placed] = []
@@ -373,13 +412,13 @@ enum TimelineLayout {
         }
         for item in items {
             var p = item
-            if p.start >= clusterEnd, !cluster.isEmpty { flush() }
-            let used = Set(cluster.filter { $0.end > p.start }.map(\.column))
+            if p.top >= clusterEnd, !cluster.isEmpty { flush() }
+            let used = Set(cluster.filter { $0.bottom > p.top }.map(\.column))
             var c = 0
             while used.contains(c) { c += 1 }
             p.column = c
             cluster.append(p)
-            clusterEnd = max(clusterEnd, p.end)
+            clusterEnd = max(clusterEnd, p.bottom)
         }
         flush()
         return result
@@ -666,6 +705,20 @@ enum PhoneLinks {
         }
         result += AttributedString(String(text[cursor...]))
         return result
+    }
+}
+
+// MARK: - E-Mail → Spark
+
+enum MailLinks {
+    /// Neue E-Mail immer in Spark; ist Spark nicht installiert, in der eingestellten Mail-App
+    @MainActor
+    static func url(for address: String) -> URL? {
+        let mail = address.trimmingCharacters(in: .whitespaces)
+        // „+“ und Sonderzeichen in der Adresse dürfen den Link nicht verändern
+        guard let safe = mail.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "@.-_"))) else { return nil }
+        if let spark = URL(string: "readdle-spark://compose?recipient=\(safe)"), UIApplication.shared.canOpenURL(spark) { return spark }
+        return URL(string: "mailto:\(safe)")
     }
 }
 

@@ -2,7 +2,13 @@ import Foundation
 
 /// Adresse des App-Servers kommt aus Config.xcconfig (über Info.plist).
 enum AppConfig {
-    static let serverURL = url(for: "AppServerURL")
+    static let serverURL: URL = {
+        #if DEBUG
+        // Die Tests melden sich an einem nachgebauten Server an: `-test-server http://127.0.0.1:…`
+        if let test = UserDefaults.standard.string(forKey: "test-server"), let url = URL(string: test) { return url }
+        #endif
+        return url(for: "AppServerURL")
+    }()
 
     private static func url(for key: String) -> URL {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String,

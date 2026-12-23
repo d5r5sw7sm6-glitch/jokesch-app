@@ -75,8 +75,9 @@ struct CalendarView: View {
     private var swipeChangesPeriod: Bool {
         switch mode {
         case .liste, .plantafel: return false
-        case .woche: return !weekZoomed
-        case .monat: return true
+        // am Mac wäre das ein Ziehen mit der Maus, dort gibt es die Pfeile
+        case .woche: return !weekZoomed && !JKPlatform.isMac
+        case .monat: return !JKPlatform.isMac
         }
     }
 
@@ -94,7 +95,9 @@ struct CalendarView: View {
                 // Quer auf dem iPhone immer Mo–Sa (neben der Leiste bleiben ca. 680 Punkte)
                 let wide = geo.size.width >= 700 || dense
                 VStack(spacing: 0) {
-                    if dense {
+                    if JKPlatform.isMac {
+                        macHeader
+                    } else if dense {
                         // Quer: Ansicht-Auswahl und Zeitraum in einer schmalen Zeile
                         HStack(spacing: 12) {
                             modePicker
@@ -131,9 +134,8 @@ struct CalendarView: View {
                         ContentUnavailableView("Kalender", systemImage: "calendar", description: Text(error))
                         Spacer(minLength: 0)
                     } else {
-                        // Quer: 8 bis 20 Uhr passen ohne Scrollen auf den Bildschirm (früher/später per Scrollen)
-                        let hourHeight = dense ? max(15, (geo.size.height - allDayReserve - 64) / 12) : 52
-                        content(wide: wide, width: geo.size.width, hourHeight: hourHeight, dense: dense)
+                        content(wide: wide, width: geo.size.width - (JKPlatform.isMac ? 2 * JKMac.pt(24) : 0), dense: dense)
+                            .modifier(MacCalendarCard())
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -143,6 +145,7 @@ struct CalendarView: View {
             .navigationTitle("Kalender")
             .navigationBarTitleDisplayMode(.inline)
             .jkLogoToolbar()
+            .jkMacHideBar()
             .toolbar {
                 if verticalSizeClass == .compact {
                     searchButton
@@ -200,11 +203,6 @@ struct CalendarView: View {
 
     // MARK: Ansichten
 
-    /// Platz für die Ganztags-Zeile über dem Raster (quer), damit 8–20 Uhr trotzdem ganz sichtbar sind
-    private var allDayReserve: CGFloat {
-        shown.contains { $0.allDay } ? 26 : 0
-    }
-
     /// Erst die Suche schließen, dann das nächste Fenster öffnen
     private func after(_ next: @escaping () -> Void) {
         searching = false
@@ -229,6 +227,60 @@ struct CalendarView: View {
         .pickerStyle(.segmented)
     }
 
+    /// Mac: alles in einer Zeile, in schmalen Fenstern in zweien
+    private var macHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: JKMac.pt(12)) { macPeriod; Spacer(minLength: JKMac.pt(12)); macTools }
+            VStack(alignment: .leading, spacing: JKMac.pt(10)) { macPeriod; macTools }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, JKMac.pt(24))
+        .padding(.vertical, JKMac.pt(14))
+    }
+
+    private var macPeriod: some View {
+        HStack(spacing: JKMac.pt(12)) {
+            Text(mode == .liste ? "Kalender" : anchor.formatted(.dateTime.month(.wide).year().locale(JKDate.de)))
+                .font(JKMac.heavy(19)).foregroundStyle(Color.jkText)
+                .lineLimit(1).fixedSize()
+            if mode == .woche || mode == .plantafel {
+                Text("KW \(cal.component(.weekOfYear, from: anchor))").font(JKMac.regular(13)).foregroundStyle(Color.jkMuted).fixedSize()
+            }
+            if mode != .liste {
+                HStack(spacing: JKMac.pt(4)) {
+                    Button { step(-1, wide: true) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Zurück")
+                    Button("Heute") { anchor = cal.startOfDay(for: Date()) }
+                        .disabled(isTodayVisible(wide: true))
+                    Button { step(1, wide: true) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("Weiter")
+                }
+                .buttonStyle(MacButtonStyle(height: 32))
+            }
+            if loading { ProgressView().controlSize(.small) }
+        }
+    }
+
+    private var macTools: some View {
+        HStack(spacing: JKMac.pt(12)) {
+            modePicker.frame(width: JKMac.pt(280))
+            Button { searching = true } label: { Label("Termine suchen", systemImage: "magnifyingglass").foregroundStyle(Color.jkMuted) }
+            Button { Task { await toggleMine() } } label: { Text("Nur meine") }
+                .buttonStyle(MacButtonStyle(prominent: filtered, height: 32))
+                .accessibilityLabel("Nur meine Termine")
+                .accessibilityAddTraits(filtered ? .isSelected : [])
+            Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
+                .accessibilityLabel("Aktualisieren")
+                .disabled(loading)
+                .keyboardShortcut("r")
+            Button { draft = NewDraft() } label: { Image(systemName: "plus") }
+                .buttonStyle(MacButtonStyle(prominent: true, height: 32))
+                .accessibilityLabel("Neuer Termin")
+                .keyboardShortcut("n")
+        }
+        .buttonStyle(MacButtonStyle(height: 32))
+    }
+
     /// Schalter „Nur meine“: zeigt in jeder Ansicht nur die Termine des angemeldeten Benutzers
     private var mineToggle: some View {
         Button { Task { await toggleMine() } } label: {
@@ -248,14 +300,14 @@ struct CalendarView: View {
         .accessibilityAddTraits(filtered ? .isSelected : [])
     }
 
-    @ViewBuilder private func content(wide: Bool, width: CGFloat, hourHeight: CGFloat = 52, dense: Bool = false) -> some View {
+    @ViewBuilder private func content(wide: Bool, width: CGFloat, dense: Bool = false) -> some View {
         switch mode {
         case .liste:
             list
         case .woche:
             // mit zwei Fingern wie ein Foto vergrößern, gezoomt mit einem Finger verschieben
             ZoomContainer(isZoomed: $weekZoomed, resetToken: weekZoomReset) {
-                TimelineGrid(days: weekDays(wide: wide), events: shown, hourHeight: hourHeight, dense: dense,
+                TimelineGrid(days: weekDays(wide: wide), events: shown, dense: dense,
                              onSelect: select) { start in
                     draft = NewDraft(start: start)
                 }
@@ -531,6 +583,24 @@ struct CalendarView: View {
         if cal.isDateInToday(day) { return "Heute" }
         if cal.isDateInTomorrow(day) { return "Morgen" }
         return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(JKDate.de))
+    }
+}
+
+/// Mac: Kalender als weiße Karte mit Abstand zum Fensterrand
+private struct MacCalendarCard: ViewModifier {
+    func body(content: Content) -> some View {
+        if JKPlatform.isMac {
+            let shape = RoundedRectangle(cornerRadius: JKMac.pt(14))
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.jkSurface)
+                .clipShape(shape)
+                .overlay(shape.stroke(Color.jkLine))
+                .padding(.horizontal, JKMac.pt(24))
+                .padding(.bottom, JKMac.pt(20))
+        } else {
+            content
+        }
     }
 }
 

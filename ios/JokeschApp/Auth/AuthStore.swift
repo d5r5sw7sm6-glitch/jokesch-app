@@ -11,6 +11,8 @@ final class AuthStore {
     /// Demo-Modus: Beispieldaten, kein Server, keine Anmeldung.
     private(set) var isDemo = false
     var errorMessage: String?
+    /// Passwort stimmt, es fehlt noch der Code; sagt auch, woher er kommt
+    var codeRequired: LoginCodeSource?
 
     private var token: String?
 
@@ -24,17 +26,22 @@ final class AuthStore {
     }
 
     /// Anmeldung mit Benutzername und Passwort am eigenen App-Server.
-    func signIn(username: String, password: String) async {
+    func signIn(username: String, password: String, code: String = "") async {
         errorMessage = nil
         do {
-            let result = try await APIClient.login(username: username, password: password)
+            let result = try await APIClient.login(username: username, password: password, code: code)
             token = result.token
             Keychain.save(StoredSession(token: result.token), for: StoredSession.key)
             Keychain.delete(StoredSession.demoKey)
             user = result.user
+            codeRequired = nil
             state = .signedIn
             // Eigenes Profil gleich speichern, damit die App beim nächsten Start auch ohne Netz öffnet
             _ = try? await APIClient(auth: self).me()
+        } catch APIError.codeRequired(let source, let message) {
+            // Beim ersten Mal ist das keine Fehlermeldung, sondern der nächste Schritt
+            if !code.isEmpty { errorMessage = message }
+            codeRequired = source
         } catch {
             errorMessage = error.localizedDescription
         }

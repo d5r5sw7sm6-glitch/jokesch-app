@@ -43,6 +43,8 @@ jobs:
           xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
             -destination "platform=iOS Simulator,id=$IPAD" -only-testing:JokeschUITests/DemoUITests/testDaten \
             -only-testing:JokeschUITests/DemoUITests/testNeuigkeiten \
+            -only-testing:JokeschUITests/DemoUITests/testDatenSuche \
+            -only-testing:JokeschUITests/DemoUITests/testMacAnsicht \
             -resultBundlePath "$RUNNER_TEMP/ipad.xcresult" CODE_SIGN_IDENTITY=- \
             | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
       - if: always()

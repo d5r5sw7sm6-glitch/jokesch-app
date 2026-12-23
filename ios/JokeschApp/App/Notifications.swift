@@ -11,6 +11,10 @@ final class AppRouter {
     var tab: AppTab?
     /// Chat, der im Chat-Reiter geöffnet werden soll
     var chatId: String?
+    /// Projekt, das im Reiter „Content“ geöffnet werden soll (Mac: Knopf „Projekt öffnen“ im Chat)
+    var projectId: String?
+    /// Unter „Mehr“ die Seite „Sicherheit“ öffnen
+    var security = false
     /// Chat, der gerade zu sehen ist: dafür keine Mitteilung einblenden
     @ObservationIgnored var visibleChatId: String?
 
@@ -22,6 +26,9 @@ final class AppRouter {
         case .termin: tab = .kalender
         case .projekt: tab = .projekte
         case .ueberstunden, .antraege: tab = .mehr
+        case .sicherheit:
+            security = true
+            tab = .mehr
         case .sonstiges: break
         }
     }
