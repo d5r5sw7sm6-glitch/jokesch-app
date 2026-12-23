@@ -7,6 +7,8 @@ extension Color {
     static let macSidebar = Color(dark: 0x141418, light: 0xE7EAEE)
     static let macSelected = Color(dark: 0x1F3B50, light: 0xD3E3F0)
     static let macHover = Color(dark: 0x1D1D22, light: 0xE3E7EC)
+    /// Fläche hinter weißer Schrift: auch im Dunkeln das kräftige Blau, auf dem hellen wäre Weiß schlecht lesbar
+    static let macFill = Color(hex: 0x1C74B3)
     static let macBorder = Color(dark: 0x2E2E34, light: 0xD5D9DF)
 }
 
@@ -30,7 +32,7 @@ struct MacButtonStyle: ButtonStyle {
                 .foregroundStyle(prominent ? Color.white : Color.jkText)
                 .padding(.horizontal, JKMac.pt(12))
                 .frame(minWidth: JKMac.pt(height), minHeight: JKMac.pt(height))
-                .background(prominent ? Color.jkBlue : Color.jkBackground2, in: shape)
+                .background(prominent ? Color.macFill : Color.jkBackground2, in: shape)
                 .overlay(shape.stroke(prominent ? Color.clear : Color.macBorder))
                 .contentShape(shape)
                 .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.75 : 1)
@@ -210,10 +212,10 @@ struct MacBadge: View {
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
             .font(JKMac.semibold(11))
-            .foregroundStyle(inverted ? Color.jkBlue : Color.white)
+            .foregroundStyle(inverted ? Color.macFill : Color.white)
             .padding(.horizontal, JKMac.pt(5))
             .frame(minWidth: JKMac.pt(18), minHeight: JKMac.pt(18))
-            .background(inverted ? Color.white : Color.jkBlue, in: Capsule())
+            .background(inverted ? Color.white : Color.macFill, in: Capsule())
     }
 }
 
@@ -292,7 +294,7 @@ struct MacSidebar: View {
                     Text(MacInitials.short(user.displayName))
                         .font(JKMac.semibold(12)).foregroundStyle(.white)
                         .frame(width: JKMac.pt(30), height: JKMac.pt(30))
-                        .background(Color.jkBlue, in: Circle())
+                        .background(Color.macFill, in: Circle())
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(user.displayName).font(JKMac.medium(13)).foregroundStyle(Color.jkText).lineLimit(1)
@@ -324,7 +326,7 @@ struct MacSidebar: View {
             .foregroundStyle(on ? Color.white : Color.jkText)
             .padding(.horizontal, JKMac.pt(10))
             .frame(height: JKMac.pt(36))
-            .background(on ? Color.jkBlue : Color.clear, in: RoundedRectangle(cornerRadius: JKMac.pt(9)))
+            .background(on ? Color.macFill : Color.clear, in: RoundedRectangle(cornerRadius: JKMac.pt(9)))
             .contentShape(RoundedRectangle(cornerRadius: JKMac.pt(9)))
         }
         .buttonStyle(.plain)

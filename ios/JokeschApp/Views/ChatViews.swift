@@ -1,5 +1,6 @@
 import PhotosUI
 import QuickLook
+import GameController
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -194,6 +195,8 @@ struct ChatView: View {
     @State private var preview: URL?
     @State private var sending = false
     @FocusState private var inputFocused: Bool
+    /// Mac: Umschalt+Eingabe wurde gedrückt, der nächste Umbruch bleibt stehen
+    @State private var keepLineBreak = false
 
     static let quickEmojis = ["👍", "❤️", "😂", "🎉", "👏", "🙏", "✅", "🔧", "📸", "🏠", "⚡️", "🎄"]
 
@@ -333,9 +336,17 @@ struct ChatView: View {
                     .focused($inputFocused)
                     // Eingabetaste sendet, mit Umschalttaste neue Zeile
                     .onKeyPress(keys: [.return], phases: .down) { press in
-                        if press.modifiers.contains(.shift) { return .ignored }
+                        if press.modifiers.contains(.shift) { keepLineBreak = true; return .ignored }
                         Task { await send() }
                         return .handled
+                    }
+                    // Kommt die Eingabetaste nur als Umbruch im Text an, trotzdem senden
+                    .onChange(of: draft) { old, new in
+                        guard new.count == old.count + 1,
+                              new.filter(\.isNewline).count == old.filter(\.isNewline).count + 1 else { return }
+                        if keepLineBreak || Self.shiftPressed { keepLineBreak = false; return }
+                        draft = old
+                        Task { await send() }
                     }
                     .padding(.horizontal, JKMac.pt(14))
                     .padding(.vertical, JKMac.pt(9))
@@ -353,6 +364,11 @@ struct ChatView: View {
         .padding(.top, JKMac.pt(12))
         .padding(.bottom, JKMac.pt(18))
         .onAppear { inputFocused = true }
+    }
+
+    private static var shiftPressed: Bool {
+        let keys = GCKeyboard.coalesced?.keyboardInput
+        return keys?.button(forKeyCode: .leftShift)?.isPressed == true || keys?.button(forKeyCode: .rightShift)?.isPressed == true
     }
 
     // MARK: Eingabe
@@ -505,13 +521,16 @@ struct ChatView: View {
         // zweimal schnell gedrückt darf nicht zweimal senden
         sending = true
         defer { sending = false }
+        // Feld gleich leeren: Was während des Sendens getippt wird, gehört zur nächsten Nachricht
+        let typed = draft
+        draft = ""
         do {
             messages.append(try await api.sendMessage(text, attachments: pending, to: chat.id))
-            draft = ""
             pending = []
             showEmojis = false
             error = nil
         } catch {
+            if draft.isEmpty { draft = typed }
             self.error = error.localizedDescription
         }
     }
@@ -603,7 +622,7 @@ struct MessageBubble: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(isMine ? Color.jkBlue : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
+                .background(isMine ? (JKPlatform.isMac ? Color.macFill : Color.jkBlue) : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
                 .contextMenu {
                     ControlGroup {
                         ForEach(["👍", "❤️", "😂", "🎉", "🙏"], id: \.self) { e in

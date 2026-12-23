@@ -169,6 +169,7 @@ final class DemoUITests: XCTestCase {
         expect("Testtermin eigen", "bei „Nur meine“")
 
         mine.tap()
+        for _ in 0..<3 where !element("Szenen programmieren").exists { app.swipeUp() }
         expect("Szenen programmieren", "nach dem Ausschalten")
         XCTAssertFalse(mine.isSelected)
     }
@@ -370,7 +371,9 @@ final class DemoUITests: XCTestCase {
             let field = app.textViews["Nachricht"].exists ? app.textViews["Nachricht"] : app.textFields["Nachricht"]
             XCTAssertTrue(field.waitForExistence(timeout: 10) && field.isHittable, "Eingabefeld fehlt")
             field.tap()
-            field.typeText("Test vom Mac\n")
+            field.typeText("Test vom Mac")
+            Thread.sleep(forTimeInterval: 1)
+            app.typeText("\n") // getrennt, sonst kommt bei hoher Last alles in einem Stück an
             XCTAssertTrue(app.staticTexts["Test vom Mac"].waitForExistence(timeout: 10), "Eingabetaste sendet nicht")
             shot("mac-03-chat-\(look)")
             app.buttons["Projekt öffnen"].tap()
@@ -443,6 +446,9 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Dokument hinzufügen"].exists)
         shot("archiv-04-projekt")
         tapScrolling("Projekt wiederherstellen")
+        expectGone("Projekt wiederherstellen", "nach dem Wiederherstellen")
+        // Mit den Knöpfen zum Hinzufügen wird die Seite länger, der Knopf rutscht nach unten aus dem Bild
+        for _ in 0..<4 where !app.buttons["Projekt archivieren"].exists { app.swipeUp() }
         XCTAssertTrue(app.buttons["Projekt archivieren"].waitForExistence(timeout: 10), "nicht wiederhergestellt")
         expectGone("Archiviert, nur zum Ansehen")
         shot("archiv-05-wiederhergestellt")
@@ -599,9 +605,15 @@ final class DemoUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "gibtesnicht")
+        // Zeichen für Zeichen: Löschen und Tippen in einem Rutsch verschluckt auf dem iPad Buchstaben
+        func replace(_ count: Int, with text: String) {
+            for _ in 0..<count { search.typeText(XCUIKeyboardKey.delete.rawValue) }
+            Thread.sleep(forTimeInterval: 1)
+            for c in text { search.typeText(String(c)) }
+        }
+        replace(10, with: "gibtesnicht")
         expect("Nichts gefunden")
-        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11) + "briefe")
+        replace(11, with: "briefe")
         element("Briefe").tap()
         expect("Anschreiben Vorlage.pdf", "im geöffneten Ordner")
         shot("suche-daten-04-ordner")

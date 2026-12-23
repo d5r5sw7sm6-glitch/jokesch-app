@@ -266,6 +266,13 @@ struct MoreView: View {
     var body: some View {
         NavigationStack {
             List {
+                if JKPlatform.isMac {
+                    // Überschrift über den Karten statt in der Leiste ganz links
+                    Text("Mehr").font(JKMac.heavy(26)).foregroundStyle(Color.jkText)
+                        .accessibilityAddTraits(.isHeader)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
                 if auth.isDemo {
                     Section {
                         Label("Demo-Modus: Beispieldaten, nichts wird gespeichert.", systemImage: "sparkles")
@@ -339,6 +346,7 @@ struct MoreView: View {
             .frame(maxWidth: .infinity)
             .jkScreen()
             .navigationTitle("Mehr")
+            .jkMacHideBar()
             .navigationDestination(isPresented: $showSecurity) { SecurityView() }
             .onAppear { openSecurity() }
             .onChange(of: AppRouter.shared.security) { openSecurity() }

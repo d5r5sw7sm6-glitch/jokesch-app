@@ -233,6 +233,7 @@ struct CalendarView: View {
             HStack(spacing: JKMac.pt(12)) { macPeriod; Spacer(minLength: JKMac.pt(12)); macTools }
             VStack(alignment: .leading, spacing: JKMac.pt(10)) { macPeriod; macTools }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, JKMac.pt(24))
         .padding(.vertical, JKMac.pt(14))
     }
