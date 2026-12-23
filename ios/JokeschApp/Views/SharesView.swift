@@ -58,7 +58,7 @@ struct SharesView: View {
         .overlay {
             if shares.isEmpty && error == nil {
                 ContentUnavailableView("Noch keine Kunden-Links", systemImage: "link",
-                                       description: Text("Über + erstellst du einen Link, z. B. auf den Ordner „Kunde“."))
+                                       description: Text(project.archived ? "Das Projekt ist archiviert." : "Über + erstellst du einen Link, z. B. auf den Ordner „Kunde“."))
             }
         }
         .font(JKFont.regular(16))
@@ -67,7 +67,10 @@ struct SharesView: View {
         .navigationTitle("Kunden-Links")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Kunden-Link")
+            // im Archiv nur noch ansehen und zurückziehen
+            if !project.archived {
+                Button { showNew = true } label: { Image(systemName: "plus") }.accessibilityLabel("Neuer Kunden-Link")
+            }
         }
         .confirmationDialog("Link zurückziehen?", isPresented: Binding(
             get: { revoking != nil }, set: { if !$0 { revoking = nil } }

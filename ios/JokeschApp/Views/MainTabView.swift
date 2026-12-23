@@ -318,11 +318,14 @@ struct MoreView: View {
                     Button(auth.isDemo ? "Demo beenden" : "Abmelden", role: .destructive) { auth.signOut() }
                 }
                 .listRowBackground(Color.jkSurface)
+                Section {
+                    AppVersionLabel()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .listRowInsets(EdgeInsets())
+                }
+                .listRowBackground(Color.clear)
             }
             .font(JKFont.regular(16))
-            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-                AppVersionLabel().padding(.trailing, 16).padding(.vertical, 6)
-            }
             .jkReadableWidth()
             .jkScreen()
             .navigationTitle("Mehr")
