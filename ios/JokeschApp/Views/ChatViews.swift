@@ -288,7 +288,9 @@ struct ChatView: View {
                 .frame(maxWidth: JKPlatform.isMac ? JKMac.pt(792) : .infinity)
                 .frame(maxWidth: .infinity)
             }
-            .modifier(StayAtBottom())
+            .modifier(StayAtBottom {
+                if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            })
             .scrollDismissesKeyboard(.immediately)
             .background(Color.jkBackground.ignoresSafeArea())
             .onChange(of: messages.count) {
@@ -539,10 +541,19 @@ struct ChatView: View {
 
 /// Hält den Chat bei neuen Nachrichten und eingeblendeter Tastatur am Ende
 private struct StayAtBottom: ViewModifier {
+    let scrollToEnd: () -> Void
+
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             // wenige Nachrichten stehen weiter oben statt über dem Eingabefeld
             content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                // Passte vorher alles ins Bild, rückt die Liste beim Einblenden der Tastatur nicht von selbst nach
+                .onScrollGeometryChange(for: CGRect.self) { g in
+                    CGRect(x: 0, y: g.contentOffset.y, width: g.contentSize.height, height: g.containerSize.height - g.contentInsets.bottom)
+                } action: { old, new in
+                    let wasAtEnd = old.minY + old.height >= old.width - 40
+                    if new.height < old.height, wasAtEnd { scrollToEnd() }
+                }
         } else {
             content.defaultScrollAnchor(.bottom)
         }

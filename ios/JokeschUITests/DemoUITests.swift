@@ -278,6 +278,16 @@ final class DemoUITests: XCTestCase {
             expectVisible(bubble, above: field)
         }
         shot("chat-gesendet")
+        // Nach oben geschoben bleibt der Chat oben, erneut geöffnet steht er am Ende
+        let last = app.staticTexts["Nachricht 4: Die Leinwand ist ausgerichtet, die Lautsprecher sind verkabelt, morgen folgt die Einmessung."]
+        Thread.sleep(forTimeInterval: 7) // Antwort der Demo abwarten
+        for _ in 0..<4 { app.swipeDown() }
+        XCTAssertFalse(last.exists && last.isHittable, "lässt sich nicht nach oben schieben")
+        shot("chat-oben")
+        app.navigationBars.buttons.firstMatch.tap()
+        element("Heimkino Untergeschoss").tap()
+        expectVisible(last, above: field)
+        shot("chat-neu-geoeffnet")
     }
 
     // MARK: Sicherheit
