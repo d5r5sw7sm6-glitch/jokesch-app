@@ -252,6 +252,34 @@ final class DemoUITests: XCTestCase {
         shot("woche-02-quer")
     }
 
+    // MARK: Chat
+
+    /// Die eigene Nachricht muss gleich zu sehen sein, nicht erst mit der Antwort (Demo: nach 6 Sekunden)
+    private func expectVisible(_ message: XCUIElement, above field: XCUIElement, line: UInt = #line) {
+        let visible = NSPredicate { _, _ in message.isHittable && message.frame.maxY <= field.frame.minY + 1 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: visible, object: nil)], timeout: 4), .completed,
+                       "gesendete Nachricht ist verdeckt", line: line)
+    }
+
+    func testChatSenden() {
+        launch()
+        openTab("Chat")
+        element("Heimkino Untergeschoss").tap()
+        expect("Kalibrierung mache ich übermorgen.")
+        let field = app.textViews["Nachricht"].exists ? app.textViews["Nachricht"] : app.textFields["Nachricht"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        for i in 1...4 {
+            let text = "Nachricht \(i): Die Leinwand ist ausgerichtet, die Lautsprecher sind verkabelt, morgen folgt die Einmessung."
+            field.tap()
+            field.typeText(text)
+            app.buttons["Senden"].tap()
+            let bubble = app.staticTexts[text]
+            XCTAssertTrue(bubble.waitForExistence(timeout: 10), "nicht gesendet")
+            expectVisible(bubble, above: field)
+        }
+        shot("chat-gesendet")
+    }
+
     // MARK: Sicherheit
 
     func testSicherheit() {
@@ -375,6 +403,7 @@ final class DemoUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             app.typeText("\n") // getrennt, sonst kommt bei hoher Last alles in einem Stück an
             XCTAssertTrue(app.staticTexts["Test vom Mac"].waitForExistence(timeout: 10), "Eingabetaste sendet nicht")
+            expectVisible(app.staticTexts["Test vom Mac"], above: field)
             shot("mac-03-chat-\(look)")
             app.buttons["Projekt öffnen"].tap()
             expect("Jens Schmitz", "nach „Projekt öffnen“")

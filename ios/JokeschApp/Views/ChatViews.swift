@@ -288,6 +288,7 @@ struct ChatView: View {
                 .frame(maxWidth: JKPlatform.isMac ? JKMac.pt(792) : .infinity)
                 .frame(maxWidth: .infinity)
             }
+            .modifier(StayAtBottom())
             .scrollDismissesKeyboard(.immediately)
             .background(Color.jkBackground.ignoresSafeArea())
             .onChange(of: messages.count) {
@@ -532,6 +533,18 @@ struct ChatView: View {
         } catch {
             if draft.isEmpty { draft = typed }
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Hält den Chat bei neuen Nachrichten und eingeblendeter Tastatur am Ende
+private struct StayAtBottom: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            // wenige Nachrichten stehen weiter oben statt über dem Eingabefeld
+            content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+        } else {
+            content.defaultScrollAnchor(.bottom)
         }
     }
 }
