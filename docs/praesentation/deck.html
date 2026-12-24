@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><style>
+@font-face{font-family:P;font-weight:400;src:url(../ios/JokeschApp/Resources/Fonts/Poppins-Regular.ttf)}
+@font-face{font-family:P;font-weight:500;src:url(../ios/JokeschApp/Resources/Fonts/Poppins-Medium.ttf)}
+@font-face{font-family:P;font-weight:600;src:url(../ios/JokeschApp/Resources/Fonts/Poppins-SemiBold.ttf)}
+@font-face{font-family:P;font-weight:800;src:url(../ios/JokeschApp/Resources/Fonts/Poppins-ExtraBold.ttf)}
+*{box-sizing:border-box;margin:0}html{background:#0A0A0B}
+#s{width:1920px;height:1080px;position:relative;overflow:hidden;background:#0A0A0B;color:#F4F5F7;font:400 30px P}
+#s>*,.a{position:absolute}.logo{left:96px;top:72px;width:300px}
+.eye{font-weight:500;font-size:22px;letter-spacing:.18em;text-transform:uppercase;color:#429CDA;display:flex;align-items:center;gap:16px}
+.eye:before{content:"";width:11px;height:11px;border-radius:50%;background:#429CDA}
+.mega{font-weight:800;letter-spacing:-.05em;line-height:.95;text-transform:uppercase;white-space:nowrap}
+.dot{display:inline-block;width:.17em;height:.17em;background:#429CDA;margin-left:.04em}
+.sub{color:#A9AEB6;line-height:1.5}.h{font-weight:600;letter-spacing:-.02em}.row{border-top:1px solid rgba(255,255,255,.18)}
+/* iPhone: Einheit --u = 1 Punkt des Bildschirms (402 x 874), Rahmen 18 Punkt */
+.ph{width:calc(438*var(--u));height:calc(910*var(--u))}
+.ph .t{position:absolute;inset:0;border-radius:calc(78*var(--u));background:linear-gradient(90deg,#9aa0a9,#3d4148 5%,#33373d 50%,#3d4148 95%,#9aa0a9)}
+.ph .k{position:absolute;inset:calc(4*var(--u));border-radius:calc(74*var(--u));background:#050506}
+.ph .g{position:absolute;inset:calc(18*var(--u));border-radius:calc(60*var(--u));overflow:hidden;background:#0A0A0B}
+.ph img{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.ph .i{position:absolute;left:50%;top:calc(32*var(--u));width:calc(126*var(--u));height:calc(37*var(--u));margin-left:calc(-63*var(--u));border-radius:99px;background:#000}
+.ph .b{position:absolute;width:calc(4*var(--u));border-radius:2px;background:#4a4e56}
+</style><div id="s"></div><script>
+const $=document.getElementById('s'), LOGO='<img class="logo" src="../ios/JokeschApp/Resources/Assets.xcassets/Logo.imageset/logo.svg">';
+const ph=(imgs,x,y,w,id='')=>`<div class="ph" ${id&&`id="${id}"`} style="left:${x}px;top:${y}px;--u:${w/438}px">${[[186,30],[253,64],[330,64]].map(([t,h])=>`<div class="b" style="left:calc(-3*var(--u));top:calc(${t}*var(--u));height:calc(${h}*var(--u))"></div>`).join('')}<div class="b" style="right:calc(-3*var(--u));top:calc(286*var(--u));height:calc(100*var(--u))"></div><div class="t"></div><div class="k"></div><div class="g">${imgs}</div><div class="i"></div></div>`;
+const shot=n=>`<img src="../ergebnis/${n}.png">`;
+const FOLIEN={
+f1:()=>LOGO+ph(shot('13-woche'),1370,250,470)+ph(shot('02-projekt'),1010,130,520)+`<div class="eye" style="left:96px;top:372px">Die Jokesch-App</div><div class="mega" style="left:88px;top:430px;font-size:164px">Alles in<br>einer App<i class="dot"></i></div><div class="sub" style="left:96px;top:796px;width:800px;font-size:34px">Projekte, Fotos, Chats, Termine und Kunden für das ganze Team.</div>`,
+f2:()=>LOGO+`<div class="mega" style="left:88px;top:300px;font-size:150px">Kennt<br>ihr das?</div>`+['Wo ist das Foto vom Verteilerkasten?','Wer fährt morgen zu welchem Kunden?','Welches Gerät haben wir dort eingebaut?'].map((q,i)=>`<div class="row h" style="left:920px;top:${300+i*196}px;width:904px;height:196px;font-size:50px;line-height:1.25;padding-top:32px">${q}</div>`).join(''),
+f4:()=>LOGO+`<div class="mega" style="left:690px;top:58px;font-size:92px">Projekt. Termin. Kunde.</div>`+[['Projekte','Fotos, Pläne, Chat und Beteiligte an einem Ort.','02-projekt'],['Kalender','Wer ist wann wo? Im Abgleich mit HIW und Google.','21-woche-neu'],['Kunden','Kontakt und Kartei direkt aus HIW.','17-kunde']].map(([a,b,n],i)=>`<div style="left:${96+i*600}px;top:226px;width:500px"><div class="h" style="font-size:44px">${a}</div><div class="sub" style="font-size:28px;line-height:1.4;margin-top:8px">${b}</div></div>`+ph(shot(n),96+i*600,432,460)).join(''),
+f5:()=>LOGO+`<div class="mega" style="left:76px;top:270px;font-size:330px;line-height:.82">6 Tage<i class="dot"></i></div><div class="sub" style="left:96px;top:580px;width:1200px;font-size:36px">von der ersten Idee bis zur ersten Testversion auf dem iPhone.</div>`+[['Eigener Server','Fotos, Pläne und Chats liegen bei uns im Haus.'],['iPhone, iPad und Mac','Eine App für Baustelle, Werkstatt und Büro.'],['Verbunden mit HIW','Kunden und Termine kommen aus der Warenwirtschaft.']].map(([a,b],i)=>`<div class="row" style="left:${96+i*592}px;top:770px;width:544px;padding-top:28px"><div class="h" style="font-size:40px">${a}</div><div class="sub" style="font-size:28px;line-height:1.45;margin-top:10px">${b}</div></div>`).join(''),
+f6:()=>LOGO+`<div class="mega" style="left:76px;top:300px;font-size:330px;line-height:.82">Fragen?</div><div class="sub" style="left:96px;top:620px;font-size:40px">Ich zeige euch die App gern live.</div><div style="left:96px;top:846px;font-size:32px;line-height:1.5"><span class="h">Sebastian Boss</span><br><span class="sub">media@home Jokesch, Düsseldorf-Oberkassel · jokesch.de</span></div>`};
+/* Schnittliste: [Start im Film, Ende im Film, Start in roh.mp4, Ende in roh.mp4, Vergrößerung, Blickpunkt 0 oben … 1 unten, Text-Nr.] */
+const FPS=30, DAUER=10, SCHNITT=[
+[0.0,1.0, 32.4,34.4,1.00,.5,0],[1.0,2.1, 37.6,40.8,1.00,.5,0],
+[2.1,3.0, 54.8,55.6,1.00,.5,1],[3.0,4.0, 92.0,93.0,1.00,.5,1],
+[4.0,4.9,118.0,136.5,1.30,.45,2],[4.9,6.0,136.8,143.6,1.30,.45,2],
+[6.0,6.9,159.5,161.0,1.22,.41,3],[6.9,7.9,163.2,167.0,1.22,.41,3],
+[7.9,8.8,195.4,198.8,1.10,.45,4],[8.8,10.0,200.4,205.0,1.10,.45,4]];
+const TEXTE=[['Projekte','Alles zum<br>Projekt'],['Fotos und Pläne','Direkt<br>vor Ort'],['Chat','Das Team<br>antwortet'],['Kalender','Wer ist<br>wann wo'],['Kunden','Kartei<br>dabei']];
+const N=FPS*DAUER, at=t=>SCHNITT.findIndex(c=>t<c[1]-1e-6);
+window.QUELLEN=()=>[...Array(N)].map((_,i)=>{const t=i/FPS,c=SCHNITT[at(t)];return c[2]+(t-c[0])/(c[1]-c[0])*(c[3]-c[2])});
+const ease=x=>{x=Math.min(1,Math.max(0,x));return 1-Math.pow(1-x,4)}, file=i=>`frames/${String(i).padStart(4,'0')}.jpg`;
+window.folie=async k=>{$.innerHTML=FOLIEN[k]();await document.fonts.ready;await Promise.all([...$.querySelectorAll('img')].map(i=>i.decode()));return true};
+window.film=async()=>{$.innerHTML='<div style="inset:0;background:radial-gradient(circle at 1400px 560px,#10263a 0,#0c151e 420px,#0A0A0B 900px)"></div>'+LOGO+ph('<img id="u"><img id="o">',1159,40,482,'tel')+'<div id="cap" style="inset:0"></div><div id="bar" style="left:120px;top:800px;display:flex;gap:12px">'+TEXTE.map(()=>'<div style="width:112px;height:4px;border-radius:2px;background:rgba(255,255,255,.18);overflow:hidden"><i style="display:block;height:100%;background:#429CDA"></i></div>').join('')+'</div>';await document.fonts.ready;return N};
+let cap=-1;
+window.bild=async i=>{const t=i/FPS,k=at(t),c=SCHNITT[k],p=SCHNITT[k-1],n=c[6],first=Math.round(c[0]*FPS),el=id=>document.getElementById(id);
+ const o=el('o'),u=el('u');o.src=file(i);const jobs=[o.decode()];const f=(i-first)/6;
+ if(p&&f<1){u.src=file(first-1);jobs.push(u.decode());o.style.opacity=ease((f*6+1)/6)}else o.style.opacity=1;
+ await Promise.all(jobs);
+ const e=p?ease((t-c[0])/.6):1,z=p?p[4]+(c[4]-p[4])*e:c[4],fy=p?p[5]+(c[5]-p[5])*e:c[5];
+ const tel=el('tel');tel.style.transform=`translateY(${500-fy*1001*z}px) scale(${z})`;tel.style.transformOrigin='50% 0';
+ if(cap!==n){cap=n;el('cap').innerHTML=`<div class="a eye" style="left:120px;top:400px">${TEXTE[n][0]}</div><div class="a mega" style="left:112px;top:456px;font-size:146px">${TEXTE[n][1]}<i class="dot"></i></div>`}
+ const b=SCHNITT.filter(x=>x[6]===n),t0=b[0][0],t1=b.at(-1)[1],q=n?ease((t-t0)/.5):1,out=n<4?Math.min(1,(t1-t)/.13):1;
+ el('cap').style.opacity=q*out;el('cap').style.transform=`translateY(${(1-q)*44}px)`;
+ [...el('bar').children].forEach((d,j)=>d.firstChild.style.width=(j<n?100:j>n?0:(t-t0)/(t1-t0)*100)+'%');return true};
+</script>
