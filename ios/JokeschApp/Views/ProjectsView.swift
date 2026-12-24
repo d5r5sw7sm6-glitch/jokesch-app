@@ -165,6 +165,8 @@ struct ProjectsView: View {
         }
         .jkScreen()
         .navigationTitle("Projekte")
+        // wie unter „Daten“, sonst springt auf dem iPad das Suchfeld beim Umschalten
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await load() }
         .task { if !loaded { await load() } }
         .toolbar {
