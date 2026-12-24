@@ -3,6 +3,7 @@
 Quelle der Tagungs-Präsentation (Keynote, 6 Folien) und des Teaser-Videos (10 Sekunden). Alle gezeigten Daten sind erfunden.
 
 - `deck.html`: Folien, iPhone-Rahmen, Schnittliste und Texte des Videos
+- `teaser.html`: Video in 18 Sekunden mit Tippkreisen und Schlussbild (ersetzt den Film in `deck.html`)
 - `bau.swift`: macht daraus auf dem Mac Folienbilder und Video (`quellen`, `folien`, `film`)
 - `keynote.applescript`: setzt Bilder, Video und Notizen zur Keynote-Datei zusammen
 
