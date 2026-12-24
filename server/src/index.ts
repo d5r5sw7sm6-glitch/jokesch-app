@@ -117,6 +117,12 @@ if (calendar) {
   void check();
 }
 
+// Suchtexte von Mappen, die schon vor der Suche da waren; danach ist hier nichts mehr zu tun
+void promap.indexMissing().then(
+  ({ indexed, failed }) => { if (indexed || failed) app.log.info(`ProMap-Suche: ${indexed} Dateien nachgetragen, ${failed} nicht lesbar`); },
+  (e) => app.log.warn(`ProMap-Suche nicht nachgetragen: ${(e as Error).message}`),
+);
+
 // Papierkorb und alte Fassungen von ProMap: beim Start und danach täglich aufräumen
 const cleanProMap = () =>
   promap.cleanup().catch((e) => app.log.warn(`ProMap nicht aufgeräumt: ${(e as Error).message}`));

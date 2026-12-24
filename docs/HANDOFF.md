@@ -97,8 +97,8 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   App oder im Browser (`/freigabe`), E-Mail an Freigebende, Einzelrechte je Person, Excel. Regeln und
   Einrichtung des Postfachs: [ueberstunden.md](ueberstunden.md).
 
-- **ProMap** (nur Server): Ablage und Abgleich für die iPad-App ProMap, alle sehen an, ändern nur mit dem Recht
-  `canEditProMap`, siehe [promap.md](promap.md).
+- **ProMap**: Ablage und Abgleich für die iPad-App ProMap, alle sehen an, ändern nur mit dem Recht `canEditProMap`. Mappen
+  mit Häkchen stehen in der Jokesch-App in der Projektliste oder im zugeordneten Projekt (`Views/ProMapView.swift`), siehe [promap.md](promap.md).
 - **Neuigkeiten und Mitteilungen** (Server + App): Glocke, Zahl am App-Symbol, Apple Push, siehe
   [mitteilungen.md](mitteilungen.md).
 - **Mac-Ansicht** (0.1.2): Auf dem Mac läuft die iPad-App mit eigener Aufteilung (`JKPlatform.isMac`, Bausteine in

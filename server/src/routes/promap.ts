@@ -34,6 +34,23 @@ export function promapRoutes(app: FastifyInstance, store: ProMapStore) {
       .send(f.stream);
   });
 
+  // ---------- Jokesch-App: Häkchen, Projektliste und Suche ----------
+
+  /** IDs aller Mappen mit Häkchen „In der Jokesch-App zeigen“, für die Übersicht in ProMap */
+  app.get("/promap/visible", async () => store.visibleIds());
+
+  /** Häkchen setzen und die Mappe einem Projekt der Jokesch-App zuordnen */
+  app.put<{ Params: { id: string } }>("/promap/journals/:id/visibility", { preHandler: mayEdit }, async (req, reply) => {
+    const b = z.object({ visible: z.boolean(), projectId: z.uuid().nullish() }).parse(req.body);
+    const r = await store.setVisible(req.user, req.params.id, b.visible, b.projectId);
+    return r ?? reply.code(404).send({ error: "Projekt nicht gefunden oder archiviert" });
+  });
+
+  app.get("/promap/shown", async (req) => store.shown(req.user));
+
+  app.get<{ Querystring: { q?: string } }>("/promap/search", async (req) =>
+    store.search(req.user, z.string().trim().min(2, "Bitte mindestens 2 Zeichen eingeben").max(100).parse(req.query.q ?? "")));
+
   // Recht und Art des Inhalts schon vor dem Hochladen prüfen
   app.put<PathReq>("/promap/files", { bodyLimit: PROMAP_MAX_BYTES, onRequest: [mayEdit, onlyRawBody] }, async (req, reply) => {
     if (!req.body) return reply.code(400).send({ error: "Inhalt fehlt" });

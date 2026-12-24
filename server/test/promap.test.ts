@@ -177,6 +177,107 @@ describe.skipIf(!url)("ProMap", () => {
     expect(await inFolder("")).toEqual([`${M2}/mappe.json`]);
   });
 
+  const visibility = (user: string, id: string, visible: unknown, more: object = {}) =>
+    call(user, "PUT", `/promap/journals/${id}/visibility`, { visible, ...more });
+  const search = async (q: string) => (await call("max", "GET", `/promap/search?q=${encodeURIComponent(q)}`)).json();
+  const page = (id: string, name: string) => `${id}/seiten/${S}/${name}`;
+  const journal = (title: string, more: object = {}) => JSON.stringify({ title, pageOrder: [S.toLowerCase()], ...more });
+
+  it("zeigt Mappen mit Häkchen in der Projektliste, bis es wieder ausgeht", async () => {
+    const contact = { name: "Familie Beispiel", street: "Musterweg 1", zip: "40545", city: "Düsseldorf" };
+    await put("boss", meta, journal("Heimkino", { contact, hiwCustomerNo: 4711 }));
+    await put("boss", page(M, "vorschau.png"), "bild");
+    await put("boss", `${M2}/mappe.json`, journal("Alt", { archived: true }));
+    expect((await call("max", "GET", "/promap/shown")).json()).toEqual([]);
+    for (const user of ["admin2", "max"]) expect((await visibility(user, M, true)).statusCode).toBe(403);
+    expect((await visibility("boss", M, "ja")).statusCode).toBe(400);
+    expect((await visibility("boss", "kaputt", true)).statusCode).toBe(400);
+    for (const id of [M.toLowerCase(), M, M2]) expect((await visibility("boss", id, true)).statusCode).toBe(200);
+    expect((await call("max", "GET", "/promap/visible")).json()).toEqual([M, M2]);
+    const shown = (await call("max", "GET", "/promap/shown")).json();
+    expect(shown).toMatchObject([{
+      id: M, title: "Heimkino", customerName: "Familie Beispiel", address: "Musterweg 1, 40545 Düsseldorf", hiwCustomerNo: 4711,
+      projectId: null, pages: [{ number: 1, path: page(M, "vorschau.png"), size: 4, hit: false }],
+    }]);
+    expect((await get("max", shown[0].pages[0].path)).body).toBe("bild");
+    expect((await visibility("boss", M, false)).json()).toEqual({ id: M, visible: false, projectId: null });
+    expect((await call("max", "GET", "/promap/shown")).json()).toEqual([]);
+    expect((await get("max", meta)).statusCode).toBe(200);
+    // Gelöschte Mappen kommen nach dem Wiederherstellen ohne Häkchen zurück
+    await call("boss", "DELETE", `/promap/journals/${M2}`);
+    expect((await call("max", "GET", "/promap/visible")).json()).toEqual([]);
+  });
+
+  it("ordnet eine Mappe einem Projekt zu: nur dessen Mitglieder sehen sie, bis es archiviert wird", async () => {
+    const customer = (await db.query("INSERT INTO customers (name) VALUES ('Beispiel GmbH') RETURNING id")).rows[0].id;
+    const created = await call("boss", "POST", "/projects", { customerId: customer, name: "Umbau" });
+    const projectId = created.json().id as string;
+    await put("boss", meta, journal("Heimkino"));
+    await visibility("boss", M, true);
+    expect((await visibility("boss", M, true, { projectId })).json()).toEqual({ id: M, visible: true, projectId });
+    // Ein erneutes Häkchen aus ProMap ohne Projekt lässt die Zuordnung stehen
+    expect((await visibility("boss", M, true)).json().projectId).toBe(projectId);
+
+    const shown = async (user: string) => (await call(user, "GET", "/promap/shown")).json();
+    expect(await shown("boss")).toMatchObject([{ id: M, projectId }]);
+    expect(await shown("max")).toEqual([]);
+    expect((await search("heimkino")).journals).toEqual([]);
+    await call("boss", "PUT", `/projects/${projectId}/members`, { allMembers: false, memberIds: [ids.max] });
+    expect(await shown("max")).toMatchObject([{ id: M, projectId }]);
+    expect((await search("heimkino")).journals).toHaveLength(1);
+
+    expect((await visibility("boss", M, true, { projectId: null })).json().projectId).toBeNull();
+    expect((await visibility("boss", M, true, { projectId: ids.max })).statusCode).toBe(404);
+    expect((await visibility("boss", M, true, { projectId: "x" })).statusCode).toBe(400);
+    await visibility("boss", M, true, { projectId });
+    expect((await call("boss", "POST", `/projects/${projectId}/archive`)).statusCode).toBe(200);
+    expect(await shown("boss")).toEqual([]);
+    expect((await call("max", "GET", "/promap/visible")).json()).toEqual([]);
+    expect((await visibility("boss", M, true, { projectId })).statusCode).toBe(404);
+  });
+
+  it("findet Mappen mit Häkchen nach Angaben und Text auf den Seiten", async () => {
+    await put("boss", meta, journal("Küche Müller", { contact: { name: "Ingrid Müller", city: "Neuss" }, hiwCustomerNo: 4711 }));
+    await put("boss", page(M, "vorschau.png"), "bild");
+    await put("boss", page(M, "erkannt.txt"), "Lautsprecher über der Theke, 100% leise");
+    await put("boss", `${M2}/mappe.json`, journal("Müller Altbau", { archived: true }));
+    const titles = async (q: string) => (await search(q)).journals.map((j: { title: string }) => j.title);
+    // Ohne Häkchen und in ProMap archiviert: nicht zu finden
+    await visibility("boss", M2, true);
+    expect(await titles("muller")).toEqual([]);
+    await visibility("boss", M, true);
+    expect(await titles("muller")).toEqual(["Küche Müller"]);
+    for (const q of ["MÜLLER theke", "4711", "neuss", "100%"]) expect(await titles(q), q).toEqual(["Küche Müller"]);
+    for (const q of ["theke altbau", "%%", "pageorder"]) expect(await titles(q), q).toEqual([]);
+    expect((await search("müller theke")).journals[0].pages[0].hit).toBe(true);
+    expect((await search("müller")).journals[0].pages[0].hit).toBe(false);
+    expect((await call("max", "GET", "/promap/search?q=a")).statusCode).toBe(400);
+    // Text geändert oder gelöscht: sofort nicht mehr zu finden
+    await put("boss", page(M, "erkannt.txt"), "leer");
+    expect(await titles("theke")).toEqual([]);
+    await call("boss", "DELETE", `/promap/journals/${M}`);
+    expect(await titles("neuss")).toEqual([]);
+  });
+
+  it("trägt den Suchtext für schon vorhandene Mappen nach", async () => {
+    await put("boss", meta, journal("Bestand"));
+    await visibility("boss", M, true);
+    await put("boss", page(M, "erkannt.txt"), "Verstärker");
+    await db.query("UPDATE promap_files SET search = NULL");
+    expect((await search("bestand")).journals).toEqual([]);
+    expect(await store.indexMissing()).toEqual({ indexed: 2, failed: 0 });
+    expect((await search("bestand verstarker")).journals).toHaveLength(1);
+    expect(await store.indexMissing()).toEqual({ indexed: 0, failed: 0 });
+  });
+
+  it("kommt mit unerwarteten Angaben in mappe.json zurecht", async () => {
+    await put("boss", meta, JSON.stringify({ title: 5, contact: "x", pageOrder: {}, hiwCustomerNo: "abc" }));
+    await visibility("boss", M, true);
+    expect((await call("max", "GET", "/promap/shown")).json()).toMatchObject([{ title: "5", customerName: "", hiwCustomerNo: null, pages: [] }]);
+    await put("boss", page(M, "erkannt.txt"), Buffer.from([0x61, 0x62, 0x00, 0xff, 0x63]));
+    expect((await search("ab")).journals).toHaveLength(1);
+  });
+
   it("sperrt den Ordner für andere und hält ihn von Kundenordnern frei", async () => {
     await mkdir(path.join(root, "ProMap"), { recursive: true, mode: 0o777 });
     await store.init();

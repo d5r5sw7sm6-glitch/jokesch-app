@@ -77,7 +77,7 @@ export const contentType = (name: string) => mime[path.extname(name).toLowerCase
 export const isImage = (name: string) => contentType(name).startsWith("image/");
 
 /** Zum Vergleichen: ohne Unterschied zwischen groß und klein, Umlauten und Akzenten („Gerate“ findet „Geräte“) */
-const searchKey = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ß/g, "ss").toLowerCase();
+export const searchKey = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ß/g, "ss").toLowerCase();
 
 /** Projektordner auf dem Server (auf Unraid eine normale Freigabe, auch als Netzlaufwerk nutzbar). */
 export class Storage {

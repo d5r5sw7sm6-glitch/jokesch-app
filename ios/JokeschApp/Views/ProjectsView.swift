@@ -37,10 +37,17 @@ struct ProjectsView: View {
     /// Suchtext im Bereich „Daten“, unabhängig von der Projektsuche
     @State private var fileSearch = ""
     @State private var macFolder = MacFolderSelection()
+    /// Projektmappen aus ProMap mit Häkchen „In der Jokesch-App zeigen“
+    @State private var journals: [ProMapJournal] = []
+    /// Mappen, die der Server zur Projektsuche gefunden hat
+    @State private var foundJournals: [ProMapJournal] = []
+    @State private var foundAll = true
+    @State private var searchedFor = ""
 
     private struct CustomerGroup: Identifiable {
         let customer: String
         let projects: [Project]
+        let journals: [ProMapJournal]
         var id: String { customer }
     }
 
@@ -48,19 +55,53 @@ struct ProjectsView: View {
 
     private var grouped: [CustomerGroup] {
         // Archivierte Projekte findet nur die Suche
-        let query = search.trimmingCharacters(in: .whitespaces)
+        let query = projectQuery
         let filtered = query.isEmpty ? active : projects.filter {
             $0.name.localizedCaseInsensitiveContains(query) || $0.customerName.localizedCaseInsensitiveContains(query)
         }
-        return Dictionary(grouping: filtered, by: \.customerName)
-            .map { CustomerGroup(customer: $0.key, projects: $0.value.sorted { ($0.archived ? 1 : 0, $0.name) < ($1.archived ? 1 : 0, $1.name) }) }
+        let projectsBy = Dictionary(grouping: filtered, by: \.customerName)
+        // Zugeordnete Mappen stehen beim Kunden ihres Projekts, auch wenn er in ProMap anders heißt
+        let journalsBy = Dictionary(grouping: visibleJournals) { j in
+            let customer = project(of: j)?.customerName ?? j.customerName
+            return customer.isEmpty ? "Projektmappen ohne Kunde" : customer
+        }
+        return Set(projectsBy.keys).union(journalsBy.keys)
+            .map { customer in
+                CustomerGroup(customer: customer,
+                              projects: (projectsBy[customer] ?? []).sorted { ($0.archived ? 1 : 0, $0.name) < ($1.archived ? 1 : 0, $1.name) },
+                              journals: (journalsBy[customer] ?? []).sorted { $0.title.localizedCompare($1.title) == .orderedAscending })
+            }
             .sorted { $0.customer.localizedCompare($1.customer) == .orderedAscending }
+    }
+
+    private var projectQuery: String { search.trimmingCharacters(in: .whitespaces) }
+    /// Der Server sucht erst ab zwei Zeichen
+    private var journalQuery: String { projectQuery.count < 2 ? "" : projectQuery }
+
+    private func project(of journal: ProMapJournal) -> Project? {
+        journal.projectId.flatMap { id in projects.first { $0.id == id } }
+    }
+
+    private var visibleJournals: [ProMapJournal] {
+        let query = projectQuery
+        // Zugeordnete Mappen stehen in ihrem Projekt, in der Liste erscheinen sie nur bei der Suche
+        if query.isEmpty { return journals.filter { project(of: $0) == nil } }
+        if !journalQuery.isEmpty && searchedFor == journalQuery { return foundJournals }
+        // Bis die Antwort da ist (oder offline): was schon auf dem Gerät ist
+        return journals.filter { j in
+            [j.title, j.customerName, j.address].contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private var selectedJournal: ProMapJournal? {
+        (visibleJournals + foundJournals + journals).first { $0.listId == selectedId }
     }
 
     var body: some View {
         Group {
             if JKPlatform.isMac { macBody } else { splitView }
         }
+        .task(id: journalQuery) { await searchJournals() }
         .sheet(isPresented: $showNew) {
             NewProjectView { created in
                 projects.insert(created, at: 0)
@@ -104,11 +145,19 @@ struct ProjectsView: View {
                         NavigationLink(value: p.id) { ProjectRow(project: p) }
                             .listRowBackground(p.id == selectedId ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
                     }
+                    // Die Liste meldet als Auswahl die Kennung aus ForEach, nicht den Wert des Links
+                    ForEach(group.journals, id: \.listId) { j in
+                        NavigationLink(value: j.listId) { ProMapRow(journal: j, projectName: project(of: j)?.name) }
+                            .listRowBackground(j.listId == selectedId ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
+                    }
                 }
+            }
+            if moreJournals {
+                Text(Self.moreText).font(JKFont.light(13)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
             }
         }
         .overlay {
-            if loaded && active.isEmpty && search.isEmpty && error == nil {
+            if loaded && active.isEmpty && journals.isEmpty && search.isEmpty && error == nil {
                 ContentUnavailableView("Noch keine Projekte", systemImage: "folder",
                                        description: Text("Projekte, denen du zugeordnet bist, erscheinen hier."))
                     .allowsHitTesting(false) // Umschalter darunter bleibt bedienbar
@@ -130,13 +179,27 @@ struct ProjectsView: View {
     private var projectDetail: some View {
         if let project = projects.first(where: { $0.id == selectedId }) {
             NavigationStack {
-                ProjectDetailView(project: project) { changed in
+                ProjectDetailView(project: project, journals: journals.filter { $0.projectId == project.id },
+                                  onJournalChange: updateJournal) { changed in
                     if let i = projects.firstIndex(where: { $0.id == changed.id }) { projects[i] = changed }
                     // Archiviert: zurück zur Übersicht, dort steht es nicht mehr
-                    if changed.archived { selectedId = nil }
+                    if changed.archived {
+                        // Der Server schaltet auch das Häkchen der zugeordneten Mappen aus
+                        journals.removeAll { $0.projectId == changed.id }
+                        foundJournals.removeAll { $0.projectId == changed.id }
+                        selectedId = nil
+                    }
                 }
             }
                 .id(project.id)
+        } else if let journal = selectedJournal {
+            NavigationStack {
+                ProMapJournalView(journal: journal, projectName: project(of: journal)?.name) { changed in
+                    updateJournal(journal.id, changed)
+                    if changed == nil { selectedId = nil }
+                }
+            }
+                .id(journal.listId)
         } else {
             ContentUnavailableView("Kein Projekt ausgewählt", systemImage: "folder",
                                    description: Text("Wähle links ein Projekt aus."))
@@ -163,7 +226,35 @@ struct ProjectsView: View {
         } catch {
             self.error = error.localizedDescription
         }
+        // Ein älterer Server kennt die Mappen noch nicht: dann fehlen nur sie
+        if let shown = try? await api.promapJournals() { journals = shown }
         loaded = true
+    }
+
+    /// Mappe zugeordnet oder (`nil`) abgeschlossen
+    private func updateJournal(_ id: ProMapJournal.ID, _ changed: ProMapJournal?) {
+        guard let changed else {
+            journals.removeAll { $0.id == id }
+            foundJournals.removeAll { $0.id == id }
+            return
+        }
+        // Nur die Zuordnung übernehmen: Treffer der Suche tragen zusätzlich die Fundstellen
+        if let i = journals.firstIndex(where: { $0.id == id }) { journals[i].projectId = changed.projectId }
+        if let i = foundJournals.firstIndex(where: { $0.id == id }) { foundJournals[i].projectId = changed.projectId }
+    }
+
+    private static let moreText = "Es gibt noch mehr Projektmappen. Bitte genauer suchen."
+    private var moreJournals: Bool { !foundAll && !journalQuery.isEmpty && searchedFor == journalQuery }
+
+    /// Mappen sucht der Server, denn nur er kennt den Text auf den Seiten
+    private func searchJournals() async {
+        let query = journalQuery
+        guard !query.isEmpty else { foundJournals = []; searchedFor = ""; return }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, let found = try? await api.searchPromap(query), !Task.isCancelled else { return }
+        foundJournals = found.journals
+        foundAll = found.complete
+        searchedFor = query
     }
 }
 
@@ -216,9 +307,21 @@ extension ProjectsView {
             MacSectionPicker(section: $section)
         } rows: {
             if let error { Text(error).font(JKMac.regular(12)).foregroundStyle(.red).padding(JKMac.pt(10)) }
-            ForEach(grouped.flatMap(\.projects)) { p in
-                MacListRow(title: p.name, subtitle: p.archived ? "\(p.customerName), archiviert" : p.customerName,
-                           selected: p.id == selectedId) { selectedId = p.id } leading: { MacInitials(name: p.customerName) }
+            ForEach(grouped) { group in
+                ForEach(group.projects) { p in
+                    MacListRow(title: p.name, subtitle: p.archived ? "\(p.customerName), archiviert" : p.customerName,
+                               selected: p.id == selectedId) { selectedId = p.id } leading: { MacInitials(name: p.customerName) }
+                }
+                ForEach(group.journals) { j in
+                    MacListRow(title: j.title, subtitle: j.hitText ?? ProMapRow.subtitle(j, in: project(of: j)?.name), selected: j.listId == selectedId) {
+                        selectedId = j.listId
+                    } leading: {
+                        Image(systemName: ProMapRow.icon).font(.system(size: 15 * JKMac.scale)).foregroundStyle(Color.jkBlue)
+                    }
+                }
+            }
+            if moreJournals {
+                Text(Self.moreText).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted).padding(JKMac.pt(10))
             }
             if loaded && grouped.isEmpty && error == nil {
                 Text(search.isEmpty ? "Noch keine Projekte" : "Nichts gefunden")
