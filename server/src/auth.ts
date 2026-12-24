@@ -27,6 +27,8 @@ export interface AppUser {
   canBookTimeOff: boolean;
   /** E-Mail bei neuen Anträgen */
   notifyOvertime: boolean;
+  /** Mappen in ProMap ändern; gilt auch für Admins nur, wenn es gesetzt ist */
+  canEditProMap: boolean;
   /** Farbe im HIW-Kalender: Nummer, Name und Farbe der HIW-Unterkategorie (null = keine) */
   hiwKategorie: number | null;
   hiwKategorieName: string | null;
@@ -40,7 +42,7 @@ declare module "fastify" {
   }
 }
 
-export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_see_all_projects AS "canSeeAllProjects", can_manage_projects AS "canManageProjects", can_edit_calendar AS "canEditCalendar", can_manage_users AS "canManageUsers", can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
+export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_see_all_projects AS "canSeeAllProjects", can_manage_projects AS "canManageProjects", can_edit_calendar AS "canEditCalendar", can_manage_users AS "canManageUsers", can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", can_edit_promap AS "canEditProMap", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
 
 /** Abgemeldet wird nur, wer die App so viele Tage am Stück nicht benutzt; jede Nutzung verlängert die Sitzung. */
 const SESSION_DAYS = 90;
@@ -197,6 +199,8 @@ export const managesProjects = (u: AppUser) => managesMembers(u) || u.role === "
 export const editsCalendar = (u: AppUser) => u.role === "admin" || u.role === "projektleiter" || (isLead(u) && u.canEditCalendar);
 /** Konten anlegen, ändern und sperren */
 export const managesUsers = (u: AppUser) => u.role === "admin" || (isLead(u) && u.canManageUsers);
+/** Mappen in ProMap anlegen, ändern und löschen: bewusst nicht automatisch für Admins */
+export const editsProMap = (u: AppUser) => u.canEditProMap;
 
 export function requireRight(allowed: (u: AppUser) => boolean) {
   return async (req: FastifyRequest, reply: FastifyReply) => {

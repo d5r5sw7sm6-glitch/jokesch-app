@@ -32,6 +32,7 @@ Unraid für Freigaben erwartet. So können Mitarbeiter dieselben Dateien auch im
   `smb://<unraid>/Projekte`. Anmelden mit einem Unraid-Benutzer, der Lese-/Schreibrecht auf die Freigabe hat.
 - `Daten/` ist der Bereich **Daten** in der App: hier frei Ordner und Dateien ablegen, beliebig tief.
   Alle angemeldeten Mitarbeiter sehen ihn; löschen dürfen in der App nur, wer Projekte verwalten darf.
+- `ProMap/` gehört der iPad-App ProMap und ist über das Netzlaufwerk gesperrt, siehe [promap.md](promap.md).
 - `Kunde/Projekt/…` sind die Projektordner. Dateien darin erscheinen in der App unter *Projekt → Dateien*.
   Kunden- und Projektordner **nicht umbenennen oder verschieben**, sonst findet die App sie nicht mehr.
 - Neue Projekte weiterhin in der App anlegen: ein von Hand angelegter Kundenordner wird kein Projekt.

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { managesUsers, passwordSchema, requireRight, roles, userColumns, type AppUser, type Role } from "../auth.js";
+import { editsProMap, managesUsers, passwordSchema, requireRight, roles, userColumns, type AppUser, type Role } from "../auth.js";
 import type { Db } from "../db.js";
 import type { HiwCategory, HiwCategoryCache } from "../hiw.js";
 import type { TwoFactor } from "../two-factor.js";
@@ -83,6 +83,7 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     canApproveOvertime: z.boolean().optional(),
     canBookTimeOff: z.boolean().optional(),
     notifyOvertime: z.boolean().optional(),
+    canEditProMap: z.boolean().optional(),
     displayName: z.string().trim().min(1).max(120).optional(),
     email: z.string().trim().email().nullish().or(z.literal("")),
     /** Farbe im HIW-Kalender (Nummer der Unterkategorie), null = keine */
@@ -105,6 +106,10 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
       if (ownRights.some((k) => body[k] === true && !allowed[k] && !req.user[k])) {
         return reply.code(403).send({ error: "Du kannst nur Rechte vergeben, die du selbst hast" });
       }
+    }
+    // Gilt auch für Admins: Wer Mappen in ProMap ändern darf, bestimmt nur, wer es selbst darf
+    if (body.canEditProMap !== undefined && body.canEditProMap !== allowed.canEditProMap && !editsProMap(req.user)) {
+      return reply.code(403).send({ error: "Das Recht für ProMap kann nur vergeben, wer es selbst hat" });
     }
     // Neuer Werkstattleiter: erst einmal alles an. Wer die Rolle verliert, verliert auch die damit bekommenen Rechte.
     const newRole = body.role ?? allowed.role;
@@ -129,13 +134,15 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
          can_see_all_projects = COALESCE($15, can_see_all_projects),
          can_manage_projects = COALESCE($16, can_manage_projects),
          can_edit_calendar = COALESCE($17, can_edit_calendar),
-         can_manage_users = COALESCE($18, can_manage_users)
+         can_manage_users = COALESCE($18, can_manage_users),
+         can_edit_promap = COALESCE($19, can_edit_promap)
        WHERE id = $1 RETURNING ${userColumns}`,
       [req.params.id, body.role ?? null, body.active ?? null, body.displayName ?? null,
         body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? right,
         body.canViewOvertime ?? right, body.canBookTimeOff ?? right, body.notifyOvertime ?? notify,
         body.hiwKategorie !== undefined, cat?.nr ?? null, cat?.name ?? null, cat?.color ?? null,
-        body.canSeeAllProjects ?? right, body.canManageProjects ?? right, body.canEditCalendar ?? right, body.canManageUsers ?? right],
+        body.canSeeAllProjects ?? right, body.canManageProjects ?? right, body.canEditCalendar ?? right, body.canManageUsers ?? right,
+        body.canEditProMap ?? null],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     // Der eigene Eintrag gehört zur Admin-Rolle; wer sie später wieder bekommt, richtet ihn neu ein
@@ -152,6 +159,9 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     // Mit einem neuen Passwort könnte man sich als dieser Mitarbeiter anmelden und dessen Rechte benutzen
     if (req.user.role !== "admin" && (overtimeRights.some((k) => allowed[k]) || ownRights.some((k) => allowed[k] && !req.user[k]))) {
       return reply.code(403).send({ error: "Dieser Mitarbeiter hat besondere Rechte. Sein Passwort kann nur ein Admin neu setzen." });
+    }
+    if (allowed.canEditProMap && !editsProMap(req.user)) {
+      return reply.code(403).send({ error: "Dieses Konto darf Mappen in ProMap ändern. Sein Passwort kann nur neu setzen, wer das auch darf." });
     }
     const r = await db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [req.params.id, await hashPassword(b.password)]);
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });

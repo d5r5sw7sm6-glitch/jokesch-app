@@ -46,6 +46,9 @@ export const DATA_FOLDER = "Daten";
 /** Archivierte Projekte: „Archiv/<Kunde>/<Projekt>“ auf oberster Ebene der Freigabe. */
 export const ARCHIVE_FOLDER = "Archiv";
 
+/** Mappen der iPad-App ProMap, verwaltet von `ProMapStore` (promap.ts). */
+export const PROMAP_FOLDER = "ProMap";
+
 /** Ordner im Projekt (oder unter „Daten“) für ersetzte Dateien, damit beim Überschreiben nichts verloren geht. */
 export const OLD_VERSIONS_FOLDER = "Alte Fassungen";
 
@@ -56,7 +59,7 @@ const oldName = (file: string) => {
   return `${file.slice(0, file.length - ext.length)} ${time.replace(":", ".")}${ext}`;
 };
 
-const RESERVED = [DATA_FOLDER, ARCHIVE_FOLDER].map((n) => n.toLowerCase());
+const RESERVED = [DATA_FOLDER, ARCHIVE_FOLDER, PROMAP_FOLDER].map((n) => n.toLowerCase());
 
 /** Hilfsdateien von Windows, macOS, Office und Unraid, die in der App nichts zu suchen haben. */
 const isJunk = (name: string) =>
@@ -134,7 +137,7 @@ export class Storage {
   /** Legt "<Kunde>/<Projekt>" mit Unterordnern an und gibt den relativen Pfad zurück. */
   async createProjectFolder(customer: string, project: string, subfolders: string[]): Promise<string> {
     let top = safeName(customer);
-    // Ein Kunde, der zufällig „Daten“ oder „Archiv“ heißt, darf nicht in diesen festen Ordnern landen
+    // Ein Kunde, der zufällig „Daten“, „Archiv“ oder „ProMap“ heißt, darf nicht in diesen festen Ordnern landen
     if (RESERVED.includes(top.toLowerCase())) top += " (Kunde)";
     const base = `${top}/${safeName(project)}`;
     await mkdir(this.abs(path.posix.dirname(base)), { recursive: true });

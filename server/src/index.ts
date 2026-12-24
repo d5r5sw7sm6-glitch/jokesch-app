@@ -9,6 +9,7 @@ import { createDb } from "./db.js";
 import { SmtpMailer } from "./mail.js";
 import { migrate } from "./migrate.js";
 import { News } from "./news.js";
+import { ProMapStore } from "./promap.js";
 import { ApplePush } from "./push.js";
 import { DATA_FOLDER, Storage } from "./storage.js";
 
@@ -35,6 +36,8 @@ await mkdir(config.STORAGE_DIR, { recursive: true });
 const storage = new Storage(config.STORAGE_DIR);
 // Bereich „Daten“ sofort anlegen, damit er im Netzlaufwerk schon da ist, bevor ihn jemand in der App öffnet
 await storage.createFolder("", DATA_FOLDER).catch((e) => console.error(`Ordner „${DATA_FOLDER}“ fehlt: ${(e as Error).message}`));
+const promap = new ProMapStore(db, config.STORAGE_DIR);
+await promap.init().catch((e) => console.error(`Ordner für ProMap nicht bereit: ${(e as Error).message}`));
 let calendar: GoogleCalendar | null = null;
 if (config.GOOGLE_SERVICE_ACCOUNT_FILE && config.GOOGLE_CALENDAR_ID) {
   try {
@@ -113,3 +116,9 @@ if (calendar) {
   };
   void check();
 }
+
+// Papierkorb und alte Fassungen von ProMap: beim Start und danach täglich aufräumen
+const cleanProMap = () =>
+  promap.cleanup().catch((e) => app.log.warn(`ProMap nicht aufgeräumt: ${(e as Error).message}`));
+void cleanProMap();
+setInterval(cleanProMap, 24 * 60 * 60_000);
