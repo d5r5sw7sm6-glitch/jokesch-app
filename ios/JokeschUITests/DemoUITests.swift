@@ -492,6 +492,14 @@ final class DemoUITests: XCTestCase {
             app.buttons["Alle Ordner"].tap()
             expect("Pläne")
             app.navigationBars.buttons.firstMatch.tap()
+
+            // Projektmappen aus ProMap: im Projekt und als eigener Eintrag
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Einbaulautsprecher Wohnbereich'")).firstMatch.tap()
+            expect("Aufmaß Wohnzimmer", "Mappe im Projekt")
+            shot("mac-08-mappe-im-projekt-\(look)")
+            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Skizzen Heimkino'")).firstMatch.tap()
+            XCTAssertTrue(app.buttons["Seite 3"].waitForExistence(timeout: 10), "Seiten der Mappe fehlen")
+            shot("mac-09-mappe-\(look)")
             app.segmentedControls.buttons["Daten"].tap()
             let folders = app.textFields["Ordner oder Datei"]
             XCTAssertTrue(folders.waitForExistence(timeout: 10))
