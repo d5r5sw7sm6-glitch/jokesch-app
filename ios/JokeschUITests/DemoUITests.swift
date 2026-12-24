@@ -774,6 +774,9 @@ final class DemoUITests: XCTestCase {
         shot("daten-06-neuer-ordner")
 
         app.segmentedControls.buttons["Projekte"].tap()
+        expect("Skizzen Heimkino", "nach dem Zurückschalten")
+        // liegt mit eingeblendetem Suchfeld unter dem sichtbaren Rand
+        for _ in 0..<4 where !element("Heimkino Untergeschoss").exists { app.swipeUp() }
         expect("Heimkino Untergeschoss", "nach dem Zurückschalten")
         element("Heimkino Untergeschoss").tap()
         expect("Projekt-Chat")
