@@ -556,7 +556,7 @@ final class DemoUITests: XCTestCase {
     private var projectSearch: XCUIElement { app.searchFields["Kunde oder Projekt"] }
 
     private func searchProjects(_ text: String) {
-        if !projectSearch.exists { app.swipeDown() }
+        if !projectSearch.exists { app.collectionViews.firstMatch.swipeDown() } // auf dem iPad in der linken Spalte
         XCTAssertTrue(projectSearch.waitForExistence(timeout: 10), "Projektsuche fehlt")
         projectSearch.tap()
         projectSearch.typeText(text)
@@ -788,7 +788,7 @@ final class DemoUITests: XCTestCase {
         launch()
         openTab("Content")
         expect("Heimkino Untergeschoss")
-        if !projectSearch.exists { app.swipeDown() }
+        if !projectSearch.exists { app.collectionViews.firstMatch.swipeDown() } // auf dem iPad in der linken Spalte
         XCTAssertTrue(projectSearch.waitForExistence(timeout: 10), "Projektsuche fehlt")
         let before = projectSearch.frame
         app.segmentedControls.buttons["Daten"].tap()

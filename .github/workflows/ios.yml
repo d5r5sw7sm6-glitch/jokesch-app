@@ -10,6 +10,7 @@ permissions:
 jobs:
   # iPhone und iPad gleichzeitig, nacheinander reicht die Zeit nicht
   demo-test:
+    name: demo-test (${{ matrix.geraet }})
     runs-on: macos-26
     timeout-minutes: 40
     strategy:

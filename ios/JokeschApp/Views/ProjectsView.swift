@@ -282,7 +282,7 @@ extension ProjectsView {
             // bei jedem Öffnen des Reiters: am Mac gibt es kein Ziehen zum Aktualisieren
             await load()
             openRequestedProject()
-            if selectedId == nil { selectedId = grouped.first?.projects.first?.id }
+            if selectedId == nil { selectedId = grouped.compactMap(\.projects.first).first?.id }
         }
         .onChange(of: AppRouter.shared.projectId) { openRequestedProject() }
     }
