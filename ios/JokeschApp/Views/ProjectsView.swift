@@ -145,7 +145,8 @@ struct ProjectsView: View {
                         NavigationLink(value: p.id) { ProjectRow(project: p) }
                             .listRowBackground(p.id == selectedId ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
                     }
-                    ForEach(group.journals) { j in
+                    // Die Liste meldet als Auswahl die Kennung aus ForEach, nicht den Wert des Links
+                    ForEach(group.journals, id: \.listId) { j in
                         NavigationLink(value: j.listId) { ProMapRow(journal: j, projectName: project(of: j)?.name) }
                             .listRowBackground(j.listId == selectedId ? Color.jkBlue.opacity(0.30) : Color.jkSurface)
                     }

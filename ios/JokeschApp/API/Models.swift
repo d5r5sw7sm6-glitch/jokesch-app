@@ -337,7 +337,7 @@ struct ProMapJournal: Codable, Identifiable, Hashable {
 
     /// Kennung in der Projektliste, damit sie sich nicht mit einem Projekt verwechseln lässt
     var listId: String { "promap:" + id }
-    var pagesText: String { pages.count == 1 ? "1 Seite" : "\(pages.count) Seiten" }
+    var pagesText: String { pages.count == 1 ? "1\u{00A0}Seite" : "\(pages.count)\u{00A0}Seiten" }
     /// „Gefunden auf Seite 2, 5“, wenn der Suchtext auf den Seiten steht
     var hitText: String? {
         let hits = pages.filter(\.hit).map { String($0.number) }
