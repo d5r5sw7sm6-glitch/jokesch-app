@@ -17,7 +17,9 @@ import { OvertimeError } from "./overtime.js";
 import { approvalPages } from "./routes/approval-public.js";
 import { newsRoutes } from "./routes/news.js";
 import { overtimeRoutes } from "./routes/overtime.js";
+import { ProMapStore } from "./promap.js";
 import { projectRoutes } from "./routes/projects.js";
+import { promapRoutes } from "./routes/promap.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { securityRoutes } from "./routes/security.js";
 import { userRoutes } from "./routes/users.js";
@@ -105,6 +107,7 @@ export function buildApp(opts: {
         await opts.storage.createFolder("", DATA_FOLDER);
         return DATA_FOLDER;
       });
+      promapRoutes(secured, new ProMapStore(opts.db, opts.storage.root));
       chatRoutes(secured, opts.db, { maxUploadBytes, news });
       newsRoutes(secured, opts.db, news);
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories, opts.db, news));
