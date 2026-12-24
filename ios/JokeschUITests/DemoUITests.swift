@@ -790,6 +790,9 @@ final class DemoUITests: XCTestCase {
         expect("Heimkino Untergeschoss")
         if !projectSearch.exists { app.collectionViews.firstMatch.swipeDown() } // auf dem iPad in der linken Spalte
         XCTAssertTrue(projectSearch.waitForExistence(timeout: 10), "Projektsuche fehlt")
+        // Ganz nach oben und zur Ruhe kommen lassen: Nach dem Einblenden ist die große Überschrift evtl. noch eingeklappt
+        app.collectionViews.firstMatch.swipeDown()
+        Thread.sleep(forTimeInterval: 2)
         let before = projectSearch.frame
         app.segmentedControls.buttons["Daten"].tap()
         expect("Vorlagen")
