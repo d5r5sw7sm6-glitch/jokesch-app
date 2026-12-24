@@ -57,7 +57,8 @@ if (config.HIW_SQL_HOST && config.HIW_SQL_USER && config.HIW_SQL_PASSWORD_FILE) 
       user: config.HIW_SQL_USER,
       passwordFile: config.HIW_SQL_PASSWORD_FILE,
     });
-    console.log(`HIW-Kundensuche eingerichtet (Konto ${config.HIW_SQL_USER}).`);
+    console.log(`HIW-Kundensuche eingerichtet (Konto ${config.HIW_SQL_USER}, ${
+      hiw.verified ? "Zertifikat wird geprüft" : "Zertifikat wird NICHT geprüft, hiw_sql_cert.pem fehlt"}).`);
   } catch (e) {
     console.error(`HIW-Kundensuche aus: ${(e as Error).message}`);
   }

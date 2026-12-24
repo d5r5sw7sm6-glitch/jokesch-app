@@ -1,4 +1,6 @@
+import { X509Certificate } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { Connection, Request, TYPES } from "tedious";
 
 /** Ein Kunde aus der HIW-Warenwirtschaft (nur Anzeige: Name, Anschrift, Telefon, E-Mail). */
@@ -258,6 +260,20 @@ export interface HiwSqlOptions {
   database: string;
   user: string;
   password: string;
+  /** Festes Zertifikat des HIW-Servers (PEM); fehlt es, wird die Gegenstelle nicht geprüft */
+  certificate?: string;
+}
+
+/**
+ * Verschlüsselung zu HIW. Mit hinterlegtem Zertifikat gilt nur genau dieses, sonst könnte sich im LAN jemand als
+ * HIW-Server ausgeben und das Lese-Passwort abfangen. Der Name kommt aus dem Zertifikat, weil HIW über die IP angesprochen wird.
+ */
+export function hiwTls(certificate?: string) {
+  if (!certificate) return { encrypt: true, trustServerCertificate: true };
+  const cert = new X509Certificate(certificate);
+  const serverName = cert.subjectAltName?.match(/DNS:([^,\s]+)/)?.[1] ?? cert.subject.match(/^CN=(.+)$/m)?.[1];
+  if (!serverName) throw new Error("Im HIW-Zertifikat steht kein Servername");
+  return { encrypt: true, trustServerCertificate: false, serverName, cryptoCredentialsDetails: { ca: certificate } };
 }
 
 /**
@@ -265,12 +281,23 @@ export interface HiwSqlOptions {
  * Jede Suche öffnet eine kurze Verbindung (wenige Mitarbeiter, seltene Suchen).
  */
 export class HiwSqlCustomers implements HiwCustomerProvider {
-  constructor(private opts: HiwSqlOptions) {}
+  constructor(private opts: HiwSqlOptions) {
+    hiwTls(opts.certificate); // unbrauchbares Zertifikat gleich beim Start melden
+  }
 
-  static async fromEnv(o: Omit<HiwSqlOptions, "password"> & { passwordFile: string }) {
+  get verified() {
+    return !!this.opts.certificate;
+  }
+
+  /** Das Zertifikat liegt als `hiw_sql_cert.pem` neben der Passwortdatei (siehe docs/hiw.md). */
+  static async fromEnv(o: Omit<HiwSqlOptions, "password" | "certificate"> & { passwordFile: string }) {
     const password = (await readFile(o.passwordFile, "utf8")).trim();
     if (!password) throw new Error(`Passwortdatei ${o.passwordFile} ist leer`);
-    return new HiwSqlCustomers({ ...o, password });
+    const certificate = await readFile(path.join(path.dirname(o.passwordFile), "hiw_sql_cert.pem"), "utf8").catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return undefined;
+      throw e;
+    });
+    return new HiwSqlCustomers({ ...o, password, certificate });
   }
 
   async search(query: string): Promise<HiwCustomer[]> {
@@ -382,14 +409,15 @@ export class HiwSqlCustomers implements HiwCustomerProvider {
         options: {
           port: this.opts.port,
           database: this.opts.database,
-          // Verschlüsselt anfragen; der HIW-Server hat nur ein selbst ausgestelltes Zertifikat im LAN
-          encrypt: true,
-          trustServerCertificate: true,
+          ...hiwTls(this.opts.certificate),
           connectTimeout: 5000,
           requestTimeout: 8000,
           readOnlyIntent: true,
         },
       });
+      // Bricht die Verbindung ab (z. B. HIW-Neustart), meldet tedious das zusätzlich als Ereignis; ohne Empfänger
+      // würde Node den ganzen App-Server beenden. Die laufende Abfrage bekommt den Fehler selbst.
+      conn.on("error", () => {});
       conn.connect((err) => {
         if (err) reject(new HiwError(502, `HIW-Server nicht erreichbar: ${err.message}`));
         else resolve(conn);
