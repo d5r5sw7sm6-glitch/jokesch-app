@@ -456,7 +456,7 @@ final class DemoUITests: XCTestCase {
         launch()
         searchCustomers("Muster")
         element("Max Muster").tap()
-        expect("Kartei")
+        expect("Kontakt") // die Kartei liegt auf dem iPhone unterhalb des Bildes
         app.terminate()
         launch()
         openTab("Kunden")
@@ -464,7 +464,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(element("Zuletzt angesehen").exists, "Kunden der vorigen Sitzung in der Demo")
         searchCustomers("Muster")
         element("Max Muster").tap()
-        expect("Kartei")
+        expect("Kontakt") // die Kartei liegt auf dem iPhone unterhalb des Bildes
         openTab("Mehr")
         tapScrolling("Demo beenden")
         app.buttons["Demo ansehen"].tap()
