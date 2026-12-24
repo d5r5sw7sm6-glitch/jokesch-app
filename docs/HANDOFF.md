@@ -102,6 +102,12 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 - **Mac-Ansicht** (0.1.2): Auf dem Mac läuft die iPad-App mit eigener Aufteilung (`JKPlatform.isMac`, Bausteine in
   `ios/JokeschApp/Views/Mac/MacStyle.swift`): Seitenleiste, Liste neben dem Inhalt, Dateien aus dem Finder ablegen.
   Im iPad-Simulator mit dem Startargument `-mac-ansicht`. macOS verkleinert iPad-Apps, `JKMac.scale` gleicht das aus.
+- **Daten auf dem Gerät** (0.1.3, `DeviceData.swift`): Beim Abmelden verschwindet alles außer den Einstellungen
+  (zuletzt angesehene Kunden, Vorschauen, geöffnete Dateien, Offline-Stand). Ohne Kontakt zum Server ist der
+  Offline-Stand nach 7 Tagen weg, die Anmeldung bleibt. Neue Ablagen dort eintragen; Anfragen immer über
+  `AppConfig.session`, sonst speichert iOS Antworten selbst.
+- **App-Sperre** (0.1.3, `AppLock.swift`): Schalter unter Mehr, je Gerät, anfangs aus. Sperrt beim Start und nach einer
+  Minute im Hintergrund mit einem eigenen Fenster über allem. Tests: `-test-sperre 1`, `-test-tage-offline 8`.
 - **Sicherheit in der App** (0.1.2, `SecurityView.swift`, nur Admins): Zwei-Faktor einrichten, Code verlangen, gesperrte
   Adressen aufheben. Ablauf und Notfall: `docs/sicherheit.md`.
 - **Kalender-Woche** zeigt nur 8 bis 20 Uhr (`TimelineLayout`), Termine davor und danach stehen am Rand. E-Mails öffnen

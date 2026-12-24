@@ -10,6 +10,15 @@ enum AppConfig {
         return url(for: "AppServerURL")
     }()
 
+    /// Für alle Anfragen: iOS soll Antworten nicht zusätzlich selbst auf dem Gerät ablegen
+    static let session: URLSession = {
+        URLCache.shared.removeAllCachedResponses()
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        return URLSession(configuration: config)
+    }()
+
     private static func url(for key: String) -> URL {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String,
               let url = URL(string: raw.trimmingCharacters(in: .whitespaces)), url.scheme != nil

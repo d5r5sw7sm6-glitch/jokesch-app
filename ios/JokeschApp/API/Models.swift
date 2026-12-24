@@ -45,6 +45,16 @@ struct AppUser: Codable, Identifiable, Hashable {
     /// Konten anlegen, ändern und sperren
     var managesUsers: Bool { role == .admin || (role == .werkstattleiter && canManageUsers == true) }
 
+    /// Mit einem neuen Passwort könnte man sich als `other` anmelden. Hat das Konto Rechte für Überstunden
+    /// oder Rechte, die man selbst nicht hat, setzt es deshalb nur ein Admin (der Server prüft das ebenso).
+    func mayResetPassword(of other: AppUser) -> Bool {
+        if role == .admin { return true }
+        let overtime = [other.canViewOvertime, other.canApproveOvertime, other.canBookTimeOff]
+        let functions = [(other.canSeeAllProjects, canSeeAllProjects), (other.canManageProjects, canManageProjects),
+                         (other.canEditCalendar, canEditCalendar), (other.canManageUsers, canManageUsers)]
+        return !overtime.contains(true) && !functions.contains { $0.0 == true && $0.1 != true }
+    }
+
     var hiwCategory: HiwCategory? {
         guard let nr = hiwKategorie, let name = hiwKategorieName else { return nil }
         return HiwCategory(nr: nr, name: name, color: hiwKategorieFarbe)

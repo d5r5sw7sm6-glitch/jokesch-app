@@ -92,7 +92,7 @@ struct ShareClient {
                           query: ["path": target.path.isEmpty ? file.name : "\(target.path)/\(file.name)"])
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         do {
-            let (data, response) = try await URLSession.shared.upload(for: req, fromFile: file.url,
+            let (data, response) = try await AppConfig.session.upload(for: req, fromFile: file.url,
                                                                       delegate: UploadProgress(report: progress))
             try check(data, response)
         } catch let e as URLError {
@@ -119,7 +119,7 @@ struct ShareClient {
 
     private func send(_ req: URLRequest) async throws -> Data {
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await AppConfig.session.data(for: req)
             try check(data, response)
             return data
         } catch let e as URLError {

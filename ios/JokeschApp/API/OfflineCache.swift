@@ -3,7 +3,8 @@ import CryptoKit
 
 /// Speichert jede Server-Antwort zum Ansehen (Projekte, Kunden, Chats, Dateilisten, Fotos, Termine)
 /// auf dem iPhone. Ist der Server nicht erreichbar, zeigt die App den zuletzt gespeicherten Stand.
-/// Liegt im App-Speicher (bleibt auch bei knappem iPhone-Speicher, max. ca. 500 MB); beim Abmelden wird alles gelöscht.
+/// Liegt im App-Speicher (bleibt auch bei knappem iPhone-Speicher, max. ca. 500 MB).
+/// Gelöscht wird beim Abmelden und nach einer Woche ohne Kontakt zum Server, siehe `DeviceData`.
 actor OfflineCache {
     static let shared = OfflineCache()
 

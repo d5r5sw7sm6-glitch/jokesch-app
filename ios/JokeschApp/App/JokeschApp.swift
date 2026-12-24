@@ -58,15 +58,35 @@ struct AppearanceModifier: ViewModifier {
 
 struct RootView: View {
     @Environment(AuthStore.self) private var auth
+    @Environment(APIClient.self) private var api
+    @Environment(\.scenePhase) private var scenePhase
+    private var lock: AppLock { .shared }
 
     var body: some View {
-        switch auth.state {
-        case .loading:
-            ZStack { Color.jkBackground.ignoresSafeArea(); ProgressView() }
-        case .signedOut:
-            LoginView()
-        case .signedIn:
-            MainTabView()
+        Group {
+            switch auth.state {
+            case .loading:
+                ZStack { Color.jkBackground.ignoresSafeArea(); ProgressView() }
+            case .signedOut:
+                LoginView()
+            case .signedIn:
+                // Beim Start gesperrt: erst nach dem Entsperren etwas aufbauen
+                if lock.locked && !lock.opened { Color.jkBackground.ignoresSafeArea() } else { MainTabView() }
+            }
         }
+        .onChange(of: auth.state, initial: true) { _, state in
+            switch state {
+            case .loading: break
+            case .signedOut:
+                api.forget()
+                lock.sessionChanged(signedIn: false, waiting: auth.hasSession)
+            case .signedIn: lock.sessionChanged(signedIn: true)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            lock.phaseChanged(phase)
+            if phase == .active { Task { await auth.becameActive() } }
+        }
+        .onAppear { lock.signOut = { auth.signOut() } }
     }
 }

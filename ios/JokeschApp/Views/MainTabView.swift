@@ -260,6 +260,7 @@ struct MoreView: View {
     @Environment(APIClient.self) private var api
     @State private var changePassword = false
     @State private var showSecurity = false
+    private var lock: AppLock { .shared }
     /// Hell/Dunkel gilt nur für dieses Gerät
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
 
@@ -316,6 +317,14 @@ struct MoreView: View {
                         .listRowBackground(Color.jkSurface)
                     }
                 }
+                Section {
+                    Toggle("App mit \(lock.method) sperren",
+                           isOn: Binding(get: { lock.enabled }, set: { on in Task { await lock.setEnabled(on) } }))
+                } footer: {
+                    Text(lock.error ?? "Beim Start und nach einer Minute im Hintergrund muss die App entsperrt werden. Gilt nur für dieses Gerät.")
+                        .font(JKFont.light(13))
+                }
+                .listRowBackground(Color.jkSurface)
                 Section {
                     Picker("Darstellung", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }

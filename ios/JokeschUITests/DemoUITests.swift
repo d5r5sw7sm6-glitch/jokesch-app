@@ -374,6 +374,106 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(user.waitForExistence(timeout: 10))
     }
 
+    /// App-Sperre und gespeicherte Daten: gesperrt nach Hintergrund und Neustart, nach einer Woche ohne Server leer
+    func testSperreUndOfflineStand() throws {
+        let server = try LoginServer()
+        defer { server.stop() }
+        let base = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-test-sperre", "1",
+                    "-test-server", "http://127.0.0.1:\(server.port)"]
+        app = XCUIApplication()
+        app.launchArguments = base
+        app.launch()
+        let user = app.textFields["Benutzername"], password = app.secureTextFields["Passwort"], code = app.textFields["Code"]
+        XCTAssertTrue(user.waitForExistence(timeout: 30))
+        user.tap()
+        user.typeText("eva")
+        password.tap()
+        password.typeText("geheim")
+        app.buttons["Anmelden"].tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 10))
+        code.tap()
+        code.typeText("123456")
+        app.buttons["Anmelden"].tap()
+        XCTAssertTrue(app.buttons["Mehr"].firstMatch.waitForExistence(timeout: 20) || app.tabBars.buttons["Mehr"].exists, "nicht angemeldet")
+        let later = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 0)
+        if later.waitForExistence(timeout: 5) { later.tap() }
+
+        openTab("Mehr")
+        let row = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", "App mit")).firstMatch
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        XCTAssertEqual(row.value as? String, "0", "Sperre ist nicht von Anfang an aus")
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [on], timeout: 5), .completed, "Sperre lässt sich nicht einschalten")
+        shot("sperre-01-schalter")
+
+        let unlock = app.buttons["Entsperren"]
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(unlock.waitForExistence(timeout: 10), "nach dem Hintergrund nicht gesperrt")
+        shot("sperre-02-gesperrt")
+        unlock.tap()
+        XCTAssertTrue(unlock.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(row.isHittable, "nach dem Entsperren geht es nicht an derselben Stelle weiter")
+
+        // Neustart ohne Server: gesperrt, danach der gespeicherte Stand
+        server.stop()
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(unlock.waitForExistence(timeout: 40), "nach dem Neustart nicht gesperrt")
+        unlock.tap()
+        openTab("Mehr")
+        expect("Eva Beispiel", "ohne Server fehlt der gespeicherte Stand")
+
+        // Zu lange kein Kontakt: Gespeichertes ist weg, die Anmeldung bleibt
+        app.terminate()
+        app.launchArguments = base + ["-test-tage-offline", "8"]
+        app.launch()
+        XCTAssertTrue(user.waitForExistence(timeout: 40), "Offline-Stand ist nach einer Woche noch lesbar")
+        expect("Deine Anmeldung bleibt bestehen")
+        shot("sperre-03-zu-lange-offline")
+        app.terminate()
+        app.launchArguments = base
+        app.launch()
+        XCTAssertTrue(user.waitForExistence(timeout: 40), "gelöschter Stand ist wieder da")
+
+        // Aufräumen für die übrigen Tests: Demo beenden löscht die Anmeldung, die Sperre wieder ausschalten
+        app.buttons["Demo ansehen"].tap()
+        XCTAssertTrue(unlock.waitForExistence(timeout: 10), "Sperre fehlt, obwohl noch eine Anmeldung gespeichert ist")
+        unlock.tap()
+        openTab("Mehr")
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed)
+        tapScrolling("Demo beenden")
+        XCTAssertTrue(user.waitForExistence(timeout: 10))
+    }
+
+    /// Zuletzt angesehene Kunden verschwinden mit dem Abmelden
+    func testZuletztAngesehenNachAbmelden() {
+        launch()
+        searchCustomers("Muster")
+        element("Max Muster").tap()
+        expect("Kontakt") // die Kartei liegt auf dem iPhone unterhalb des Bildes
+        app.terminate()
+        launch()
+        openTab("Kunden")
+        XCTAssertTrue(customerSearch.waitForExistence(timeout: 10))
+        XCTAssertFalse(element("Zuletzt angesehen").exists, "Kunden der vorigen Sitzung in der Demo")
+        searchCustomers("Muster")
+        element("Max Muster").tap()
+        expect("Kontakt") // die Kartei liegt auf dem iPhone unterhalb des Bildes
+        openTab("Mehr")
+        tapScrolling("Demo beenden")
+        app.buttons["Demo ansehen"].tap()
+        openTab("Kunden")
+        XCTAssertTrue(customerSearch.waitForExistence(timeout: 10))
+        XCTAssertFalse(element("Zuletzt angesehen").exists, "Kunden sind nach dem Abmelden noch da")
+        shot("kunden-08-nach-abmelden")
+    }
+
     // MARK: Mac-Ansicht (auf dem iPad quer nachgestellt)
 
     func testMacAnsicht() throws {

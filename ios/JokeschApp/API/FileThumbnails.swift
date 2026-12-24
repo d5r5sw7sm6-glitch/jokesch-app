@@ -20,6 +20,12 @@ final class FileThumbnails {
 
     private init() { memory.countLimit = 300 }
 
+    /// Beim Abmelden
+    func clear() {
+        memory.removeAllObjects()
+        failed = []
+    }
+
     /// Eindeutig für Projekt, Datei und deren Stand
     nonisolated static func key(_ file: ProjectFile, in projectId: String) -> String {
         "vorschau/\(projectId)/\(file.path)?\(file.size)-\(file.modifiedAt)"
@@ -33,6 +39,7 @@ final class FileThumbnails {
     /// Vorschaubild oder nil (dann bleibt das Symbol stehen)
     func image(for file: ProjectFile, in projectId: String, api: APIClient) async -> UIImage? {
         guard file.hasThumbnail, file.size <= Self.maxBytes else { return nil }
+        let session = api.sessionId
         let key = Self.key(file, in: projectId)
         if let hit = memory.object(forKey: key as NSString) { return hit }
         guard !failed.contains(key) else { return nil }
@@ -51,9 +58,11 @@ final class FileThumbnails {
 
         guard let data = await content(of: file, in: projectId, api: api), !Task.isCancelled else { return nil }
         guard let jpeg = await Self.render(data, name: file.name), let image = UIImage(data: jpeg) else {
-            if !Task.isCancelled { failed.insert(key) }
+            if !Task.isCancelled, session == api.sessionId { failed.insert(key) }
             return nil
         }
+        // Während des Verkleinerns abgemeldet: nichts mehr aufheben
+        guard session == api.sessionId else { return nil }
         memory.setObject(image, forKey: key as NSString)
         if !api.isDemo { await OfflineCache.shared.store(jpeg, for: key) }
         return image
