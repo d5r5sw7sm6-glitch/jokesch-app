@@ -9,6 +9,11 @@ import { hashPassword, verifyPassword } from "../password.js";
 /** Konten mit diesen Rollen ändert und vergibt nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten. */
 const adminOnly = (role?: Role) => role === "admin" || role === "werkstattleiter";
 
+/** Rechte, die jemand mit Benutzerverwaltung weitergeben darf, wenn er sie selbst hat */
+const ownRights = ["canSeeAllProjects", "canManageProjects", "canEditCalendar", "canManageUsers"] as const;
+/** Rechte an Stundenkonten vergibt und entzieht nur ein Admin, sonst ließen sich eigene Überstunden über ein Zweitkonto freigeben */
+const overtimeRights = ["canViewOvertime", "canApproveOvertime", "canBookTimeOff"] as const;
+
 export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache, twoFactor: TwoFactor) {
   app.get("/me", async (req) => req.user);
 
@@ -43,13 +48,13 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     password: passwordSchema,
   });
 
-  /** Prüft, ob dieses Konto geändert (und die neue Rolle vergeben) werden darf; liefert die bisherige Rolle. */
-  async function mayChange(actor: AppUser, id: string, newRole?: Role): Promise<{ role: Role } | { status: number; error: string }> {
-    const role = (await db.query("SELECT role FROM users WHERE id = $1", [id])).rows[0]?.role as Role | undefined;
-    if (!role) return { status: 404, error: "Mitarbeiter nicht gefunden" };
-    if (actor.role !== "admin" && adminOnly(role)) return { status: 403, error: "Admins und Werkstattleiter kann nur ein Admin ändern" };
+  /** Prüft, ob dieses Konto geändert (und die neue Rolle vergeben) werden darf; liefert den bisherigen Stand. */
+  async function mayChange(actor: AppUser, id: string, newRole?: Role): Promise<AppUser | { status: number; error: string }> {
+    const user = (await db.query<AppUser>(`SELECT ${userColumns} FROM users WHERE id = $1`, [id])).rows[0];
+    if (!user) return { status: 404, error: "Mitarbeiter nicht gefunden" };
+    if (actor.role !== "admin" && adminOnly(user.role)) return { status: 403, error: "Admins und Werkstattleiter kann nur ein Admin ändern" };
     if (actor.role !== "admin" && adminOnly(newRole)) return { status: 403, error: "Diese Rolle kann nur ein Admin vergeben" };
-    return { role };
+    return user;
   }
 
   /** Neues Konto anlegen. Ein Werkstattleiter startet mit allen Funktionen. */
@@ -86,11 +91,21 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
 
   app.patch<{ Params: { id: string } }>("/users/:id", { preHandler: requireRight(managesUsers) }, async (req, reply) => {
     const body = patch.parse(req.body);
-    if (req.params.id === req.user.id && ((body.role !== undefined && body.role !== "admin") || body.active === false)) {
+    const self = req.params.id.toLowerCase() === req.user.id;
+    if (self && ((body.role !== undefined && body.role !== "admin") || body.active === false)) {
       return reply.code(400).send({ error: "Du kannst dir die Admin-Rechte nicht selbst entziehen" });
     }
     const allowed = await mayChange(req.user, req.params.id, body.role);
     if ("error" in allowed) return reply.code(allowed.status).send({ error: allowed.error });
+    if (req.user.role !== "admin") {
+      // Unveränderte Werte sind erlaubt, die App schickt manchmal alle Schalter mit
+      if (overtimeRights.some((k) => body[k] !== undefined && body[k] !== allowed[k])) {
+        return reply.code(403).send({ error: "Rechte für Überstunden kann nur ein Admin ändern" });
+      }
+      if (ownRights.some((k) => body[k] === true && !allowed[k] && !req.user[k])) {
+        return reply.code(403).send({ error: "Du kannst nur Rechte vergeben, die du selbst hast" });
+      }
+    }
     // Neuer Werkstattleiter: erst einmal alles an. Wer die Rolle verliert, verliert auch die damit bekommenen Rechte.
     const newRole = body.role ?? allowed.role;
     const right = newRole === allowed.role ? null : newRole === "werkstattleiter" ? true : allowed.role === "werkstattleiter" ? false : null;
@@ -134,6 +149,10 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     const b = z.object({ password: passwordSchema }).parse(req.body);
     const allowed = await mayChange(req.user, req.params.id);
     if ("error" in allowed) return reply.code(allowed.status).send({ error: allowed.error });
+    // Mit einem neuen Passwort könnte man sich als dieser Mitarbeiter anmelden und dessen Rechte benutzen
+    if (req.user.role !== "admin" && (overtimeRights.some((k) => allowed[k]) || ownRights.some((k) => allowed[k] && !req.user[k]))) {
+      return reply.code(403).send({ error: "Dieser Mitarbeiter hat besondere Rechte. Sein Passwort kann nur ein Admin neu setzen." });
+    }
     const r = await db.query("UPDATE users SET password_hash = $2 WHERE id = $1", [req.params.id, await hashPassword(b.password)]);
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     await db.query("DELETE FROM sessions WHERE user_id = $1", [req.params.id]);

@@ -193,7 +193,7 @@ describe.skipIf(!url)("API", () => {
 
     it("verwaltet Mitarbeiter, aber keine Admins und Werkstattleiter", async () => {
       const [chef, max] = [await userId("chef"), await userId("max")];
-      expect((await call("wl", "PATCH", `/users/${max}`, { role: "projektleiter", canViewOvertime: true })).statusCode).toBe(200);
+      expect((await call("wl", "PATCH", `/users/${max}`, { role: "projektleiter", canManageProjects: true })).statusCode).toBe(200);
       expect((await call("wl", "POST", `/users/${max}/password`, { password: "neu-gesetzt" })).statusCode).toBe(200);
       expect((await call("wl", "POST", "/users", { username: "neu", displayName: "N", password: "12345678" })).statusCode).toBe(201);
       for (const role of ["admin", "werkstattleiter"]) {
@@ -204,6 +204,25 @@ describe.skipIf(!url)("API", () => {
         expect((await call("wl", "PATCH", `/users/${id}`, { displayName: "Z" })).statusCode).toBe(403);
         expect((await call("wl", "POST", `/users/${id}/password`, { password: "uebernommen" })).statusCode).toBe(403);
       }
+    });
+
+    it("kann über ein anderes Konto keine Rechte bekommen, die er selbst nicht hat", async () => {
+      const max = await userId("max");
+      await call("chef", "PATCH", `/users/${wl}`, { canSeeAllProjects: false });
+      const patch = (body: object) => call("wl", "PATCH", `/users/${max}`, body);
+      for (const k of ["canViewOvertime", "canApproveOvertime", "canBookTimeOff", "canSeeAllProjects"]) {
+        expect([k, (await patch({ [k]: true })).statusCode]).toEqual([k, 403]);
+      }
+      expect((await patch({ canEditCalendar: true })).statusCode).toBe(200);
+      // unverändert mitgeschickte Schalter stören nicht
+      expect((await patch({ displayName: "Max", canViewOvertime: false, canSeeAllProjects: false })).statusCode).toBe(200);
+      // vom Admin vergebene Rechte: nicht entziehen, und das Konto nicht per Passwort übernehmen
+      await call("chef", "PATCH", `/users/${max}`, { canApproveOvertime: true });
+      expect((await patch({ canApproveOvertime: false })).statusCode).toBe(403);
+      expect((await call("wl", "POST", `/users/${max}/password`, { password: "uebernommen" })).statusCode).toBe(403);
+      await call("chef", "PATCH", `/users/${max}`, { canApproveOvertime: false, canSeeAllProjects: true });
+      expect((await call("wl", "POST", `/users/${max}/password`, { password: "uebernommen" })).statusCode).toBe(403);
+      expect((await call("chef", "POST", `/users/${max}/password`, { password: "vom-admin-1" })).statusCode).toBe(200);
     });
 
     it("bekommt die Funktionen mit der Rolle und verliert sie mit ihr", async () => {
@@ -286,6 +305,17 @@ describe.skipIf(!url)("API", () => {
     expect(rep.json()).toMatchObject({ name: "Leinwand (2).jpg", size: 3 });
     const repDl = await call("max", "GET", `/projects/${p.id}/files/content?path=${encodeURIComponent("Fotos/Leinwand (2).jpg")}`);
     expect(repDl.body).toBe("neu");
+    // die alte Fassung bleibt liegen und lässt sich dort nicht überschreiben
+    const kept = (await call("max", "GET", `/projects/${p.id}/files?path=${encodeURIComponent("Alte Fassungen/Fotos")}`)).json();
+    expect(kept).toHaveLength(1);
+    expect(kept[0].name).toMatch(/^Leinwand \(2\) \d{4}-\d\d-\d\d \d\d\.\d\d\.jpg$/);
+    const old = (q: string, method: "GET" | "PUT") => app.inject({
+      method, url: `/api/projects/${p.id}/files${method === "GET" ? "/content" : ""}?path=${encodeURIComponent(kept[0].path)}${q}`,
+      headers: { authorization: `Bearer ${tokens.max}`, "content-type": "application/octet-stream" },
+      ...(method === "PUT" ? { payload: Buffer.from("weg") } : {}),
+    });
+    expect((await old("&replace=1", "PUT")).json().name).toMatch(/\(2\)\.jpg$/);
+    expect((await old("", "GET")).body).toBe("x");
     expect((await app.inject({
       method: "PUT",
       url: `/api/projects/${p.id}/files?path=Fotos&replace=1`,
@@ -299,7 +329,7 @@ describe.skipIf(!url)("API", () => {
     const list = (await call("max", "GET", `/projects/${p.id}/files?path=Fotos`)).json();
     expect(list.map((f: { name: string }) => f.name)).toEqual(["Leinwand (2).jpg", "Leinwand.jpg"]);
     const root1 = (await call("max", "GET", `/projects/${p.id}/files`)).json();
-    expect(root1.map((f: { name: string; isFolder: boolean }) => [f.name, f.isFolder])).toEqual([["Fotos", true], ["Kunde", true]]);
+    expect(root1.map((f: { name: string; isFolder: boolean }) => [f.name, f.isFolder])).toEqual([["Alte Fassungen", true], ["Fotos", true], ["Kunde", true]]);
 
     const dl = await call("max", "GET", `/projects/${p.id}/files/content?path=Fotos/Leinwand.jpg`);
     expect(dl.statusCode).toBe(200);
@@ -462,15 +492,15 @@ describe.skipIf(!url)("API", () => {
       await call("pl", "POST", "/projects", {
         customerId: customer.id,
         name: "Neubau",
-        contacts: [{ role: "architekt", name: "Anna Lomann", company: "lomann interior", phone: "0211 999" }],
+        contacts: [{ role: "architekt", name: "Clara Muster", company: "Muster Interior", phone: "0211 999" }],
       })
     ).json();
-    expect(p.contacts).toMatchObject([{ role: "architekt", name: "Anna Lomann", company: "lomann interior" }]);
+    expect(p.contacts).toMatchObject([{ role: "architekt", name: "Clara Muster", company: "Muster Interior" }]);
 
     expect((await call("pl", "PUT", `/projects/${p.id}/contacts`, [{ role: "zauberer", name: "X" }])).statusCode).toBe(400);
     const updated = (
       await call("pl", "PUT", `/projects/${p.id}/contacts`, [
-        { role: "architekt", name: "Anna Lomann" },
+        { role: "architekt", name: "Clara Muster" },
         { role: "elektriker", name: "Elektro Schmitz", phone: "0211 555" },
       ])
     ).json();

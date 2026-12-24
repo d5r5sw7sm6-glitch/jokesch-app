@@ -72,6 +72,8 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 - Kunden (mit Adresse) und Projekte mit Beteiligten (Architekt, Handwerker).
 - Automatischer Projektordner `Kunde/Projekt/{Fotos,Dokumente,Pläne,Kunde}`.
 - Dateien hochladen, ansehen, herunterladen, im Bereich „Daten“ nach Namen suchen; löschen nur Projektleiter/Admin.
+  Wird eine Datei ersetzt (bearbeitetes Foto), bleibt die alte unter „Alte Fassungen“ im Projekt liegen.
+- Rechte für Überstunden vergibt nur ein Admin; andere mit Benutzerverwaltung nur Rechte, die sie selbst haben.
 - **Archiv:** Ersteller und Admins archivieren Projekte und stellen sie wieder her (`canArchive` vom Server, ohne Recht
   fehlt der Knopf). Status `abgeschlossen` = archiviert, der Ordner liegt dann unter `Archiv/Kunde/Projekt`. Vorhandenes
   wird nie überschrieben, sonst „ (2)“. Archivierte Projekte sind nur zum Ansehen; Chat und Kunden-Links laufen weiter.

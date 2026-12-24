@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -46,6 +46,16 @@ export const DATA_FOLDER = "Daten";
 /** Archivierte Projekte: „Archiv/<Kunde>/<Projekt>“ auf oberster Ebene der Freigabe. */
 export const ARCHIVE_FOLDER = "Archiv";
 
+/** Ordner im Projekt (oder unter „Daten“) für ersetzte Dateien, damit beim Überschreiben nichts verloren geht. */
+export const OLD_VERSIONS_FOLDER = "Alte Fassungen";
+
+/** „bild.jpg“ → „bild 2026-12-24 06.30.jpg“ (deutsche Zeit) */
+const oldName = (file: string) => {
+  const ext = path.posix.extname(file);
+  const time = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }).format(new Date());
+  return `${file.slice(0, file.length - ext.length)} ${time.replace(":", ".")}${ext}`;
+};
+
 const RESERVED = [DATA_FOLDER, ARCHIVE_FOLDER].map((n) => n.toLowerCase());
 
 /** Hilfsdateien von Windows, macOS, Office und Unraid, die in der App nichts zu suchen haben. */
@@ -69,6 +79,7 @@ const searchKey = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "")
 /** Projektordner auf dem Server (auf Unraid eine normale Freigabe, auch als Netzlaufwerk nutzbar). */
 export class Storage {
   private moving: Promise<unknown> = Promise.resolve();
+  private placing: Promise<unknown> = Promise.resolve();
 
   constructor(readonly root: string) {}
 
@@ -126,10 +137,19 @@ export class Storage {
     // Ein Kunde, der zufällig „Daten“ oder „Archiv“ heißt, darf nicht in diesen festen Ordnern landen
     if (RESERVED.includes(top.toLowerCase())) top += " (Kunde)";
     const base = `${top}/${safeName(project)}`;
+    await mkdir(this.abs(path.posix.dirname(base)), { recursive: true });
     let rel = base;
-    for (let n = 2; await this.exists(rel); n++) rel = `${base} (${n})`;
+    // mkdir ohne „recursive“ schlägt bei belegtem Namen fehl: Zwei gleichnamige Projekte teilen sich nie einen Ordner
+    for (let n = 2; ; n++) {
+      try {
+        await mkdir(this.abs(rel));
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        rel = `${base} (${n})`;
+      }
+    }
     for (const f of subfolders) await mkdir(this.abs(`${rel}/${safeName(f)}`), { recursive: true });
-    await mkdir(this.abs(rel), { recursive: true });
     return rel;
   }
 
@@ -200,25 +220,55 @@ export class Storage {
   }
 
   /**
+   * Verschiebt `from` auf den Namen `wanted`; ist er belegt, wird " (2)" usw. angehängt. Der Name wird vorher fest
+   * belegt (`wx` schlägt fehl, wenn es ihn schon gibt), damit auch gleichzeitig über das Netzlaufwerk
+   * angelegte Dateien nie überschrieben werden.
+   */
+  private async place(from: string, wanted: string): Promise<string> {
+    const ext = path.posix.extname(wanted);
+    const stem = wanted.slice(0, wanted.length - ext.length);
+    for (let n = 1; ; n++) {
+      const target = n === 1 ? wanted : `${stem} (${n})${ext}`;
+      try {
+        await (await open(this.abs(target), "wx")).close();
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
+        throw e;
+      }
+      try {
+        await rename(this.abs(from), this.abs(target));
+        return target;
+      } catch (e) {
+        await rm(this.abs(target), { force: true });
+        throw e;
+      }
+    }
+  }
+
+  /** Hebt eine Datei, die gleich ersetzt wird, unter „Alte Fassungen“ auf. */
+  private async keepOld(projectFolder: string, rel: string) {
+    const target = path.posix.join(projectFolder, OLD_VERSIONS_FOLDER, path.posix.dirname(rel), oldName(path.posix.basename(rel)));
+    await mkdir(this.abs(path.posix.dirname(target)), { recursive: true });
+    return this.place(path.posix.join(projectFolder, rel), target);
+  }
+
+  /**
    * Speichert eine Datei; gibt es den Namen schon, wird " (2)" usw. angehängt.
-   * Mit `replace` wird eine vorhandene Datei gleichen Namens ersetzt (z. B. Foto mit Markierungen).
+   * Mit `replace` wird eine vorhandene Datei gleichen Namens ersetzt (z. B. Foto mit Markierungen);
+   * die bisherige Fassung bleibt unter „Alte Fassungen“ liegen und wird dort selbst nie ersetzt.
    */
   async save(projectFolder: string, filePath: string, data: Readable, maxBytes: number, replace = false): Promise<FileEntry> {
     const rel = await this.resolve(projectFolder, filePath);
     if (!rel) throw new StorageError("Dateiname fehlt");
     const dir = path.posix.dirname(rel) === "." ? "" : path.posix.dirname(rel);
-    const ext = path.posix.extname(rel);
-    const stem = path.posix.basename(rel, ext);
     await mkdir(this.abs(path.posix.join(projectFolder, dir)), { recursive: true });
-    let name = `${stem}${ext}`;
-    if (replace) {
-      const existing = await stat(this.abs(path.posix.join(projectFolder, dir, name))).catch(() => undefined);
-      if (existing?.isDirectory()) throw new StorageError("Dort liegt ein Ordner", 409);
-    } else {
-      for (let n = 2; await this.exists(path.posix.join(projectFolder, dir, name)); n++) name = `${stem} (${n})${ext}`;
-    }
-    const target = path.posix.join(projectFolder, dir, name);
-    const tmp = this.abs(path.posix.join(projectFolder, dir, `.upload-${randomBytes(6).toString("hex")}`));
+    const wanted = path.posix.join(projectFolder, rel);
+    const existing = () => stat(this.abs(wanted)).catch(() => undefined);
+    replace &&= rel.split("/")[0]!.toLowerCase() !== OLD_VERSIONS_FOLDER.toLowerCase();
+    if (replace && (await existing())?.isDirectory()) throw new StorageError("Dort liegt ein Ordner", 409);
+    const tmpRel = path.posix.join(projectFolder, dir, `.upload-${randomBytes(6).toString("hex")}`);
+    const tmp = this.abs(tmpRel);
+    let target: string;
     let size = 0;
     try {
       await pipeline(
@@ -232,12 +282,24 @@ export class Storage {
         },
         createWriteStream(tmp),
       );
-      await rename(tmp, this.abs(target));
+      // Nacheinander: Zwei gleichzeitige Ersetzungen sollen sich nicht gegenseitig die alte Fassung wegnehmen
+      const run = this.placing.then(async () => {
+        const old = replace && (await existing())?.isFile() ? await this.keepOld(projectFolder, rel) : undefined;
+        try {
+          return await this.place(tmpRel, wanted);
+        } catch (e) {
+          if (old) await rename(this.abs(old), this.abs(wanted)).catch(() => {});
+          throw e;
+        }
+      });
+      this.placing = run.catch(() => {});
+      target = await run;
     } catch (e) {
       await rm(tmp, { force: true });
       throw e;
     }
     const s = await stat(this.abs(target));
+    const name = path.posix.basename(target);
     return { name, path: path.posix.join(dir, name), isFolder: false, size: s.size, modifiedAt: s.mtime.toISOString() };
   }
 
@@ -296,11 +358,12 @@ export class Storage {
     return { files, complete: true };
   }
 
-  /** Alle Dateien unterhalb eines Ordners (für die Kunden-Seite). */
+  /** Alle Dateien unterhalb eines Ordners (für die Kunden-Seite), ohne die alten Fassungen ersetzter Dateien. */
   async listRecursive(projectFolder: string, sub: string): Promise<FileEntry[]> {
     const out: FileEntry[] = [];
     const walk = async (dir: string) => {
       for (const e of await this.list(projectFolder, dir)) {
+        if (e.path === OLD_VERSIONS_FOLDER) continue;
         if (e.isFolder) await walk(e.path);
         else out.push(e);
       }

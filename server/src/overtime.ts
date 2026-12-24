@@ -221,14 +221,16 @@ export function decide(db: Db, user: AppUser, id: string, b: Decision) {
 
 /** Das Büro bucht Freizeit direkt; sie zählt sofort. */
 export function bookTimeOff(db: Db, user: AppUser, b: { userId: string; date: string; minutes: number; note: string | null }) {
-  if (b.userId === user.id && user.role !== "admin") throw new OvertimeError(403, "Eigene Freizeit bitte beantragen.");
   return tx(db, async (c) => {
-    await lockAccount(c, b.userId);
-    await requireBalance(c, b.userId, b.minutes);
+    // Kennung aus der Datenbank vergleichen: Postgres nimmt sie auch in anderer Schreibweise an
+    const { userId } = await accountOf(c, b.userId);
+    if (userId === user.id && user.role !== "admin") throw new OvertimeError(403, "Eigene Freizeit bitte beantragen.");
+    await lockAccount(c, userId);
+    await requireBalance(c, userId, b.minutes);
     const r = await c.query(
       `INSERT INTO overtime (user_id, created_by, kind, work_date, minutes, note, status, decided_by, decided_at)
        VALUES ($1, $2, 'freizeit', $3, $4, $5, 'freigegeben', $2, now()) RETURNING id`,
-      [b.userId, user.id, b.date, b.minutes, b.note]);
+      [userId, user.id, b.date, b.minutes, b.note]);
     return findEntry(c, r.rows[0].id);
   });
 }
@@ -242,9 +244,9 @@ export async function deleteBooking(db: Db, user: AppUser, id: string) {
 }
 
 /** Überstunden, die ein Mitarbeiter beim Start der App schon hatte */
-export async function setStart(db: Db, user: AppUser, userId: string, minutes: number) {
+export async function setStart(db: Db, user: AppUser, account: string, minutes: number) {
+  const { userId } = await accountOf(db, account);
   if (userId === user.id && user.role !== "admin") throw new OvertimeError(403, "Den eigenen Anfangsstand muss jemand anderes eintragen.");
-  await accountOf(db, userId);
   await db.query(
     `INSERT INTO overtime (user_id, created_by, kind, work_date, minutes, status, decided_by, decided_at)
      VALUES ($1, $2, 'anfangsstand', $3, $4, 'freigegeben', $2, now())

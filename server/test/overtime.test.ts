@@ -87,6 +87,18 @@ describe.skipIf(!url)("Überstunden und Freizeit", () => {
     expect((await call("eva", "GET", "/overtime")).json().entries).toEqual([]);
   });
 
+  it("erkennt das eigene Konto auch in anderer Schreibweise der Kennung", async () => {
+    const forms = [ids.bea!, ids.bea!.toUpperCase(), `{${ids.bea}}`, ids.bea!.replaceAll("-", "")];
+    for (const id of forms) {
+      expect([id, (await call("bea", "PUT", `/overtime/accounts/${encodeURIComponent(id)}/start`, { minutes: 600 })).statusCode]).toEqual([id, 403]);
+    }
+    await call("chef", "PUT", `/overtime/accounts/${ids.bea}/start`, { minutes: 600 });
+    for (const id of forms.slice(0, 2)) {
+      expect((await call("bea", "POST", "/overtime/bookings", { userId: id, date: "2026-12-18", minutes: 60 })).statusCode).toBe(403);
+    }
+    expect(await balance("bea")).toBe(600);
+  });
+
   it("trennt die Rechte Übersicht, Freigabe und Buchen", async () => {
     const e = await add("max", { date: "2026-12-18", minutes: 60 });
     const book = { userId: ids.max, date: "2026-12-18", minutes: 10 };

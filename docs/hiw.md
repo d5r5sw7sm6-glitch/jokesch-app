@@ -21,7 +21,22 @@ Die App ändert in HIW nichts direkt; Termine kommen über den bestehenden Googl
 3. In `.env`: `HIW_SQL_HOST` (Adresse des HIW-Servers im LAN) und `HIW_SQL_USER`. Port 1433, Datenbank `rendite` sind Standard.
 4. Server neu bauen und starten. Im Log steht dann „HIW-Kundensuche eingerichtet“.
 
-Die Verbindung fordert Verschlüsselung an und vertraut dem selbst ausgestellten Zertifikat des Servers im LAN.
+### Zertifikat des HIW-Servers
+
+Die Verbindung ist immer verschlüsselt. Liegt neben der Passwortdatei `hiw_sql_cert.pem` (das Zertifikat ohne privaten
+Schlüssel), nimmt der App-Server nur genau dieses Zertifikat an. Im Log steht dann „Zertifikat wird geprüft“.
+Ohne die Datei vertraut er jedem Zertifikat.
+
+SQL Server stellt sich ohne festes Zertifikat bei jedem Start ein neues aus. Deshalb zuerst auf dem HIW-Server
+(nur mit Freigabe, der Datenbankdienst muss einmal neu starten):
+
+1. Selbst ausgestelltes Zertifikat mit langer Laufzeit im Speicher des Computers anlegen, dem Dienstkonto des
+   SQL Servers Leserecht auf den privaten Schlüssel geben.
+2. Fingerabdruck in der Registry der SQL-Instanz eintragen (`…\MSSQLServer\SuperSocketNetLib`, Wert `Certificate`,
+   kleingeschrieben). Den alten Wert vorher notieren; ihn zurückzusetzen und den Dienst neu zu starten, ist der Rückweg.
+3. Dienst neu starten, HIW und Kalender-Abgleich prüfen.
+4. Zertifikat als PEM nach `SECRETS_DIR/hiw_sql_cert.pem` kopieren, App-Server neu starten, Kundensuche prüfen.
+   Klappt sie nicht: Datei umbenennen und neu starten, dann gilt der alte Zustand.
 
 ## Termine und Kunden in HIW
 

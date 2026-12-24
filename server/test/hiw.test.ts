@@ -1,3 +1,9 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import net, { type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import tls from "node:tls";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import {
@@ -5,6 +11,8 @@ import {
   googleColorId,
   hiwColor,
   HiwCategoryCache,
+  HiwSqlCustomers,
+  hiwTls,
   HiwTierCache,
   TIERS_SQL,
   toTier,
@@ -20,6 +28,51 @@ import {
   type HiwCustomerProvider,
 } from "../src/hiw.js";
 import { hiwRoutes } from "../src/routes/hiw.js";
+
+describe("Verbindung zu HIW", () => {
+  /** Selbst ausgestelltes Zertifikat, wie es auf dem HIW-Server liegt */
+  const selfSigned = () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "hiw-cert-"));
+    const [key, cert] = [path.join(dir, "key.pem"), path.join(dir, "cert.pem")];
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=HIW-Test",
+      "-addext", "subjectAltName=DNS:HIW-Test", "-keyout", key, "-out", cert], { stdio: "ignore" });
+    return { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
+  };
+
+  it("nimmt mit hinterlegtem Zertifikat nur genau diesen Server an", async () => {
+    const [real, fake] = [selfSigned(), selfSigned()];
+    const o = hiwTls(real.cert);
+    expect(o).toMatchObject({ encrypt: true, trustServerCertificate: false, serverName: "HIW-Test" });
+    const connect = async (server: { key: string; cert: string }) => {
+      const s = tls.createServer(server, (c) => { c.on("error", () => {}); c.end(); }).on("tlsClientError", () => {});
+      await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+      try {
+        return await new Promise<string>((resolve) => {
+          // dieselben Angaben, mit denen tedious die Verschlüsselung aufbaut (message-io.js, startTls)
+          const c = tls.connect({
+            port: (s.address() as AddressInfo).port, host: "127.0.0.1", servername: o.serverName,
+            secureContext: tls.createSecureContext(o.cryptoCredentialsDetails), rejectUnauthorized: !o.trustServerCertificate,
+          }, () => { resolve("ok"); c.destroy(); });
+          c.on("error", (e: NodeJS.ErrnoException) => resolve(e.code ?? e.message));
+        });
+      } finally {
+        s.close();
+      }
+    };
+    expect(await connect(real)).toBe("ok");
+    expect(await connect(fake)).toMatch(/SELF_SIGNED|UNABLE|SIGNATURE/);
+    expect(() => new HiwSqlCustomers({ host: "x", port: 1, database: "x", user: "x", password: "x", certificate: "kaputt" })).toThrow();
+  });
+
+  it("übersteht, dass HIW die Verbindung abbricht", async () => {
+    const s = net.createServer((c) => { c.on("error", () => {}); c.once("data", () => c.destroy()); });
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    const hiw = new HiwSqlCustomers({ host: "127.0.0.1", port: (s.address() as AddressInfo).port, database: "x", user: "x", password: "x" });
+    await expect(hiw.categories()).rejects.toMatchObject({ status: 502 });
+    await new Promise((r) => setTimeout(r, 100)); // ein unbehandeltes Ereignis käme erst danach und ließe den Test scheitern
+    s.close();
+  });
+});
 
 describe("HIW-Farben", () => {
   it("liest Farben als Windows-Zahl (BGR) oder Text", () => {
