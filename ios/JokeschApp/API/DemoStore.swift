@@ -7,7 +7,7 @@ final class DemoStore {
 
     var me: AppUser { users.first { $0.id == Self.demoUser.id } ?? Self.demoUser }
     private static let demoUser = AppUser(id: "u-me", username: "demo", displayName: "Du (Demo)",
-                     email: "demo@jokesch.de", role: .admin, active: true,
+                     email: "demo@jokesch.de", role: .admin, active: true, canEditProMap: true,
                      hiwKategorie: 3, hiwKategorieName: "Service", hiwKategorieFarbe: "#FF8040")
 
     var users: [AppUser]
@@ -203,6 +203,62 @@ final class DemoStore {
         return photos[projectId, default: []]
     }
 
+    // MARK: Projektmappen (Demo)
+
+    /// Erfundene Mappen mit gezeichneten Seiten; der Text gehört zur Seite und wird von der Suche gefunden
+    private static let promapSamples: [(id: String, title: String, customer: String, address: String, nr: Int?, project: String?, pages: [String])] = [
+        ("m1", "Skizzen Heimkino", "Familie B", "Luegallee 80, 40545 Düsseldorf", 11502, nil,
+         ["Leinwand mittig", "Lautsprecher in der Decke", "Kabelweg zum Technikraum"]),
+        ("m2", "Aufmaß Wohnzimmer", "Penthouse S", "Belsenplatz 4, 40545 Düsseldorf", nil, "p4", ["Nische für den Fernseher", "Steckdosen"]),
+    ]
+
+    private(set) lazy var promapJournals: [ProMapJournal] = Self.promapSamples.map { s in
+        let pages = s.pages.enumerated().map { i, text -> ProMapPage in
+            let path = "\(s.id)/seiten/\(i + 1)/vorschau.png"
+            let size = CGSize(width: 1190, height: 1684)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let data = UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                (text as NSString).draw(at: CGPoint(x: 90, y: 90),
+                                        withAttributes: [.font: UIFont.italicSystemFont(ofSize: 64), .foregroundColor: UIColor.darkGray])
+                UIColor.systemBlue.setStroke()
+                let sketch = UIBezierPath(rect: CGRect(x: 150, y: 420, width: 890, height: 520))
+                sketch.append(UIBezierPath(ovalIn: CGRect(x: 420 + CGFloat(i) * 60, y: 1080, width: 340, height: 340)))
+                sketch.lineWidth = 10
+                sketch.stroke()
+            }
+            fileData[key(promapAreaId, path)] = data
+            return ProMapPage(number: i + 1, path: path, size: data.count, modifiedAt: "2026-12-24T09:00:00Z", hit: false)
+        }
+        return ProMapJournal(id: s.id, title: s.title, customerName: s.customer, address: s.address, hiwCustomerNo: s.nr,
+                             projectId: s.project, pages: pages)
+    }
+
+    func searchPromap(_ query: String) -> ProMapSearchResult {
+        func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: JKDate.de) }
+        let words = fold(query).split(separator: " ").map(String.init)
+        let hits = promapJournals.compactMap { j -> ProMapJournal? in
+            let meta = fold([j.title, j.customerName, j.address, j.hiwCustomerNo.map(String.init) ?? ""].joined(separator: "\n"))
+            let texts = (Self.promapSamples.first { $0.id == j.id }?.pages ?? []).map(fold)
+            guard words.allSatisfy({ w in meta.contains(w) || texts.contains { $0.contains(w) } }) else { return nil }
+            let onPage = words.filter { !meta.contains($0) }
+            let pages = zip(j.pages, texts).map { p, text in
+                ProMapPage(number: p.number, path: p.path, size: p.size, modifiedAt: p.modifiedAt, hit: onPage.contains { text.contains($0) })
+            }
+            return ProMapJournal(id: j.id, title: j.title, customerName: j.customerName, address: j.address,
+                                 hiwCustomerNo: j.hiwCustomerNo, projectId: j.projectId, pages: pages)
+        }
+        return ProMapSearchResult(journals: hits, complete: true)
+    }
+
+    func hidePromap(_ id: String) { promapJournals.removeAll { $0.id == id } }
+
+    func assignPromap(_ id: String, to projectId: String?) {
+        if let i = promapJournals.firstIndex(where: { $0.id == id }) { promapJournals[i].projectId = projectId }
+    }
+
     func searchFiles(_ projectId: String, _ query: String) -> FileSearchResult {
         _ = files(projectId, "") // legt beim ersten Mal die Beispieldateien an
         func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: JKDate.de) }
@@ -358,6 +414,7 @@ final class DemoStore {
     func setArchived(_ archived: Bool, project id: String) -> Project {
         let i = projects.firstIndex { $0.id == id }!
         projects[i].archived = archived
+        if archived { promapJournals.removeAll { $0.projectId == id } }
         return projects[i]
     }
 

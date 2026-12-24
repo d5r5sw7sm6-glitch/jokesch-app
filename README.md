@@ -78,6 +78,8 @@ Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich
 | DELETE | `/projects/:id/files?path=…` | Admin, Projektleiter |
 | GET, PUT, DELETE, POST | `/daten/files`, `/daten/files/content`, `/daten/folders` (wie bei Projekten, Bereich „Daten“) | alle angemeldeten; Löschen nur Admin, Projektleiter |
 | GET | `/promap/me`, `/promap/journals`, `/promap/changes?since=…`, `/promap/files/content?path=…` | alle angemeldeten, siehe [docs/promap.md](docs/promap.md) |
+| GET | `/promap/visible`, `/promap/shown`, `/promap/search?q=…` | Mappen in der Jokesch-App; zugeordnete nur für Mitglieder des Projekts |
+| PUT | `/promap/journals/:id/visibility` | Häkchen und Projekt, nur mit dem Recht `canEditProMap` |
 | PUT, DELETE | `/promap/files?path=…`; DELETE auch `/promap/journals/:id` | nur mit dem Recht `canEditProMap`, auch bei Admins |
 | GET / POST | `/projects/:id/shares` (`folder`, `password`, `expiresInDays`) | Admin, Projektleiter |
 | DELETE | `/projects/:id/shares/:shareId` | Admin, Projektleiter |

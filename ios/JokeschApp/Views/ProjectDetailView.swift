@@ -5,6 +5,9 @@ struct ProjectDetailView: View {
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth
     @State var project: Project
+    /// Zugeordnete Mappen aus ProMap
+    var journals: [ProMapJournal] = []
+    var onJournalChange: (ProMapJournal.ID, ProMapJournal?) -> Void = { _, _ in }
     /// Archiviert oder wiederhergestellt: die Übersicht zieht nach
     var onArchiveChange: (Project) -> Void = { _ in }
     @State private var users: [AppUser] = []
@@ -131,6 +134,15 @@ struct ProjectDetailView: View {
             }
             .listRowBackground(Color.jkSurface)
 
+            if !journals.isEmpty {
+                Section("Projektmappen") {
+                    ForEach(journals) { j in
+                        NavigationLink { journalView(j) } label: { ProMapRow(journal: j) }
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+            }
+
             Section {
                 if !project.archived {
                     PhotosPicker(selection: $pickerItems, maxSelectionCount: 20, matching: .images) {
@@ -236,6 +248,10 @@ struct ProjectDetailView: View {
 }
 
 extension ProjectDetailView {
+    fileprivate func journalView(_ journal: ProMapJournal) -> some View {
+        ProMapJournalView(journal: journal, projectName: project.name, inProject: true) { onJournalChange(journal.id, $0) }
+    }
+
     fileprivate func setArchived(_ archived: Bool) async {
         archiving = true
         defer { archiving = false }
@@ -397,10 +413,11 @@ extension ProjectDetailView {
             }
             if width >= JKMac.pt(700) {
                 HStack(alignment: .top, spacing: JKMac.pt(24)) {
-                    VStack(alignment: .leading, spacing: JKMac.pt(22)) { macPhotos; macDocuments }.frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: JKMac.pt(22)) { macJournals; macPhotos; macDocuments }.frame(maxWidth: .infinity)
                     macAside.frame(width: JKMac.pt(280))
                 }
             } else {
+                macJournals
                 macPhotos
                 macDocuments
                 macAside
@@ -442,6 +459,29 @@ extension ProjectDetailView {
             }
         }
         .buttonStyle(MacButtonStyle())
+    }
+
+    @ViewBuilder
+    private var macJournals: some View {
+        if !journals.isEmpty {
+            VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+                MacSectionTitle("Projektmappen")
+                VStack(spacing: 0) {
+                    ForEach(journals) { j in
+                        NavigationLink { journalView(j) } label: {
+                            ProMapRow(journal: j)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, JKMac.pt(16))
+                                .padding(.vertical, JKMac.pt(8))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if j.id != journals.last?.id { Rectangle().fill(Color.jkLine).frame(height: 1) }
+                    }
+                }
+                .macCard()
+            }
+        }
     }
 
     private var macPhotos: some View {

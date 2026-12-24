@@ -168,6 +168,30 @@ final class APIClient {
         if let demo { return demo.setArchived(archived, project: id) }
         return try await send("POST", "projects/\(id)/\(archived ? "archive" : "restore")")
     }
+
+    // MARK: Projektmappen aus ProMap (nur ansehen)
+
+    /// Mappen mit Häkchen „In der Jokesch-App zeigen“: ohne Projekt oder in einem, das man sehen darf
+    func promapJournals() async throws -> [ProMapJournal] {
+        if let demo { return demo.promapJournals }
+        return try await send("GET", "promap/shown")
+    }
+    /// Sucht in denselben Mappen: Titel, Kunde, Adresse, HIW-Nummer und Text auf den Seiten
+    func searchPromap(_ query: String) async throws -> ProMapSearchResult {
+        if let demo { return demo.searchPromap(query) }
+        return try await send("GET", "promap/search", query: ["q": query])
+    }
+    /// Häkchen ausschalten; die Mappe selbst bleibt in ProMap unverändert
+    func hidePromap(_ id: String) async throws {
+        if let demo { demo.hidePromap(id); return }
+        let _: OK = try await send("PUT", "promap/journals/\(id)/visibility", ProMapVisibility(visible: false, projectId: nil))
+    }
+    /// Mappe einem Projekt zuordnen; `nil` macht sie wieder zum eigenen Eintrag
+    func assignPromap(_ id: String, to projectId: String?) async throws {
+        if let demo { demo.assignPromap(id, to: projectId); return }
+        let _: OK = try await send("PUT", "promap/journals/\(id)/visibility", ProMapVisibility(visible: true, projectId: projectId))
+    }
+
     func createProject(_ p: NewProject) async throws -> Project {
         if let demo { return demo.createProject(p) }
         return try await send("POST", "projects", p)
@@ -425,7 +449,13 @@ final class APIClient {
     // MARK: Fotos und Dateien im Projektordner und im Bereich „Daten“
 
     /// Pfad auf dem Server: ein Projekt oder der Bereich „Daten“ (`datenAreaId`)
-    nonisolated static func area(_ id: String) -> String { id == datenAreaId ? "daten" : "projects/\(id)" }
+    nonisolated static func area(_ id: String) -> String {
+        switch id {
+        case datenAreaId: "daten"
+        case promapAreaId: "promap"
+        default: "projects/\(id)"
+        }
+    }
 
     /// Die neuesten Fotos aus dem Ordner "Fotos" (max. 60).
     func photos(in projectId: String) async throws -> [ProjectPhoto] {
@@ -557,6 +587,7 @@ final class APIClient {
         if let lastPrefetch, Date().timeIntervalSince(lastPrefetch) < 600 { return }
         lastPrefetch = Date()
         _ = try? await projects()
+        _ = try? await promapJournals()
         _ = try? await customers()
         _ = try? await chats()
         _ = try? await files(in: datenAreaId, path: "")

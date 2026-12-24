@@ -593,6 +593,62 @@ final class DemoUITests: XCTestCase {
         shot("archiv-05-wiederhergestellt")
     }
 
+    // MARK: Projektmappen aus ProMap
+
+    func testProjektmappen() {
+        launch()
+        openTab("Content")
+        expect("Skizzen Heimkino", "Mappe ohne Projekt als eigener Eintrag")
+        XCTAssertFalse(element("Aufmaß Wohnzimmer").exists, "zugeordnete Mappe steht in der Projektliste")
+        shot("promap-01-liste")
+
+        // Text auf einer Seite; die Mappe steht in einem Projekt
+        searchProjects("Nische")
+        expect("Aufmaß Wohnzimmer")
+        expect("Gefunden auf Seite 1")
+        expect("Einbaulautsprecher Wohnbereich")
+        shot("promap-02-suche")
+        element("Aufmaß Wohnzimmer").tap()
+        XCTAssertTrue(app.buttons["Seite 1, Suchtext gefunden"].waitForExistence(timeout: 10))
+        shot("promap-03-treffer")
+        app.terminate()
+
+        // Einem Projekt mit anderem Namen zuordnen
+        launch()
+        openTab("Content")
+        element("Skizzen Heimkino").tap()
+        expect("nur zum Ansehen")
+        app.buttons["Seite 2"].tap()
+        expect("2 von 3")
+        shot("promap-04-seite")
+        app.buttons["Nächste Seite"].tap()
+        expect("3 von 3")
+        XCTAssertFalse(app.buttons["Nächste Seite"].isEnabled)
+        app.buttons["Schließen"].tap()
+        app.buttons["Projekt zuordnen"].tap()
+        expect("Kein Projekt")
+        shot("promap-05-zuordnen")
+        element("Heimkino Untergeschoss").tap()
+        XCTAssertTrue(app.buttons["Projekt Heimkino Untergeschoss, Zuordnung ändern"].waitForExistence(timeout: 10))
+        shot("promap-06-zugeordnet")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect("Digital Signage Wartezimmer")
+        expectGone("Skizzen Heimkino", "nach dem Zuordnen in der Projektliste")
+
+        // Im Projekt ansehen und abschließen
+        element("Heimkino Untergeschoss").tap()
+        expect("Projekt-Chat")
+        expect("Skizzen Heimkino", "im Projekt")
+        shot("promap-07-projekt")
+        element("Skizzen Heimkino").tap()
+        tapScrolling("Projektmappe abschließen")
+        XCTAssertTrue(app.alerts["Projektmappe abschließen?"].waitForExistence(timeout: 10))
+        app.alerts.buttons["Abschließen"].tap()
+        expect("Projekt-Chat", "nach dem Abschließen wieder im Projekt")
+        expectGone("Skizzen Heimkino", "nach dem Abschließen")
+        shot("promap-08-abgeschlossen")
+    }
+
     // MARK: Untere Leiste
 
     /// Ab iOS 26 steht „Mehr“ rechts in einer eigenen Blase, abgesetzt von den übrigen Reitern

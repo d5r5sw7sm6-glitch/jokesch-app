@@ -33,6 +33,8 @@ struct AppUser: Codable, Identifiable, Hashable {
     var canApproveOvertime: Bool?
     var canBookTimeOff: Bool?
     var notifyOvertime: Bool?
+    /// Mappen in ProMap ändern; gilt auch für Admins nur, wenn es gesetzt ist
+    var canEditProMap: Bool?
     /// Farbe im HIW-Kalender: Unterkategorie, die neue Termine dieses Benutzers automatisch bekommen
     var hiwKategorie: Int?
     var hiwKategorieName: String?
@@ -48,6 +50,7 @@ struct AppUser: Codable, Identifiable, Hashable {
     /// Mit einem neuen Passwort könnte man sich als `other` anmelden. Hat das Konto Rechte für Überstunden
     /// oder Rechte, die man selbst nicht hat, setzt es deshalb nur ein Admin (der Server prüft das ebenso).
     func mayResetPassword(of other: AppUser) -> Bool {
+        if other.canEditProMap == true && canEditProMap != true { return false }
         if role == .admin { return true }
         let overtime = [other.canViewOvertime, other.canApproveOvertime, other.canBookTimeOff]
         let functions = [(other.canSeeAllProjects, canSeeAllProjects), (other.canManageProjects, canManageProjects),
@@ -285,6 +288,9 @@ struct LoginResult: Decodable {
 /// Steht bei den Datei-Funktionen an der Stelle der Projekt-ID.
 let datenAreaId = "daten"
 
+/// Projektmappen aus der iPad-App ProMap, ebenfalls an der Stelle der Projekt-ID (nur zum Laden von Seiten)
+let promapAreaId = "promap"
+
 struct ProjectFile: Codable, Identifiable, Hashable {
     let name: String
     let path: String
@@ -316,6 +322,58 @@ struct ProjectFile: Codable, Identifiable, Hashable {
         default: return "doc"
         }
     }
+}
+
+/// Projektmappe aus der iPad-App ProMap, in der Jokesch-App nur zum Ansehen
+struct ProMapJournal: Codable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let customerName: String
+    let address: String
+    var hiwCustomerNo: Int?
+    /// Zugeordnetes Projekt der Jokesch-App; ohne eines steht die Mappe als eigener Eintrag in der Projektliste
+    var projectId: String?
+    let pages: [ProMapPage]
+
+    /// Kennung in der Projektliste, damit sie sich nicht mit einem Projekt verwechseln lässt
+    var listId: String { "promap:" + id }
+    var pagesText: String { pages.count == 1 ? "1 Seite" : "\(pages.count) Seiten" }
+    /// „Gefunden auf Seite 2, 5“, wenn der Suchtext auf den Seiten steht
+    var hitText: String? {
+        let hits = pages.filter(\.hit).map { String($0.number) }
+        guard !hits.isEmpty else { return nil }
+        return "Gefunden auf Seite " + hits.prefix(5).joined(separator: ", ") + (hits.count > 5 ? " …" : "")
+    }
+}
+
+struct ProMapPage: Codable, Identifiable, Hashable {
+    let number: Int
+    /// Vorschaubild auf dem Server
+    let path: String
+    let size: Int
+    let modifiedAt: String
+    /// Der Suchtext steht auf dieser Seite
+    let hit: Bool
+    var id: String { path }
+    var file: ProjectFile { ProjectFile(name: "Seite \(number).png", path: path, isFolder: false, size: size, modifiedAt: modifiedAt) }
+}
+
+/// Häkchen und Zuordnung setzen; „kein Projekt“ muss als `null` ankommen, sonst ließe der Server die Zuordnung stehen
+struct ProMapVisibility: Encodable {
+    let visible: Bool
+    let projectId: String?
+
+    private enum Key: CodingKey { case visible, projectId }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encode(visible, forKey: .visible)
+        try c.encode(projectId, forKey: .projectId)
+    }
+}
+
+struct ProMapSearchResult: Decodable {
+    let journals: [ProMapJournal]
+    let complete: Bool
 }
 
 /// Treffer der Suche nach Ordner- und Dateinamen; `complete` ist falsch, wenn es zu viele gibt

@@ -41,7 +41,7 @@ async function insertContacts(c: { query: Db["query"] }, projectId: string, cont
  * Archivierte Projekte tragen den Status „abgeschlossen“, ihr Ordner liegt dann unter „Archiv“.
  * Sie lassen sich ansehen, aber nicht mehr ändern.
  */
-const ARCHIVED = "abgeschlossen";
+export const ARCHIVED = "abgeschlossen";
 
 interface ProjectRow {
   id: string;
@@ -224,6 +224,8 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
           moved = { from: now.folder!, to: folder };
         }
         await c.query("UPDATE projects SET status = $2, folder = $3 WHERE id = $1", [p.id, archive ? ARCHIVED : "aktiv", folder]);
+        // Zugeordnete Mappen aus ProMap sind damit auch abgeschlossen: Häkchen „In der Jokesch-App zeigen“ aus
+        if (archive) await c.query("DELETE FROM promap_shown WHERE project_id = $1", [p.id]);
       });
     } catch (e) {
       if (moved) await storage.moveProjectFolder(moved.to, moved.from).catch((err) => req.log.error(err));

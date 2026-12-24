@@ -34,6 +34,28 @@ auf. Code: `server/src/promap.ts` (Ablage), `server/src/routes/promap.ts` (Route
   5 Sekunden zurück, deshalb können Dateien doppelt vorkommen; `sha256` zeigt, ob etwas zu tun ist. Ohne `since` kommen
   alle vorhandenen Dateien, ohne gelöschte. Das `+` einer Zeitzone in der Adresse als `%2B` schreiben.
 
+## In der Jokesch-App
+
+| Methode | Pfad | Antwort |
+| --- | --- | --- |
+| GET | `/promap/visible` | IDs aller Mappen mit Häkchen, für die Übersicht in ProMap |
+| PUT | `/promap/journals/:id/visibility` | `{ id, visible, projectId }`, nur mit `canEditProMap` |
+| GET | `/promap/shown` | Mappen für die Jokesch-App: `[{ id, title, customerName, address, hiwCustomerNo, projectId, pages }]` |
+| GET | `/promap/search?q=…` | `{ journals, complete }`, ab 2 Zeichen, höchstens 100 Mappen (sonst `complete: false`) |
+
+- **Häkchen „In der Jokesch-App zeigen“:** `PUT` mit `{ "visible": true }` oder `false`. Ohne `projectId` bleibt eine
+  vorhandene Zuordnung stehen, ProMap muss sie also nicht kennen.
+- **Zuordnung:** `{ "visible": true, "projectId": "<Projekt>" }` stellt die Mappe in ein Projekt der Jokesch-App,
+  `"projectId": null` löst sie davon. Gewählt wird das Projekt in der Jokesch-App, weil Name und Kunde in ProMap abweichen
+  können. Archivierte und unbekannte Projekte: 404.
+- **Wer sieht was:** Zugeordnete Mappen zeigen `shown` und `search` nur, wer das Projekt sieht, alle anderen Mappen mit
+  Häkchen allen. In ProMap archivierte Mappen fehlen. Das steuert die Anzeige in der Jokesch-App; in ProMap selbst sehen
+  weiter alle Mitarbeiter alle Mappen.
+- **Abschließen:** Wird das Projekt archiviert oder die Mappe in der Jokesch-App abgeschlossen, geht das Häkchen aus. Die
+  Mappe selbst bleibt unverändert. Nach dem Wiederherstellen des Projekts muss man es neu setzen.
+- **Suche:** Jedes Wort muss in Titel, Kunde, Adresse, HIW-Kundennummer oder `erkannt.txt` stehen. Der Suchtext liegt in
+  `promap_files.search`; für ältere Dateien trägt ihn der Server beim Start nach. `pages[].hit` nennt die Fundstellen.
+
 ## Ablage
 
 Ordner `ProMap` auf oberster Ebene der Freigabe. Die Tabelle `promap_files` führt Größe, Prüfsumme und Zeitpunkt.
