@@ -8,9 +8,25 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # iPhone und iPad gleichzeitig, nacheinander reicht die Zeit nicht
   demo-test:
     runs-on: macos-26
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - geraet: iPhone 17
+            suche: "iPhone 17 ("
+            tests: ""
+          # Projekte/Daten und die Mac-Ansicht brauchen die Breite des iPads
+          - geraet: iPad
+            suche: "iPad Air"
+            tests: >-
+              -only-testing:JokeschUITests/DemoUITests/testDaten
+              -only-testing:JokeschUITests/DemoUITests/testNeuigkeiten
+              -only-testing:JokeschUITests/DemoUITests/testDatenSuche
+              -only-testing:JokeschUITests/DemoUITests/testMacAnsicht
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       TZ: Europe/Berlin
@@ -24,36 +40,21 @@ jobs:
       # Simulator zuerst starten, sonst kennt xcodebuild ihn auf einem frischen Rechner noch nicht
       - run: |
           xcrun simctl list runtimes
-          xcrun simctl list devices available | grep "iPhone 17 ("
-          ID=$(xcrun simctl list devices available | grep -m1 "iPhone 17 (" | grep -oE "[0-9A-F-]{36}")
+          ID=$(xcrun simctl list devices available | grep -m1 "${{ matrix.suche }}" | grep -oE "[0-9A-F-]{36}")
           xcrun simctl bootstatus "$ID" -b
           echo "SIMULATOR=$ID" >> "$GITHUB_ENV"
       # nur Simulator, daher nur lokale Signatur (die Teilen-Erweiterung braucht den gemeinsamen Schlüsselbund); Demo-Modus, kein Server und keine echten Daten
       - run: |
           set -o pipefail
           xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
-            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" ${{ matrix.tests }} \
             -resultBundlePath "$RUNNER_TEMP/demo.xcresult" CODE_SIGN_IDENTITY=- \
-            | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
-      # Projekte/Daten auch zweispaltig auf dem iPad prüfen
-      - run: |
-          set -o pipefail
-          IPAD=$(xcrun simctl list devices available | grep -m1 "iPad Air" | grep -oE "[0-9A-F-]{36}")
-          xcrun simctl bootstatus "$IPAD" -b
-          xcodebuild test -project JokeschApp.xcodeproj -scheme JokeschApp \
-            -destination "platform=iOS Simulator,id=$IPAD" -only-testing:JokeschUITests/DemoUITests/testDaten \
-            -only-testing:JokeschUITests/DemoUITests/testNeuigkeiten \
-            -only-testing:JokeschUITests/DemoUITests/testDatenSuche \
-            -only-testing:JokeschUITests/DemoUITests/testMacAnsicht \
-            -resultBundlePath "$RUNNER_TEMP/ipad.xcresult" CODE_SIGN_IDENTITY=- \
-            | grep -E "error:|warning:|Test Case|Executed|BUILD|TEST "
+            | grep --line-buffered -E "error:|warning:|Test Case|Executed|BUILD|TEST "
       - if: always()
-        run: |
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/demo.xcresult" --output-path "$RUNNER_TEMP/bilder"
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ipad.xcresult" --output-path "$RUNNER_TEMP/bilder/ipad" || true
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/demo.xcresult" --output-path "$RUNNER_TEMP/bilder"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bilder
+          name: bilder-${{ matrix.geraet }}
           path: ${{ runner.temp }}/bilder
           retention-days: 7
