@@ -42,14 +42,19 @@ struct TeamView: View {
                         if !locked(u) {
                             Menu {
                                 Button { colorFor = u } label: { Label("Farbe im HIW-Kalender", systemImage: "paintpalette") }
-                                Button { rightsFor = u } label: {
-                                    if u.role == .werkstattleiter {
-                                        Label("Funktionen freischalten", systemImage: "switch.2")
-                                    } else {
-                                        Label("Rechte für Überstunden", systemImage: "clock.badge.checkmark")
+                                // Rechte für Überstunden und Funktionen vergibt nur ein Admin
+                                if auth.user?.role == .admin {
+                                    Button { rightsFor = u } label: {
+                                        if u.role == .werkstattleiter {
+                                            Label("Funktionen freischalten", systemImage: "switch.2")
+                                        } else {
+                                            Label("Rechte für Überstunden", systemImage: "clock.badge.checkmark")
+                                        }
                                     }
                                 }
-                                Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
+                                if auth.user?.mayResetPassword(of: u) == true {
+                                    Button { resetFor = u } label: { Label("Passwort neu setzen", systemImage: "key") }
+                                }
                             } label: {
                                 Image(systemName: "ellipsis.circle").foregroundStyle(Color.jkMuted)
                                     .frame(width: 44, height: 44)

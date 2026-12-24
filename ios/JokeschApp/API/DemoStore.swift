@@ -55,10 +55,10 @@ final class DemoStore {
         ]
         projects[5].archived = true
         projects[1].contacts = [
-            ProjectContact(role: .architekt, name: "Anna Lomann", company: "lomann interior designs", phone: "0211 555 10 20"),
+            ProjectContact(role: .architekt, name: "Clara Muster", company: "Muster Interior", phone: "0211 555 10 20"),
             ProjectContact(role: .elektriker, name: "Jens Schmitz", company: "Elektro Schmitz", phone: "0211 555 30 40"),
         ]
-        projects[0].contacts = [ProjectContact(role: .bauleitung, name: "Peter Hoff", company: "RIVV Immobilien")]
+        projects[0].contacts = [ProjectContact(role: .bauleitung, name: "Peter Hoff", company: "Beispiel Immobilien")]
 
         chats = [ChatThread(id: "chat-global", title: "Firmen-Chat", projectId: nil)]
             + projects.map { ChatThread(id: "chat-\($0.id)", title: "\($0.customerName) – \($0.name)", projectId: $0.id) }

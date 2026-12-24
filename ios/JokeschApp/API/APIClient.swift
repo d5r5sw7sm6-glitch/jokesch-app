@@ -32,7 +32,7 @@ final class APIClient {
     /// Server gerade nicht erreichbar: die App zeigt den zuletzt gespeicherten Stand.
     private(set) var isOffline = false
     /// Letzte erfolgreiche Verbindung zum Server (für den Hinweis „Stand von …“)
-    private(set) var lastOnline = UserDefaults.standard.object(forKey: "offline.letzteVerbindung") as? Date
+    private(set) var lastOnline = UserDefaults.standard.object(forKey: DeviceData.lastOnlineKey) as? Date
     @ObservationIgnored private let cache = OfflineCache.shared
     @ObservationIgnored private var offlineDetectedAt: Date?
     @ObservationIgnored private var lastPrefetch: Date?
@@ -42,6 +42,19 @@ final class APIClient {
     private var demo: DemoStore? { auth.isDemo ? DemoStore.shared : nil }
     /// Demo-Modus ohne Server (Texte in der Oberfläche passen sich an)
     var isDemo: Bool { auth.isDemo }
+    var sessionId: Int { auth.sessionId }
+
+    /// Nach dem Abmelden: auch im Arbeitsspeicher nichts vom bisherigen Benutzer behalten
+    func forget() {
+        unreadTotal = 0
+        news = NewsList()
+        overtimePending = OvertimePending()
+        attachmentCache = [:]
+        lastPrefetch = nil
+        offlineDetectedAt = nil
+        isOffline = false
+        lastOnline = nil
+    }
 
     func me() async throws -> AppUser {
         if let demo { return demo.me }
@@ -121,7 +134,7 @@ final class APIClient {
         var fields = ["username": username, "password": password]
         if !code.isEmpty { fields["code"] = code }
         req.httpBody = try JSONEncoder().encode(fields)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await AppConfig.session.data(for: req)
         if (response as? HTTPURLResponse)?.statusCode != 200,
            let missing = try? JSONDecoder().decode(CodeRequiredBody.self, from: data) {
             throw APIError.codeRequired(missing.codeRequired, missing.error)
@@ -134,7 +147,7 @@ final class APIClient {
         var req = URLRequest(url: AppConfig.serverURL.appending(path: "api/auth/logout"))
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        _ = try? await URLSession.shared.data(for: req)
+        _ = try? await AppConfig.session.data(for: req)
     }
 
     func customers() async throws -> [Customer] {
@@ -236,8 +249,9 @@ final class APIClient {
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(6))
                 demo.simulateReply(in: chatId)
-                self?.unreadTotal = demo.unreadTotal
-                self?.news = demo.news
+                guard let self, self.isDemo else { return }
+                self.unreadTotal = demo.unreadTotal
+                self.news = demo.news
             }
             return sent
         }
@@ -480,9 +494,11 @@ final class APIClient {
 
     /// Große Dateien (meist Videos) direkt auf die Platte laden statt in den Arbeitsspeicher; ohne Offline-Kopie
     func downloadFile(in projectId: String, path: String, to target: URL) async throws {
+        let session = auth.sessionId
         let req = try await request("GET", "\(Self.area(projectId))/files/content", query: ["path": path])
         do {
-            let (tmp, response) = try await URLSession.shared.download(for: req)
+            let (tmp, response) = try await AppConfig.session.download(for: req)
+            guard session == auth.sessionId else { throw APIError.notSignedIn }
             let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             if (response as? HTTPURLResponse)?.statusCode == 401 { auth.signOut() }
             try Self.check(ok ? Data() : (try? Data(contentsOf: tmp)) ?? Data(), response)
@@ -554,7 +570,7 @@ final class APIClient {
         if isOffline { isOffline = false }
         let now = Date()
         lastOnline = now
-        UserDefaults.standard.set(now, forKey: "offline.letzteVerbindung")
+        UserDefaults.standard.set(now, forKey: DeviceData.lastOnlineKey)
     }
 
     private func wentOffline() {
@@ -614,6 +630,7 @@ final class APIClient {
     private func raw(_ method: String, _ path: String, query: [String: String] = [:],
                      json: Data? = nil, body: Data? = nil) async throws -> Data {
         let isRead = method == "GET"
+        let session = auth.sessionId
         // Gerade erst festgestellt, dass der Server fehlt: gespeicherten Stand sofort zeigen statt erneut zu warten
         if isRead, let offlineDetectedAt, Date().timeIntervalSince(offlineDetectedAt) < 30,
            let cached = await cachedRead(path, query) {
@@ -629,13 +646,16 @@ final class APIClient {
         }
         if isRead { req.timeoutInterval = 20 }
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await AppConfig.session.data(for: req)
+            // Inzwischen abgemeldet: die Antwort weder zeigen noch speichern
+            guard session == auth.sessionId else { throw APIError.notSignedIn }
             if (response as? HTTPURLResponse)?.statusCode == 401 { auth.signOut() }
             try Self.check(data, response)
             wentOnline()
             if isRead { await storeRead(data, path, query) }
             return data
         } catch {
+            guard session == auth.sessionId else { throw APIError.notSignedIn }
             guard Self.isConnectionProblem(error) else {
                 if error is APIError { wentOnline() }
                 throw error

@@ -249,7 +249,7 @@ struct CustomerAvatar: View {
     }
 }
 
-/// Zuletzt angesehene Kunden, nur auf diesem iPhone
+/// Zuletzt angesehene Kunden, nur auf diesem iPhone und nur bis zum Abmelden
 enum RecentCustomers {
     private static let key = "kunden.zuletzt"
 
@@ -257,6 +257,8 @@ enum RecentCustomers {
         guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
         return (try? JSONDecoder().decode([HiwCustomer].self, from: data)) ?? []
     }
+
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 
     static func add(_ c: HiwCustomer) {
         save([c] + load().filter { $0.kundnr != c.kundnr })
