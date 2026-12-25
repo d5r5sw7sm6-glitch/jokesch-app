@@ -762,7 +762,7 @@ final class DemoUITests: XCTestCase {
 
     private func hideKeyboard() {
         let key = app.keyboards.buttons["Tastatur ausblenden"].firstMatch
-        if key.exists { key.tap() }
+        if key.waitForExistence(timeout: 3) { key.tap() }
     }
 
     private func draw(on area: XCUIElement) {
