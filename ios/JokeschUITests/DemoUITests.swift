@@ -860,6 +860,102 @@ final class DemoUITests: XCTestCase {
         button.tap()
     }
 
+    // MARK: Urlaub
+
+    /// Anträge entscheiden, Konto, Kalender, Regeln, eigener Antrag und Überstunden als Freizeit
+    func testUrlaub() {
+        launch()
+        openTab("Mehr")
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "„Urlaub“ fehlt unter „Mehr“")
+        shot("urlaub-01-mehr")
+        entry.tap()
+
+        // Tim ist an dem Tag eingeplant und möchte Überstunden abbauen
+        expect("Tim Becker")
+        expect("Sara Yilmaz")
+        shot("urlaub-02-antraege")
+        element("Tim Becker").tap()
+        expect("Eingeplant: [Tim Becker] Screens montieren")
+        expect("Überstunden, 16 Std. 30 Min.")
+        shot("urlaub-03-antrag-tim")
+        app.buttons["Genehmigen"].tap()
+        expectHidden("Eingeplant")
+
+        // Ablehnen geht nur mit Grund
+        element("Sara Yilmaz").tap()
+        XCTAssertTrue(app.buttons["Ablehnen"].waitForExistence(timeout: 10))
+        app.buttons["Ablehnen"].tap()
+        XCTAssertFalse(app.buttons["Ablehnung senden"].isEnabled, "Ablehnen ohne Grund möglich")
+        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Grund, den der Mitarbeiter sieht'")).firstMatch
+        reason.tap()
+        reason.typeText("Messe in dieser Woche")
+        shot("urlaub-04-ablehnen")
+        app.buttons["Ablehnung senden"].tap()
+        expect("Alles erledigt")
+        expect("Grund: Messe in dieser Woche")
+        shot("urlaub-05-entschieden")
+
+        app.buttons["Konten"].tap()
+        expect("Lena Wagner")
+        shot("urlaub-06-konten")
+        element("Lena Wagner").tap()
+        expect("Stammdaten")
+        shot("urlaub-07-konto")
+        app.swipeUp()
+        shot("urlaub-08-stammdaten")
+        app.buttons["Schließen"].tap()
+
+        app.buttons["Kalender"].firstMatch.tap()
+        app.segmentedControls.buttons["Kalender"].tap()
+        expect("Nicht da")
+        app.buttons["Nächster Monat"].tap()
+        expect("Lena Wagner")
+        shot("urlaub-09-kalender")
+
+        app.buttons["Regeln"].tap()
+        expect("Betriebsferien und Sperrzeiten")
+        expect("Weihnachten")
+        shot("urlaub-10-regeln")
+        app.buttons["Fertig"].tap()
+
+        app.segmentedControls.buttons["Mein"].tap()
+        expect("Resturlaub")
+        shot("urlaub-11-mein")
+        app.buttons["Urlaub beantragen"].tap()
+        expect("Arbeitstage")
+        shot("urlaub-12-antrag")
+        app.buttons["Abbrechen"].tap()
+
+        // Vom Stundenkonto in denselben Antrag
+        app.navigationBars.buttons.firstMatch.tap()
+        element("Meine Überstunden").tap()
+        XCTAssertTrue(app.buttons["Als Freizeit nehmen"].waitForExistence(timeout: 10))
+        shot("urlaub-13-ueberstunden")
+        app.buttons["Als Freizeit nehmen"].tap()
+        expect("Konto danach")
+        expect("Dein Urlaub bleibt unberührt")
+        shot("urlaub-14-freizeit")
+    }
+
+    /// Große Schrift und heller Modus: nichts abgeschnitten
+    func testUrlaubGrosseSchrift() {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL", "-darstellung", "hell"])
+        openTab("Mehr")
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        expect("Tim Becker")
+        shot("urlaub-gross-01-antraege")
+        element("Tim Becker").tap()
+        expect("Eingeplant")
+        shot("urlaub-gross-02-antrag")
+        app.buttons["Schließen"].tap()
+        app.segmentedControls.buttons["Mein"].tap()
+        expect("Resturlaub")
+        shot("urlaub-gross-03-mein")
+    }
+
     func testArchiv() {
         launch()
         openTab("Content")

@@ -48,7 +48,7 @@ struct TeamView: View {
                                         if u.role == .werkstattleiter {
                                             Label("Funktionen freischalten", systemImage: "switch.2")
                                         } else {
-                                            Label("Rechte für Überstunden", systemImage: "clock.badge.checkmark")
+                                            Label("Rechte für Überstunden und Urlaub", systemImage: "clock.badge.checkmark")
                                         }
                                     }
                                 }

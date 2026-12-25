@@ -137,7 +137,7 @@ struct OvertimeAccountView: View {
                     ForEach(overview.entries) { e in
                         OvertimeRow(entry: e)
                             .swipeActions {
-                                if api.overtimePending.canBook, e.isBooking, e.kind == .freizeit {
+                                if api.overtimePending.canBook, e.isBooking, e.kind == .freizeit, e.leaveRequestId == nil {
                                     Button("Löschen") { delete(e) }.tint(.red)
                                 }
                             }
@@ -409,7 +409,7 @@ private struct RejectView: View {
     }
 }
 
-/// Rechte rund um Überstunden; bei einem Werkstattleiter zusätzlich alle anderen Funktionen
+/// Rechte rund um Überstunden und Urlaub; bei einem Werkstattleiter zusätzlich alle anderen Funktionen
 struct RightsView: View {
     let onChanged: (AppUser) -> Void
     @Environment(APIClient.self) private var api
@@ -459,11 +459,22 @@ struct RightsView: View {
                         Toggle("Freizeit buchen", isOn: flag(\.canBookTimeOff))
                     }
                 } header: {
-                    if isLead { Text("Überstunden") }
+                    if !isAdmin { Text("Überstunden") }
                 } footer: {
                     if !isAdmin { Text("Ohne Rechte sieht \(user.displayName) nur das eigene Stundenkonto. Eigene Anträge gibt immer jemand anderes frei.").font(JKFont.light(13)) }
                 }
                 .listRowBackground(Color.jkSurface)
+                if !isAdmin {
+                    Section {
+                        Toggle("Urlaub genehmigen", isOn: flag(\.canApproveLeave))
+                        Toggle("Urlaubskonten pflegen", isOn: flag(\.canManageLeave))
+                    } header: {
+                        Text("Urlaub")
+                    } footer: {
+                        Text("„Urlaub genehmigen“ ist für einen Stellvertreter des Chefs, „Urlaubskonten pflegen“ für die Buchhaltung. Den Abbau von Überstunden genehmigt, wer oben Anträge freigeben oder Freizeit buchen darf.").font(JKFont.light(13))
+                    }
+                    .listRowBackground(Color.jkSurface)
+                }
                 if approves {
                     Section {
                         Toggle("E-Mail bei neuen Anträgen", isOn: flag(\.notifyOvertime))
@@ -506,6 +517,7 @@ struct RightsView: View {
                 canEditCalendar: isLead ? user.canEditCalendar : nil, canManageUsers: isLead ? user.canManageUsers : nil,
                 canViewOvertime: user.canViewOvertime,
                 canApproveOvertime: user.canApproveOvertime, canBookTimeOff: user.canBookTimeOff,
+                canApproveLeave: isAdmin ? nil : user.canApproveLeave, canManageLeave: isAdmin ? nil : user.canManageLeave,
                 notifyOvertime: approves ? user.notifyOvertime : false))
             onChanged(user)
             return true

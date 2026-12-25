@@ -149,6 +149,7 @@ private struct NewsRow: View {
         case .ueberstunden: "clock"
         case .antraege: "checkmark.circle"
         case .sicherheit: "lock.shield"
+        case .urlaub: "sun.max"
         case .sonstiges: "bell"
         }
     }

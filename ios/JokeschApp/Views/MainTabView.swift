@@ -69,7 +69,7 @@ struct MainTabView: View {
     }
 
     /// Zahl offener Dinge je Bereich
-    private var badges: [AppTab: Int] { [.chat: api.unreadTotal, .mehr: api.overtimePending.count] }
+    private var badges: [AppTab: Int] { [.chat: api.unreadTotal, .mehr: api.overtimePending.count + (api.leavePending?.count ?? 0)] }
 
     @ViewBuilder
     private var tabs: some View {
@@ -270,6 +270,9 @@ struct MoreView: View {
     @Environment(APIClient.self) private var api
     @State private var changePassword = false
     @State private var showSecurity = false
+    /// Aus einer Mitteilung geöffnet, auf dieser Seite
+    @State private var leavePage: LeaveView.Page?
+    @State private var showLeave = false
     private var lock: AppLock { .shared }
     /// Hell/Dunkel gilt nur für dieses Gerät
     @AppStorage(Appearance.storageKey) private var appearance = Appearance.system.rawValue
@@ -308,6 +311,10 @@ struct MoreView: View {
                         }
                         if api.overtimePending.canManage {
                             NavigationLink { OvertimeAccountsView() } label: { Label("Stundenkonten", systemImage: "person.2").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        }
+                        if let leave = api.leavePending {
+                            NavigationLink { LeaveView() } label: { Label("Urlaub", systemImage: "sun.max").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                                .badge(leave.count)
                         }
                     }
                     .listRowBackground(Color.jkSurface)
@@ -367,7 +374,9 @@ struct MoreView: View {
             .navigationTitle("Mehr")
             .jkMacHideBar()
             .navigationDestination(isPresented: $showSecurity) { SecurityView() }
-            .onAppear { openSecurity() }
+            .navigationDestination(isPresented: $showLeave) { LeaveView(start: leavePage) }
+            .onAppear { openSecurity(); openLeave() }
+            .onChange(of: AppRouter.shared.leave) { openLeave() }
             .onChange(of: AppRouter.shared.security) { openSecurity() }
             .sheet(isPresented: $changePassword) {
                 PasswordSheet(title: "Passwort ändern",
@@ -379,6 +388,14 @@ struct MoreView: View {
             .jkLogoToolbar()
             .task { await api.refreshOvertimePending() }
         }
+    }
+
+    /// Aus einer Mitteilung oder Neuigkeit zum Urlaub
+    private func openLeave() {
+        guard let page = AppRouter.shared.leave else { return }
+        AppRouter.shared.leave = nil
+        leavePage = page
+        showLeave = true
     }
 
     /// Aus der Mitteilung „Internetadresse gesperrt“

@@ -49,11 +49,12 @@ const requestBody = z.object({
 const accountBody = z.object({
   year,
   claim: halfDays(0, 100),
-  carry: halfDays(-100, 200).nullable(),
+  // Die App lässt leere Angaben weg
+  carry: halfDays(-100, 200).nullish().transform((v) => v ?? null),
   days: z.array(z.number().int().min(1).max(7)).min(1, "Mindestens ein Arbeitstag ist nötig").max(7),
   daysFrom: day,
-  entryDate: day.nullable(),
-  exitDate: day.nullable(),
+  entryDate: day.nullish().transform((v) => v ?? null),
+  exitDate: day.nullish().transform((v) => v ?? null),
   correction: halfDays(-100, 100).default(0),
   reason: text(300),
 });

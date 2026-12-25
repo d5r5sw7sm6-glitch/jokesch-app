@@ -32,6 +32,9 @@ struct AppUser: Codable, Identifiable, Hashable {
     var canViewOvertime: Bool?
     var canApproveOvertime: Bool?
     var canBookTimeOff: Bool?
+    /// Stellvertreter des Chefs beim Urlaub und Pflege der Urlaubskonten
+    var canApproveLeave: Bool?
+    var canManageLeave: Bool?
     var notifyOvertime: Bool?
     /// Mappen in ProMap ändern; gilt auch für Admins nur, wenn es gesetzt ist
     var canEditProMap: Bool?
@@ -47,12 +50,12 @@ struct AppUser: Codable, Identifiable, Hashable {
     /// Konten anlegen, ändern und sperren
     var managesUsers: Bool { role == .admin || (role == .werkstattleiter && canManageUsers == true) }
 
-    /// Mit einem neuen Passwort könnte man sich als `other` anmelden. Hat das Konto Rechte für Überstunden
+    /// Mit einem neuen Passwort könnte man sich als `other` anmelden. Hat das Konto Rechte für Überstunden, Urlaub
     /// oder Rechte, die man selbst nicht hat, setzt es deshalb nur ein Admin (der Server prüft das ebenso).
     func mayResetPassword(of other: AppUser) -> Bool {
         if other.canEditProMap == true && canEditProMap != true { return false }
         if role == .admin { return true }
-        let overtime = [other.canViewOvertime, other.canApproveOvertime, other.canBookTimeOff]
+        let overtime = [other.canViewOvertime, other.canApproveOvertime, other.canBookTimeOff, other.canApproveLeave, other.canManageLeave]
         let functions = [(other.canSeeAllProjects, canSeeAllProjects), (other.canManageProjects, canManageProjects),
                          (other.canEditCalendar, canEditCalendar), (other.canManageUsers, canManageUsers)]
         return !overtime.contains(true) && !functions.contains { $0.0 == true && $0.1 != true }
@@ -267,6 +270,8 @@ struct UserUpdate: Encodable {
     var canViewOvertime: Bool?
     var canApproveOvertime: Bool?
     var canBookTimeOff: Bool?
+    var canApproveLeave: Bool?
+    var canManageLeave: Bool?
     var notifyOvertime: Bool?
 }
 
