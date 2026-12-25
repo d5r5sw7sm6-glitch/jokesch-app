@@ -289,6 +289,10 @@ struct CustomerDetailView: View {
     @State private var items: [HiwKarteiItem] = []
     @State private var more = false
     @State private var karteiError: String?
+    /// Offene Aufträge; nil = noch nicht geladen
+    @State private var orders: [HiwOrder]?
+    @State private var ordersError: String?
+    @State private var allOrders = false
     @State private var loading = true
     @State private var loadingMore = false
     @State private var filter = ""
@@ -321,6 +325,30 @@ struct CustomerDetailView: View {
         let total = more ? "\(items.count)+" : "\(items.count)"
         if !filter.trimmingCharacters(in: .whitespaces).isEmpty { return "\(filtered.count) von \(total)" }
         return items.count == 1 && !more ? "1 Position" : "\(total) Positionen"
+    }
+
+    private var orderItems: [HiwKarteiItem] { (orders ?? []).flatMap(\.karteiItems) }
+
+    /// Zuerst nur die ersten Positionen der aktuellen Aufträge, damit die Kartei nicht weit nach unten rutscht
+    private var visibleOrderItems: [HiwKarteiItem] {
+        allOrders ? orderItems : Array((orders ?? []).filter(\.isRecent).flatMap(\.karteiItems).prefix(6))
+    }
+
+    private var ordersCountText: String? {
+        guard let orders, !orders.isEmpty else { return nil }
+        return orders.count == 1 ? "1 Auftrag" : "\(orders.count) Aufträge"
+    }
+
+    /// Hinweis statt Zeilen: lädt, Fehler oder nichts offen
+    private var ordersNote: String? {
+        if let ordersError, orders == nil { return ordersError }
+        guard let orders else { return "Wird geladen …" }
+        if orders.isEmpty { return "Kein Auftrag offen." }
+        return visibleOrderItems.isEmpty ? "Seit \(HiwOrder.recentYear) ist kein Auftrag offen, nur ältere." : nil
+    }
+
+    private var showAllOrdersTitle: String? {
+        visibleOrderItems.count < orderItems.count ? "Alle offenen Positionen anzeigen (\(orderItems.count))" : nil
     }
 
     /// Nach Jahr gruppiert, neueste zuerst (der Server liefert schon sortiert)
@@ -418,6 +446,23 @@ struct CustomerDetailView: View {
             .listRowBackground(Color.jkSurface)
 
             Section {
+                if let ordersNote {
+                    Text(ordersNote).font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
+                }
+                ForEach(Array(visibleOrderItems.enumerated()), id: \.offset) { _, item in KarteiRow(item: item) }
+                if let showAllOrdersTitle {
+                    Button(showAllOrdersTitle) { allOrders = true }.font(JKFont.medium(15))
+                }
+            } header: {
+                HStack {
+                    Text("Offene Aufträge").font(JKFont.semibold(14)).foregroundStyle(Color.jkMuted)
+                    Spacer()
+                    if let ordersCountText { Text(ordersCountText).font(JKFont.light(13)).foregroundStyle(Color.jkMuted) }
+                }
+            }
+            .listRowBackground(Color.jkSurface)
+
+            Section {
                 if loading && items.isEmpty {
                     HStack { Spacer(); ProgressView(); Spacer() }
                 } else if let karteiError {
@@ -494,10 +539,15 @@ struct CustomerDetailView: View {
             if width >= JKMac.pt(740) {
                 HStack(alignment: .top, spacing: JKMac.pt(24)) {
                     macContact.frame(width: JKMac.pt(260))
-                    macKartei.frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: JKMac.pt(24)) {
+                        macOrders
+                        macKartei
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             } else {
                 macContact
+                macOrders
                 macKartei
             }
         }
@@ -564,6 +614,32 @@ struct CustomerDetailView: View {
                     .contextMenu { Button { UIPasteboard.general.string = value } label: { Label("Kopieren", systemImage: "doc.on.doc") } }
             } else {
                 Text(value).font(JKMac.medium(13)).foregroundStyle(Color.jkText).textSelection(.enabled)
+            }
+        }
+    }
+
+    private var macOrders: some View {
+        VStack(alignment: .leading, spacing: JKMac.pt(10)) {
+            HStack(spacing: JKMac.pt(12)) {
+                MacSectionTitle("Offene Aufträge")
+                if let ordersCountText { Text(ordersCountText).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+            }
+            LazyVStack(spacing: 0) {
+                if !visibleOrderItems.isEmpty { macRow("Datum", "Bezeichnung", "Fabrikat", "Offen", head: true) }
+                ForEach(Array(visibleOrderItems.enumerated()), id: \.offset) { _, i in
+                    Rectangle().fill(Color.jkLine).frame(height: 1)
+                    macRow(i.date?.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(JKDate.de)) ?? "–",
+                           (i.bezeichnung.isEmpty ? "Ohne Bezeichnung" : i.bezeichnung) + (i.auftragsnr.map { " (Auftrag \($0))" } ?? ""),
+                           i.fabrikat ?? "", i.offenText ?? "", negative: (i.menge ?? 0) < 0)
+                }
+                if let ordersNote {
+                    Text(ordersNote).font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(JKMac.pt(16))
+                }
+            }
+            .macCard()
+            if let showAllOrdersTitle {
+                Button(showAllOrdersTitle) { allOrders = true }.buttonStyle(MacButtonStyle())
             }
         }
     }
@@ -681,6 +757,7 @@ struct CustomerDetailView: View {
         defer { loading = false }
         async let d = api.hiwCustomer(customer.kundnr)
         async let k = api.hiwKartei(customer.kundnr)
+        async let o = api.hiwOrders(of: customer.kundnr)
         do {
             let fresh = try await d
             detail = fresh
@@ -697,6 +774,12 @@ struct CustomerDetailView: View {
             karteiError = nil
         } catch {
             if items.isEmpty { karteiError = error.localizedDescription }
+        }
+        do {
+            orders = try await o.orders
+            ordersError = nil
+        } catch {
+            ordersError = error.localizedDescription
         }
     }
 
@@ -739,7 +822,7 @@ private struct ActionButton: View {
     }
 }
 
-/// Eine Kartei-Position: Bezeichnung und Datum, darunter Fabrikat und Menge
+/// Eine Position aus Kartei oder offenem Auftrag: Bezeichnung und Datum, darunter Fabrikat und Menge
 struct KarteiRow: View {
     let item: HiwKarteiItem
 
@@ -763,9 +846,12 @@ struct KarteiRow: View {
                 if item.art == "L" {
                     Text("Lieferschein").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
                 }
+                if let nr = item.auftragsnr {
+                    Text(verbatim: "Auftrag \(nr)").font(JKFont.light(12)).foregroundStyle(Color.jkMuted)
+                }
                 Spacer(minLength: 4)
-                if let menge = item.mengeText {
-                    Text("Menge \(menge)").font(JKFont.medium(13))
+                if let menge = item.offenText {
+                    Text(item.auftragsnr == nil ? "Menge \(menge)" : "Offen \(menge)").font(JKFont.medium(13))
                         .foregroundStyle((item.menge ?? 0) < 0 ? Color.orange : Color.jkText)
                 }
             }

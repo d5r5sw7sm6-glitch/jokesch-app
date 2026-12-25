@@ -63,6 +63,27 @@ export interface HiwKarteiPage {
   more: boolean;
 }
 
+/** Eine offene Position eines Auftrags, Felder wie in der Kartei */
+export interface HiwOrderItem {
+  fabrikat: string | null;
+  bezeichnung: string;
+  /** noch offene Menge */
+  menge: number | null;
+  /** ursprünglich bestellte Menge */
+  bestellt: number | null;
+}
+
+/** Ein offener Auftrag mit seinen noch offenen Positionen */
+export interface HiwOrder {
+  auftragsnr: number;
+  /** zweite Belegnummer in HIW, z. B. „V-123456“ */
+  belegnr: string | null;
+  /** „JJJJ-MM-TT“ */
+  datum: string | null;
+  kunde: HiwCustomer;
+  positionen: HiwOrderItem[];
+}
+
 export interface HiwCustomerProvider {
   search(query: string): Promise<HiwCustomer[]>;
   /** Wählbare Unterkategorien (Farben) des HIW-Kalenders */
@@ -71,6 +92,8 @@ export interface HiwCustomerProvider {
   customer?(kundnr: number): Promise<HiwCustomerDetail | null>;
   /** Kartei des Kunden, neueste zuerst, KARTEI_PAGE Positionen ab offset */
   kartei?(kundnr: number, offset: number): Promise<HiwKarteiPage>;
+  /** Offene Aufträge, neueste zuerst; mit Kundennummer nur die dieses Kunden */
+  openOrders?(kundnr?: number): Promise<HiwOrder[]>;
   /** Alle Kunden mit Stufe (wenige hundert) */
   tiers?(): Promise<Map<number, HiwTier>>;
 }
@@ -230,6 +253,64 @@ export function toKarteiItem(row: Record<string, unknown>): HiwKarteiItem {
 }
 
 /**
+ * Offene Auftragspositionen. ART U = Auftrag (Angebote sind A). Ob eine Position offen ist, rechnet HIW selbst in
+ * verkaufberechnet aus (btyp 1, bmengeist0 = 0; bmenge = Restmenge): Teillieferungen, Teilrechnungen und
+ * „manuell erledigt“ sind darin schon berücksichtigt.
+ */
+export function openOrdersSql(byCustomer: boolean) {
+  return `SET LOCK_TIMEOUT 3000;
+SELECT r.RECHNR AS AUFTRAGSNR, RTRIM(r.rechnr2) AS BELEGNR, v.VDATUM AS DATUM,
+  RTRIM(v.FABRIKAT) AS FABRIKAT, RTRIM(vi.BEZ) AS BEZ, vb.bmenge AS MENGE, v.MENGE AS BESTELLT,
+  k.KUNDNR AS KUNDNR, RTRIM(k.NAME) AS NAME, RTRIM(k.VORNAME) AS VORNAME, RTRIM(k.FIRMA) AS FIRMA,
+  RTRIM(k.strasse) AS STRASSE, RTRIM(k.PLZ) AS PLZ, RTRIM(k.ort) AS ORT,
+  RTRIM(k.TELEFON1) AS TELEFON1, RTRIM(k.TELEFON2) AS TELEFON2, RTRIM(k.MOBILTEL) AS MOBILTEL, RTRIM(k.EMAIL) AS EMAIL
+FROM dbo.verkaufberechnet vb WITH (READCOMMITTED)
+JOIN dbo.VERKAUF v WITH (READCOMMITTED) ON v.RECHNR = vb.rechnr AND v.NR = vb.nr AND v.ART = 'U'
+JOIN dbo.RECHBUCH r WITH (READCOMMITTED) ON r.RECHNR = v.RECHNR
+JOIN dbo.KUNDSTAMM k WITH (READCOMMITTED) ON k.KUNDNR = r.KUNDNR
+LEFT JOIN dbo.VERKAUFINFO vi WITH (READCOMMITTED) ON vi.RECHNR = v.RECHNR AND vi.NR = v.NR
+WHERE vb.btyp = 1 AND vb.bmengeist0 = 0${byCustomer ? " AND r.KUNDNR = @nr" : ""}
+ORDER BY v.VDATUM DESC, v.RECHNR DESC, v.NR;`;
+}
+
+/** Zeilen aus openOrdersSql zu Aufträgen zusammenfassen; die Reihenfolge bleibt */
+export function toOrders(rows: Record<string, unknown>[]): HiwOrder[] {
+  const orders = new Map<number, HiwOrder>();
+  for (const row of rows) {
+    const nr = Number(row.AUFTRAGSNR);
+    let order = orders.get(nr);
+    if (!order) {
+      order = { auftragsnr: nr, belegnr: clean(row.BELEGNR), datum: isoDate(row.DATUM), kunde: toCustomer(row), positionen: [] };
+      orders.set(nr, order);
+    }
+    const { fabrikat, bezeichnung, menge } = toKarteiItem(row);
+    order.positionen.push({ fabrikat, bezeichnung, menge, bestellt: toKarteiItem({ MENGE: row.BESTELLT }).menge });
+  }
+  return [...orders.values()];
+}
+
+/** Höchstzahl Aufträge je Suche */
+export const MAX_ORDERS = 100;
+
+/** Groß/klein, Umlaute und Akzente angleichen („Verstärker“ = „verstarker“) */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ß/g, "ss");
+
+/**
+ * Suche in den offenen Aufträgen: Jedes Wort muss im Auftrag vorkommen (Auftrags- oder Kundennummer, Name, Firma,
+ * Anschrift, Fabrikat oder Bezeichnung einer Position). Ohne Suchwort alle.
+ */
+export function filterOrders(orders: HiwOrder[], query: string) {
+  const words = fold(query).split(/[\s,;]+/).filter(Boolean);
+  if (words.length === 0) return orders;
+  return orders.filter((o) => {
+    const k = o.kunde;
+    const text = fold([o.auftragsnr, o.belegnr, k.kundnr, k.name, k.firma, k.strasse, k.plz, k.ort,
+      ...o.positionen.flatMap((p) => [p.fabrikat, p.bezeichnung])].filter((x) => x != null).join("\n"));
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/**
  * Unterkategorien des HIW-Kalenders; die Farbe eines Termins in HIW kommt aus terminen.KategorieNr.
  * Das Lesekonto darf nur diese drei Spalten lesen (kein SELECT *). farbe ist eine Zahl 0x00BBGGRR.
  */
@@ -368,6 +449,13 @@ export class HiwSqlCustomers implements HiwCustomerProvider {
     return { items: rows.slice(0, KARTEI_PAGE), more: rows.length > KARTEI_PAGE };
   }
 
+  /** Offene Aufträge (nur lesen) */
+  async openOrders(kundnr?: number): Promise<HiwOrder[]> {
+    const params: Record<string, number> = kundnr === undefined ? {} : { nr: kundnr };
+    return toOrders(await this.query(openOrdersSql(kundnr !== undefined), params, (row) => row,
+      "Die offenen Aufträge sind gerade nicht aus HIW abrufbar."));
+  }
+
   /** Kundenstufen (nur lesen) */
   async tiers(): Promise<Map<number, HiwTier>> {
     const rows = await this.query(TIERS_SQL, {}, (r) => [Number(r.KUNDNR), toTier(r.STUFE)] as const, "Die Kundenstufen sind gerade nicht abrufbar.");
@@ -493,6 +581,21 @@ export class HiwCategoryCache {
 
   async find(nr: number) {
     return (await this.list()).find((c) => c.nr === nr) ?? null;
+  }
+}
+
+/** Hält alle offenen Aufträge kurz vor (es sind wenige hundert), damit nicht jeder Buchstabe der Suche HIW abfragt. */
+export class HiwOrderCache {
+  private cached: { list: Promise<HiwOrder[]>; until: number } | null = null;
+  constructor(private load: () => Promise<HiwOrder[]>, private ttlMs = 60 * 1000) {}
+
+  list(): Promise<HiwOrder[]> {
+    if (this.cached && this.cached.until > Date.now()) return this.cached.list;
+    const entry = { list: this.load(), until: Date.now() + this.ttlMs };
+    this.cached = entry;
+    // Fehler nicht merken: die nächste Suche fragt neu
+    entry.list.catch(() => { if (this.cached === entry) this.cached = null; });
+    return entry.list;
   }
 }
 
