@@ -791,6 +791,25 @@ final class DemoUITests: XCTestCase {
         XCTAssertEqual(app.textFields["Menge Samsung Display 85 Zoll Besprechung"].value as? String, "1")
         XCTAssertFalse(app.buttons["Alles übernehmen"].exists, "Auftrag ließe sich doppelt übernehmen")
 
+        // Anderer Auftrag: getippte Menge gilt sofort, Arbeitszeit kommt zu den Arbeiten
+        app.buttons["Auswählen"].tap()
+        app.buttons["Anderer Auftrag"].tap()
+        let other = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Auftrag 71240'")).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 10))
+        other.tap()
+        let beamer = app.buttons["Epson Laser-Beamer 4K"]
+        XCTAssertTrue(beamer.waitForExistence(timeout: 10), "Positionen des anderen Auftrags fehlen")
+        app.buttons["Montage Heimkino (Std.)"].tap()
+        beamer.tap()
+        let typed = app.textFields["Menge Epson Laser-Beamer 4K"]
+        XCTAssertTrue(typed.waitForExistence(timeout: 10))
+        typed.tap()
+        typed.typeText("5")
+        app.buttons["2 Positionen übernehmen"].tap()
+        XCTAssertTrue(beamer.waitForNonExistence(timeout: 10), "Auswahl schließt nicht beim ersten Tipp")
+        XCTAssertTrue(typed.waitForExistence(timeout: 10))
+        XCTAssertTrue((typed.value as? String ?? "").contains("5"), "Getippte Menge fehlt")
+
         // Vorschläge: Leiste und ganze Liste
         app.buttons["Koaxialkabel Vollkupfer"].tap()
         XCTAssertTrue(app.textFields["Menge Koaxialkabel Vollkupfer"].waitForExistence(timeout: 10))
@@ -802,7 +821,8 @@ final class DemoUITests: XCTestCase {
         shot("lieferschein-15-produkte-auftrag")
         app.buttons["3. Arbeiten"].tap()
         app.buttons["Netzwerkdose gesetzt"].tap()
-        XCTAssertTrue(app.textViews["Arbeit"].exists || app.textFields["Arbeit"].exists, "Vorgeschlagene Arbeit fehlt")
+        XCTAssertTrue(app.buttons["Netzwerkdose gesetzt löschen"].waitForExistence(timeout: 10), "Vorgeschlagene Arbeit fehlt")
+        XCTAssertTrue(app.buttons["Montage Heimkino (Std.) löschen"].exists, "Leistung aus dem Auftrag fehlt")
         app.buttons["Vorschau"].tap()
         expect("Seite 1 von 1")
         shot("lieferschein-16-pdf-auftrag")

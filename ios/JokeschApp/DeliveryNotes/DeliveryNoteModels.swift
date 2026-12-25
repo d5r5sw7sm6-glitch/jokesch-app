@@ -63,7 +63,7 @@ struct DeliveryNote: Codable, Identifiable, Hashable {
     var filledWorks: [NoteWork] { works.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty } }
     var filledProducts: [NoteProduct] { products.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty } }
     /// Aufträge, aus denen etwas auf dem Lieferschein steht
-    var orderNumbers: [Int] { Set(filledProducts.compactMap { $0.order?.auftragsnr }).sorted() }
+    var orderNumbers: [Int] { Set((filledProducts.map(\.order) + filledWorks.map(\.order)).compactMap { $0?.auftragsnr }).sorted() }
     var hasContent: Bool { totalMinutes > 0 || !filledWorks.isEmpty || !filledProducts.isEmpty || !sketches.isEmpty }
 }
 
@@ -249,6 +249,8 @@ enum Hours {
 struct NoteWork: Codable, Hashable, Identifiable {
     var id = UUID().uuidString
     var text: String
+    /// Aus diesem Auftrag übernommen
+    var order: NoteOrderRef?
 
     /// Eine Zeile je Arbeit; beim Diktieren trennt „neue Zeile“
     static func lines(_ text: String) -> [NoteWork] {

@@ -84,7 +84,7 @@ struct OrderItemsSheet: View {
             ForEach(items.filter { !$0.isService }, id: \.pos) { row(o, $0) }
             let services = items.filter(\.isService)
             if !services.isEmpty {
-                hint("Arbeitszeit und Pauschalen gehören meist in den Schritt Zeit:").padding(.top, 14)
+                hint("Kommt zu den Arbeiten. Die Stunden stehen im Schritt Zeit.").padding(.top, 14)
                 ForEach(services, id: \.pos) { row(o, $0) }
             }
         }
@@ -107,6 +107,7 @@ struct OrderItemsSheet: View {
                     .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                 }
+                .padding(.vertical, 8)
                 .frame(minHeight: 60)
                 .contentShape(Rectangle())
             }
@@ -114,7 +115,7 @@ struct OrderItemsSheet: View {
             .accessibilityLabel(i.name)
             .accessibilityValue(status(ref, i))
             .accessibilityAddTraits(chosen ? .isSelected : [])
-            if chosen { amountField(ref, i) }
+            if chosen && !i.isService { amountField(ref, i) }
         }
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
     }
@@ -123,14 +124,7 @@ struct OrderItemsSheet: View {
     private func amountField(_ ref: NoteOrderRef, _ i: HiwOrder.Item) -> some View {
         let amount = Binding(get: { amounts[ref] ?? 0 }, set: { amounts[ref] = max(0, $0) })
         NoteIconButton(icon: "minus", label: "\(i.name) weniger") { if amount.wrappedValue > 1 { amount.wrappedValue -= 1 } }
-        TextField("Menge", value: amount, format: .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "de_DE")))
-            .keyboardType(.decimalPad)
-            .multilineTextAlignment(.center)
-            .font(JKFont.semibold(17)).monospacedDigit()
-            .foregroundStyle(Color.jkText)
-            .frame(width: 76, height: 46)
-            .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 12))
-            .accessibilityLabel("Menge \(i.name)")
+        AmountField(amount: amount, label: "Menge \(i.name)")
         NoteIconButton(icon: "plus", label: "\(i.name) mehr") { amount.wrappedValue += 1 }
     }
 
@@ -142,6 +136,7 @@ struct OrderItemsSheet: View {
         var parts = ["\(open) offen"]
         for d in model.deliveries(of: ref) { parts.append("schon auf \(d.number ?? "einem Entwurf"): \(HiwKarteiItem.format(d.menge))") }
         let here = model.amountHere(ref)
+        if model.isInWorks(ref) { parts.append("steht bei den Arbeiten") }
         if here > 0 { parts.append("auf diesem Lieferschein: \(HiwKarteiItem.format(here))") }
         return parts.joined(separator: ", ")
     }

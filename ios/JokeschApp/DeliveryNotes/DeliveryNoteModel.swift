@@ -199,6 +199,9 @@ final class DeliveryNoteModel {
 
     func amountHere(_ ref: NoteOrderRef) -> Double { note.products.filter { $0.order == ref }.reduce(0) { $0 + $1.amount } }
 
+    /// Pauschalen und Arbeitszeit stehen bei den Arbeiten, ohne Menge
+    func isInWorks(_ ref: NoteOrderRef) -> Bool { note.works.contains { $0.order == ref } }
+
     /// Noch zu liefernde Menge. HIW zieht nur ab, was das Büro dort schon gebucht hat; was darüber hinaus auf
     /// Lieferscheinen der App steht, kommt deshalb hier noch weg.
     func openAmount(_ order: HiwOrder, _ item: HiwOrder.Item) -> Double {
@@ -225,6 +228,10 @@ final class DeliveryNoteModel {
             for item in order.positionen {
                 let ref = NoteOrderRef(auftragsnr: order.auftragsnr, pos: item.pos)
                 guard let amount = amounts[ref], amount > 0 else { continue }
+                if item.isService {
+                    if !isInWorks(ref) { note.works.append(NoteWork(text: item.name, order: ref)) }
+                    continue
+                }
                 if let i = note.products.firstIndex(where: { $0.order == ref }) {
                     note.products[i].amount += amount
                 } else {

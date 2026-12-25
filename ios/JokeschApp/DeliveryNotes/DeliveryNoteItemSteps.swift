@@ -229,14 +229,7 @@ private struct ProductRow: View {
     var body: some View {
         HStack(spacing: 10) {
             NoteIconButton(icon: "minus", label: "\(product.name) weniger") { product.amount = max(1, product.amount - 1) }
-            TextField("Menge", value: $product.amount, format: .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "de_DE")))
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.center)
-                .font(JKFont.semibold(17)).monospacedDigit()
-                .foregroundStyle(Color.jkText)
-                .frame(width: 76, height: 46)
-                .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityLabel("Menge \(product.name)")
+            AmountField(amount: $product.amount, label: "Menge \(product.name)")
             NoteIconButton(icon: "plus", label: "\(product.name) mehr") { product.amount += 1 }
             Picker("Einheit", selection: $product.unit) {
                 ForEach(NoteProduct.Unit.allCases) { Text($0.rawValue).tag($0) }
@@ -248,6 +241,32 @@ private struct ProductRow: View {
         }
         .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+}
+
+/// Mengenfeld, übernimmt jede Ziffer sofort. Erst beim Verlassen des Feldes übernommen, verschluckt der Wechsel sonst den
+/// ersten Tipp auf einen Knopf.
+struct AmountField: View {
+    @Binding var amount: Double
+    let label: String
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var typed: Double? { Double(text.replacing(",", with: ".")) }
+
+    var body: some View {
+        TextField("Menge", text: $text)
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.center)
+            .font(JKFont.semibold(17)).monospacedDigit()
+            .foregroundStyle(Color.jkText)
+            .frame(width: 76, height: 46)
+            .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 12))
+            .focused($focused)
+            .accessibilityLabel(label)
+            .onChange(of: text) { if let typed, typed >= 0, typed < 100_000, typed != amount { amount = typed } }
+            .onChange(of: amount, initial: true) { if typed != amount { text = Hours.number(amount) } }
+            .onChange(of: focused) { if !focused { text = Hours.number(amount) } }
     }
 }
 

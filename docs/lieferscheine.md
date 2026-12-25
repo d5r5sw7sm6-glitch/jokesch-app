@@ -13,6 +13,7 @@ Den Reiter „LS“ gibt es nur auf dem iPad, nicht auf iPhone und Mac.
   Positionen kommen ganz oder teilweise auf den Lieferschein, die Auftragsnummer steht dann im PDF. In HIW bleibt der
   Auftrag offen, bis das Büro dort bucht. Die App zeigt, was schon auf einem Lieferschein steht, und zieht es von der
   vorgeschlagenen Menge ab, soweit HIW es noch nicht abgezogen hat.
+  Arbeitszeit und Pauschalen aus dem Auftrag kommen ohne Menge zu den Arbeiten.
 - **Vorschläge:** Produkte und Arbeiten von abgeschlossenen Lieferscheinen der letzten zwei Jahre, Häufiges und Neues zuerst.
   Eigene kommen immer, die der Kollegen erst ab zwei Lieferscheinen. Dahinter stehen die meistverkauften Artikel aus HIW.
 - **Entwürfe** liegen sofort auf dem iPad und kurz danach auf dem Server, nur für den Ersteller sichtbar.
