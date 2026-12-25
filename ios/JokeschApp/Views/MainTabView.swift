@@ -11,7 +11,7 @@ enum AppTab: Hashable, CaseIterable {
 
     var title: String {
         switch self {
-        case .projekte: "Content"
+        case .projekte: "Projekte"
         case .chat: "Chat"
         case .kalender: "Kalender"
         case .kunden: "Kunden"

@@ -11,7 +11,7 @@ final class AppRouter {
     var tab: AppTab?
     /// Chat, der im Chat-Reiter geöffnet werden soll
     var chatId: String?
-    /// Projekt, das im Reiter „Content“ geöffnet werden soll (Mac: Knopf „Projekt öffnen“ im Chat)
+    /// Projekt, das im Reiter „Projekte“ geöffnet werden soll (Mac: Knopf „Projekt öffnen“ im Chat)
     var projectId: String?
     /// Unter „Mehr“ die Seite „Sicherheit“ öffnen
     var security = false
