@@ -534,7 +534,7 @@ final class APIClient {
         return try await send("DELETE", "leave/blocks/\(id)")
     }
 
-    // MARK: Lieferscheine (nur iPad)
+    // MARK: Lieferscheine (iPad und iPhone)
 
     /// Firmenangaben für das PDF; bleiben offline verfügbar
     func deliveryNoteInfo() async throws -> DeliveryNoteInfo {
@@ -560,9 +560,11 @@ final class APIClient {
         if let demo { return try demo.deliveryNote(id) }
         return try await send("GET", "delivery-notes/\(id)")
     }
-    func saveDeliveryNote(_ note: DeliveryNote) async throws {
-        if let demo { demo.saveDeliveryNote(note); return }
-        let _: DeliveryNoteRow = try await send("PUT", "delivery-notes/\(note.id)", DeliveryNoteDraft(customerName: note.customer.name, data: note))
+    /// Entwurf sichern, Antwort ist der Zeitstempel des Servers
+    func saveDeliveryNote(_ note: DeliveryNote) async throws -> String {
+        if let demo { return demo.saveDeliveryNote(note) }
+        let row: DeliveryNoteRow = try await send("PUT", "delivery-notes/\(note.id)", DeliveryNoteDraft(customerName: note.customer.name, data: note))
+        return row.updatedAt
     }
     func deleteDeliveryNote(_ id: String) async throws {
         if let demo { demo.deleteDeliveryNote(id); return }

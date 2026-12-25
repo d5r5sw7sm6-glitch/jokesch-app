@@ -628,14 +628,22 @@ final class DemoUITests: XCTestCase {
         }
     }
 
-    // MARK: Lieferscheine
+    // MARK: Lieferscheine (iPad und iPhone)
+
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /// iPad: eigener Reiter, iPhone: unter „Mehr“
+    private func openNotes() {
+        guard isPhone else { return openTab("LS") }
+        openTab("Mehr")
+        app.buttons["Lieferscheine"].firstMatch.tap()
+    }
 
     /// Kunde aus dem Kalender, Zeiten, Arbeiten, Produkte, Unterschrift und Versand
-    func testLieferschein() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
-        XCUIDevice.shared.orientation = .landscapeLeft
+    func testLieferschein() {
+        if !isPhone { XCUIDevice.shared.orientation = .landscapeLeft }
         launch(["-darstellung", "hell"])
-        openTab("LS")
+        openNotes()
         let start = app.buttons["Lieferschein starten für Villa B"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "Termin von heute fehlt")
         shot("lieferschein-01-kunde")
@@ -648,7 +656,7 @@ final class DemoUITests: XCTestCase {
         for _ in 0..<12 { app.buttons["Lena Beginn 15 Minuten später"].tap() }
         expect("4 Teamstunden (Max + Tim), 1 Einzelstunde (Lena)")
         let helper = app.switches["Helfer"].firstMatch
-        if !helper.isHittable { app.staticTexts["Bis"].swipeLeft() }
+        if !helper.isHittable { isPhone ? app.swipeUp() : app.staticTexts["Bis"].swipeLeft() }
         helper.switches.firstMatch.exists ? helper.switches.firstMatch.tap() : helper.tap()
         expect("1 Helferstunde (Lena)")
         expect("Zusammen 9 Mitarbeiterstunden")
@@ -658,6 +666,15 @@ final class DemoUITests: XCTestCase {
         end.press(forDuration: 0.1, thenDragTo: end.withOffset(CGVector(dx: 120, dy: 0)))
         XCTAssertFalse((bar.value as? String ?? "").contains("bis 12:00"), "Balken lässt sich nicht ziehen")
         shot("lieferschein-02-zeit")
+        if isPhone {
+            // Senkrecht über einen Balken wischen scrollt die Seite und lässt die Zeit in Ruhe
+            let time = bar.value as? String, y = bar.frame.minY
+            let middle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 20, dy: -150)))
+            XCTAssertEqual(bar.value as? String, time, "Scrollen hat die Zeit verschoben")
+            XCTAssertLessThan(bar.frame.minY, y - 40, "Seite scrollt auf dem Balken nicht")
+            app.swipeDown()
+        }
         app.buttons["Tag dazu"].tap()
         expect("an 2 Tagen")
         app.buttons["Diesen Tag löschen"].tap()
@@ -689,6 +706,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["Eintragen"].tap()
         shot("lieferschein-04-produkte-tastatur")
         hideKeyboard()
+        reveal(app.textFields["Menge 77 Zoll Fernseher"])
         XCTAssertEqual(app.textFields["Menge HDMI-Kabel"].value as? String, "6")
         XCTAssertEqual(app.textFields["Menge Koaxkabel"].value as? String, "25")
         XCTAssertEqual(app.textFields["Menge 77 Zoll Fernseher"].value as? String, "1")
@@ -698,7 +716,7 @@ final class DemoUITests: XCTestCase {
 
         app.buttons["Weiter zu: Abgleich"].tap()
         expect("Stimmt alles?")
-        expect("3 Positionen")
+        if !isPhone { expect("3 Positionen") }
         expect("Seite 1 von 3", "zwei Seiten Text und die Skizze")
         shot("lieferschein-05-abgleich")
         let sign = app.buttons["Passt, Kunde unterschreibt"]
@@ -709,6 +727,12 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10) && !confirm.isEnabled, "Bestätigen ohne Unterschrift möglich")
         draw(on: app.descendants(matching: .any)["Unterschriftenfeld"].firstMatch)
         shot("lieferschein-06-unterschrift")
+        if isPhone {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            shot("lieferschein-06-unterschrift-quer")
+            XCTAssertTrue(confirm.isHittable, "Quer ist „Bestätigen“ nicht erreichbar")
+            XCUIDevice.shared.orientation = .portrait
+        }
         confirm.tap()
 
         expect("Unterschrieben und gesperrt")
@@ -733,12 +757,11 @@ final class DemoUITests: XCTestCase {
     }
 
     /// Angefangener Lieferschein bleibt beim Schließen erhalten und lässt sich löschen
-    func testLieferscheinEntwurf() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
+    func testLieferscheinEntwurf() {
         launch(["-darstellung", "dunkel"])
-        XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste")
-        openTab("LS")
-        app.segmentedControls.buttons["Aus HIW suchen"].tap()
+        if !isPhone { XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste") }
+        openNotes()
+        app.segmentedControls.buttons[isPhone ? "HIW" : "Aus HIW suchen"].tap()
         let search = app.textFields["Name, Straße, Ort oder Kundennummer"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -755,7 +778,7 @@ final class DemoUITests: XCTestCase {
         draft.tap()
         expect("Was wurde gemacht?")
         app.buttons["5. Abgleich"].tap()
-        expect("8 Einzelstunden")
+        isPhone ? expect("Stimmt alles?") : expect("8 Einzelstunden")
         shot("lieferschein-12-abgleich-hochkant")
         app.buttons["Schließen"].tap()
         app.buttons["Musterbau GmbH löschen"].tap()
@@ -764,12 +787,11 @@ final class DemoUITests: XCTestCase {
     }
 
     /// Start aus einem HIW-Auftrag: Positionen teilweise und ganz übernehmen, dazu Vorschläge antippen
-    func testLieferscheinAuftrag() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
-        XCUIDevice.shared.orientation = .landscapeLeft
+    func testLieferscheinAuftrag() {
+        if !isPhone { XCUIDevice.shared.orientation = .landscapeLeft }
         launch(["-darstellung", "hell"])
-        openTab("LS")
-        app.segmentedControls.buttons["Offener Auftrag"].tap()
+        openNotes()
+        app.segmentedControls.buttons[isPhone ? "Auftrag" : "Offener Auftrag"].tap()
         app.buttons["Offenen Auftrag suchen"].tap()
         let order = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Auftrag 71198'")).firstMatch
         XCTAssertTrue(order.waitForExistence(timeout: 10), "Auftrag fehlt in der Suche")
@@ -791,6 +813,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertEqual(amount.value as? String, "1")
         app.buttons["Alles übernehmen"].tap()
         XCTAssertEqual(amount.value as? String, "2", "Rest nicht dazugezählt")
+        reveal(app.textFields["Menge Samsung Display 85 Zoll Besprechung"])
         XCTAssertEqual(app.textFields["Menge Samsung Display 85 Zoll Besprechung"].value as? String, "1")
         XCTAssertFalse(app.buttons["Alles übernehmen"].exists, "Auftrag ließe sich doppelt übernehmen")
 
@@ -810,11 +833,13 @@ final class DemoUITests: XCTestCase {
         typed.typeText("5")
         app.buttons["2 Positionen übernehmen"].tap()
         XCTAssertTrue(beamer.waitForNonExistence(timeout: 10), "Auswahl schließt nicht beim ersten Tipp")
+        reveal(typed)
         XCTAssertTrue(typed.waitForExistence(timeout: 10))
         XCTAssertEqual(typed.value as? String, "5", "Getippte Menge ersetzt die alte nicht")
 
         // Vorschläge: Leiste und ganze Liste
         app.buttons["Koaxialkabel Vollkupfer"].tap()
+        reveal(app.textFields["Menge Koaxialkabel Vollkupfer"])
         XCTAssertTrue(app.textFields["Menge Koaxialkabel Vollkupfer"].waitForExistence(timeout: 10))
         app.buttons["Alle Vorschläge"].tap()
         app.collectionViews.buttons["Sonos Port schwarz"].firstMatch.tap()
@@ -824,6 +849,7 @@ final class DemoUITests: XCTestCase {
         shot("lieferschein-15-produkte-auftrag")
         app.buttons["3. Arbeiten"].tap()
         app.buttons["Netzwerkdose gesetzt"].tap()
+        reveal(app.buttons["Netzwerkdose gesetzt löschen"])
         XCTAssertTrue(app.buttons["Netzwerkdose gesetzt löschen"].waitForExistence(timeout: 10), "Vorgeschlagene Arbeit fehlt")
         XCTAssertTrue(app.buttons["Montage Heimkino (Std.) löschen"].exists, "Leistung aus dem Auftrag fehlt")
         app.buttons["Vorschau"].tap()
@@ -833,8 +859,21 @@ final class DemoUITests: XCTestCase {
     }
 
     private func hideKeyboard() {
+        // iPhone: eigener Knopf über der Tastatur; beim E-Mail-Feld schließt die Eingabetaste
+        if isPhone {
+            let done = app.buttons["Tastatur schließen"].firstMatch
+            done.waitForExistence(timeout: 3) ? done.tap() : app.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Tastatur lässt sich nicht schließen")
+            return
+        }
         let key = app.keyboards.buttons["Tastatur ausblenden"].firstMatch
         if key.waitForExistence(timeout: 3) { key.tap() }
+    }
+
+    /// Auf dem iPhone ist die Seite länger als der Bildschirm
+    private func reveal(_ element: XCUIElement) {
+        guard isPhone, !element.waitForExistence(timeout: 2) else { return }
+        for _ in 0..<6 where !element.exists { app.swipeUp(velocity: .slow) }
     }
 
     private func draw(on area: XCUIElement) {
@@ -961,6 +1000,9 @@ final class DemoUITests: XCTestCase {
         launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL", "-darstellung", "hell"])
         openTab("Mehr")
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch
+        XCTAssertTrue(app.buttons["Lieferscheine"].firstMatch.waitForExistence(timeout: 10) || !isPhone)
+        // Steht bei großer Schrift unter den Lieferscheinen und damit nicht mehr im Bild
+        for _ in 0..<4 where !(entry.exists && entry.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         entry.tap()
         expect("Tim Becker")
@@ -1079,7 +1121,7 @@ final class DemoUITests: XCTestCase {
             XCTAssertEqual(mehr.width, mehr.height, accuracy: 12, "„Mehr“ ist nicht rund")
         }
         // Die Liste ist länger als der Bildschirm und lädt Zeilen erst beim Scrollen
-        for _ in 0..<3 where !element("Darstellung").exists { app.swipeUp() }
+        for _ in 0..<4 where !element("Darstellung").exists { app.swipeUp() }
         expect("Darstellung")
         XCUIDevice.shared.orientation = .landscapeLeft
         shot("leiste-quer")

@@ -4,12 +4,27 @@ import SwiftUI
 /// Schritt 5: Blatt mit dem Kunden durchgehen, unterschreiben, verschicken
 struct DeliveryNoteCheckStep: View {
     @Bindable var model: DeliveryNoteModel
+    /// Tastatur offen, auf dem iPhone bleibt dann wenig Platz
+    var cramped = false
     let onDone: () -> Void
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var signing = false
     @State private var pdf: Data?
     @State private var pageText = ""
 
     var body: some View {
+        Group {
+            if !NoteLayout.isPhone { besideSheet }
+            // Zum Unterschreiben und Verschicken braucht das iPhone den ganzen Bildschirm
+            else if signing || model.isLocked { panel }
+            else { phoneReview }
+        }
+        .task(id: PreviewKey(number: model.note.number, closing: model.note.closing, hasInfo: model.info != nil)) { pdf = model.pdf() }
+        .task { await model.ensureNumber() }
+    }
+
+    /// iPad: Blatt und Bedienung nebeneinander, hochkant untereinander
+    private var besideSheet: some View {
         GeometryReader { g in
             let wide = g.size.width > g.size.height
             let layout = wide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 16))
@@ -22,8 +37,16 @@ struct DeliveryNoteCheckStep: View {
                     .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
             }
         }
-        .task(id: PreviewKey(number: model.note.number, closing: model.note.closing, hasInfo: model.info != nil)) { pdf = model.pdf() }
-        .task { await model.ensureNumber() }
+    }
+
+    /// iPhone: das Blatt so groß wie möglich, ändern geht über die Schritte oben
+    private var phoneReview: some View {
+        let flat = verticalSizeClass == .compact
+        let layout = flat ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 12))
+        return layout {
+            preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 12) { reviewTitle; signButtons }.frame(width: flat ? 300 : nil)
+        }
     }
 
     private struct PreviewKey: Equatable {
@@ -54,7 +77,7 @@ struct DeliveryNoteCheckStep: View {
                       deliver: { try await model.deliver($0) }, onDone: onDone)
         } else if signing {
             SignPanel(name: model.note.customer.contact.isEmpty ? model.note.customer.name : model.note.customer.contact,
-                      cancel: { signing = false }, done: { model.sign($0) })
+                      cramped: cramped, cancel: { signing = false }, done: { model.sign($0) })
         } else {
             review
         }
@@ -67,7 +90,7 @@ struct DeliveryNoteCheckStep: View {
     private var review: some View {
         let n = model.note
         return VStack(alignment: .leading, spacing: 16) {
-            NoteTitle(title: "Stimmt alles?", subtitle: "Geht das Blatt zusammen durch, danach unterschreibt der Kunde.")
+            reviewTitle
             ScrollView {
                 VStack(spacing: 0) {
                     row("Kunde", n.customer.name, .customer)
@@ -77,14 +100,23 @@ struct DeliveryNoteCheckStep: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            if let message = model.message {
-                Text(message).font(JKFont.regular(14)).foregroundStyle(.red)
-                Button("Noch einmal versuchen") { Task { await model.ensureNumber() } }.buttonStyle(.noteSecondary)
-            }
-            Button("Passt, Kunde unterschreibt") { signing = true }
-                .buttonStyle(.notePrimaryWide)
-                .disabled(!n.hasContent || n.number == nil || pdf == nil)
+            signButtons
         }
+    }
+
+    private var reviewTitle: some View {
+        NoteTitle(title: "Stimmt alles?", subtitle: "Geht das Blatt zusammen durch, danach unterschreibt der Kunde.")
+    }
+
+    @ViewBuilder
+    private var signButtons: some View {
+        if let message = model.message {
+            Text(message).font(JKFont.regular(14)).foregroundStyle(.red)
+            Button("Noch einmal versuchen") { Task { await model.ensureNumber() } }.buttonStyle(.noteSecondary)
+        }
+        Button("Passt, Kunde unterschreibt") { signing = true }
+            .buttonStyle(.notePrimaryWide)
+            .disabled(!model.note.hasContent || model.note.number == nil || pdf == nil)
     }
 
     private func count(_ n: Int, _ one: String, _ many: String) -> String { n == 0 ? "keine" : "\(n) \(n == 1 ? one : many)" }
@@ -108,41 +140,92 @@ struct DeliveryNoteCheckStep: View {
 
 private struct SignPanel: View {
     @State var name: String
+    let cramped: Bool
     let cancel: () -> Void
     let done: (NoteClosing) -> Void
     @State private var drawing = PKDrawing()
     @State private var askAbsent = false
 
+    /// iPhone quer: Unterschrift links, Knöpfe rechts
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    private static let sentence = "Ich bestätige die ausgeführten Arbeiten und den Erhalt der Ware auf allen Seiten."
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            NoteTitle(title: "Bitte unterschreiben", subtitle: "Ich bestätige die ausgeführten Arbeiten und den Erhalt der Ware auf allen Seiten.")
-            InkCanvas(drawing: $drawing, width: 4, label: "Unterschriftenfeld")
-                .background {
-                    RoundedRectangle(cornerRadius: 20).fill(.white)
-                    Rectangle().fill(Color(hex: 0xA9AEB6)).frame(height: 2).padding(.horizontal, 32).padding(.bottom, 44)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
+        Group {
+            if NoteLayout.isPhone { phone } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    NoteTitle(title: "Bitte unterschreiben", subtitle: Self.sentence)
+                    canvas.frame(minHeight: 120)
+                    nameField
+                    HStack(spacing: 10) {
+                        Button("Zurück", action: cancel).buttonStyle(.noteSecondary)
+                        clear
+                        Spacer(minLength: 0)
+                        absent
+                    }
+                    confirm
                 }
-                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine, lineWidth: 1.5))
-                .frame(minHeight: 120)
-            HStack(spacing: 12) {
-                Text("Name").font(JKFont.medium(16)).foregroundStyle(Color.jkText)
-                TextField("Name des Kunden", text: $name).jkInputField()
             }
-            HStack(spacing: 10) {
-                Button("Zurück", action: cancel).buttonStyle(.noteSecondary)
-                Button("Leeren") { drawing = PKDrawing() }.buttonStyle(.noteSecondary).disabled(drawing.strokes.isEmpty)
-                Spacer(minLength: 0)
-                Button("Kunde nicht da") { askAbsent = true }.buttonStyle(.noteSecondary)
-            }
-            Button("Bestätigen") { done(NoteClosing(signedBy: trimmed, signature: drawing.dataRepresentation())) }
-                .buttonStyle(.notePrimaryWide)
-                .disabled(drawing.strokes.isEmpty || trimmed.isEmpty)
         }
         .confirmationDialog("Ohne Unterschrift abschließen?", isPresented: $askAbsent, titleVisibility: .visible) {
             Button("Ohne Unterschrift abschließen") { done(NoteClosing()) }
         } message: { Text("Auf dem Lieferschein steht dann, dass der Kunde nicht vor Ort war.") }
+    }
+
+    private var phone: some View {
+        let flat = verticalSizeClass == .compact
+        let layout = flat ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 8) {
+                if flat { Text(Self.sentence).font(JKFont.regular(13)).foregroundStyle(Color.jkMuted) }
+                else if !cramped { NoteTitle(title: "Bitte unterschreiben", subtitle: Self.sentence) }
+                canvas
+            }
+            VStack(spacing: 10) {
+                nameField
+                if !(flat && cramped) {
+                    HStack(spacing: 10) {
+                        NoteIconButton(icon: "chevron.left", label: "Zurück", action: cancel)
+                        clear
+                        Spacer(minLength: 0)
+                        absent
+                    }
+                    confirm
+                }
+            }
+            .frame(width: flat ? 340 : nil)
+        }
+    }
+
+    private var canvas: some View {
+        InkCanvas(drawing: $drawing, width: 4, label: "Unterschriftenfeld")
+            .background {
+                RoundedRectangle(cornerRadius: 20).fill(.white)
+                Rectangle().fill(Color(hex: 0xA9AEB6)).frame(height: 2).padding(.horizontal, 32).padding(.bottom, 44)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine, lineWidth: 1.5))
+    }
+
+    private var nameField: some View {
+        HStack(spacing: 12) {
+            Text("Name").font(JKFont.medium(16)).foregroundStyle(Color.jkText)
+            TextField("Name des Kunden", text: $name).jkInputField()
+        }
+    }
+
+    private var clear: some View {
+        Button("Leeren") { drawing = PKDrawing() }.buttonStyle(.noteSecondary).disabled(drawing.strokes.isEmpty)
+    }
+
+    private var absent: some View { Button("Kunde nicht da") { askAbsent = true }.buttonStyle(.noteSecondary) }
+
+    private var confirm: some View {
+        Button("Bestätigen") { done(NoteClosing(signedBy: trimmed, signature: drawing.dataRepresentation())) }
+            .buttonStyle(.notePrimaryWide)
+            .disabled(drawing.strokes.isEmpty || trimmed.isEmpty)
     }
 }
 
@@ -180,26 +263,22 @@ struct SendPanel: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(status, systemImage: "checkmark").font(JKFont.medium(15)).foregroundStyle(.green)
-            NoteTitle(title: "Wohin mit dem PDF?")
+            if !NoteLayout.isPhone { head }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if NoteLayout.isPhone { head }
                     if mailReady { mailOptions } else {
                         Text("E-Mails lassen sich gerade nicht verschicken. Das PDF wird nur gespeichert.")
                             .font(JKFont.regular(15)).foregroundStyle(Color.jkMuted).padding(.vertical, 12)
                     }
                     if !alreadySaved { folder }
+                    if NoteLayout.isPhone { reopenButton.padding(.vertical, 12) }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
             if let error { Text(error).font(JKFont.regular(14)).foregroundStyle(.red) }
-            if let reopen, !working {
-                Button("Doch noch etwas ändern") { askReopen = true }.font(JKFont.medium(15)).foregroundStyle(Color.jkBlue).buttonStyle(.plain)
-                    .confirmationDialog("Unterschrift löschen?", isPresented: $askReopen, titleVisibility: .visible) {
-                        Button("Unterschrift löschen und ändern", role: .destructive, action: reopen)
-                    } message: { Text("Der Kunde muss danach noch einmal unterschreiben.") }
-            }
+            if !NoteLayout.isPhone { reopenButton }
             Button { Task { await go() } } label: {
                 if working { ProgressView().tint(.white) } else {
                     Text(alreadySaved ? "Senden" : sends ? "Senden und speichern" : "Nur speichern")
@@ -207,6 +286,23 @@ struct SendPanel: View {
             }
             .buttonStyle(.notePrimaryWide)
             .disabled(working || (sendsToCustomer && !emailValid) || (alreadySaved && !sends))
+        }
+    }
+
+    private var head: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label(status, systemImage: "checkmark").font(JKFont.medium(15)).foregroundStyle(.green)
+            NoteTitle(title: "Wohin mit dem PDF?")
+        }
+    }
+
+    @ViewBuilder
+    private var reopenButton: some View {
+        if let reopen, !working {
+            Button("Doch noch etwas ändern") { askReopen = true }.font(JKFont.medium(15)).foregroundStyle(Color.jkBlue).buttonStyle(.plain)
+                .confirmationDialog("Unterschrift löschen?", isPresented: $askReopen, titleVisibility: .visible) {
+                    Button("Unterschrift löschen und ändern", role: .destructive, action: reopen)
+                } message: { Text("Der Kunde muss danach noch einmal unterschreiben.") }
         }
     }
 

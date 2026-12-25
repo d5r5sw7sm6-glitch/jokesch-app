@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Reiter „Lieferscheine“ auf dem iPad: neuen beginnen, angefangene fortsetzen, fertige ansehen
+/// Lieferscheine (iPad: Reiter „LS“, iPhone: unter „Mehr“): neuen beginnen, angefangene fortsetzen, fertige ansehen
 struct DeliveryNotesView: View {
     @Environment(APIClient.self) private var api
     private var store: DeliveryNoteStore { .shared }
@@ -8,6 +8,16 @@ struct DeliveryNotesView: View {
     private enum Source: String, CaseIterable, Identifiable {
         case today = "Heute im Kalender", hiw = "Aus HIW suchen", order = "Offener Auftrag", free = "Frei eintragen"
         var id: String { rawValue }
+        /// Auf dem iPhone ist die Leiste schmal
+        @MainActor var label: String {
+            guard NoteLayout.isPhone else { return rawValue }
+            return switch self {
+            case .today: "Heute"
+            case .hiw: "HIW"
+            case .order: "Auftrag"
+            case .free: "Frei"
+            }
+        }
     }
 
     @State private var source = Source.today
@@ -24,50 +34,47 @@ struct DeliveryNotesView: View {
     @State private var searchOrder = false
     @State private var pickedOrder: HiwOrder?
 
-    /// Entwürfe von einem anderen iPad, die hier noch nicht liegen
+    /// Entwürfe von einem anderen Gerät, die hier noch nicht liegen
     private var remoteDrafts: [DeliveryNoteRow] { rows.filter { $0.isDraft && store.entries[$0.id] == nil } }
     private var finished: [DeliveryNoteRow] { rows.filter { !$0.isDraft } }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    NoteTitle(title: "Für wen ist der Lieferschein?")
-                    Picker("Kunde", selection: $source) { ForEach(Source.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented)
-                    if let error { Text(error).font(JKFont.regular(15)).foregroundStyle(.red) }
-                    switch source {
-                    case .today: today
-                    case .hiw: search
-                    case .order: order
-                    case .free: free
-                    }
-                    drafts
-                    done
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                NoteTitle(title: "Für wen ist der Lieferschein?")
+                Picker("Kunde", selection: $source) { ForEach(Source.allCases) { Text($0.label).tag($0) } }
+                    .pickerStyle(.segmented)
+                if let error { Text(error).font(JKFont.regular(15)).foregroundStyle(.red) }
+                switch source {
+                case .today: today
+                case .hiw: search
+                case .order: order
+                case .free: free
                 }
-                .padding(24)
-                .frame(maxWidth: 1000)
-                .frame(maxWidth: .infinity)
+                drafts
+                done
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Color.jkBackground.ignoresSafeArea())
-            .navigationTitle("Lieferscheine")
-            .navigationBarTitleDisplayMode(.inline)
-            .jkLogoToolbar()
-            .task { await load() }
-            .refreshable { await load() }
-            .task(id: query) { await find() }
-            .fullScreenCover(item: Binding(get: { editing.map(Editing.init) }, set: { editing = $0?.model }), onDismiss: { Task { await load() } }) {
-                DeliveryNoteEditor(model: $0.model)
-            }
-            // Erst öffnen, wenn die Auswahl zu ist: Zwei Fenster gleichzeitig zeigt iPadOS nicht
-            .sheet(isPresented: $searchOrder, onDismiss: startFromOrder) { HiwOrderPicker(customer: nil) { pickedOrder = $0 } }
-            .sheet(item: $showing) { FinishedNoteSheet(row: $0) }
-            .confirmationDialog("Angefangenen Lieferschein löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible, presenting: deleting) { n in
-                Button("Löschen", role: .destructive) { Task { await delete(n) } }
-            } message: { n in Text(n.customer.name) }
+            .padding(NoteLayout.isPhone ? 16 : 24)
+            .frame(maxWidth: 1000)
+            .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color.jkBackground.ignoresSafeArea())
+        .navigationTitle("Lieferscheine")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refreshable { await load() }
+        .task(id: query) { await find() }
+        .fullScreenCover(item: Binding(get: { editing.map(Editing.init) }, set: { editing = $0?.model }), onDismiss: { Task { await load() } }) {
+            DeliveryNoteEditor(model: $0.model)
+        }
+        // Erst öffnen, wenn die Auswahl zu ist: Zwei Fenster gleichzeitig zeigt iPadOS nicht
+        .sheet(isPresented: $searchOrder, onDismiss: startFromOrder) { HiwOrderPicker(customer: nil) { pickedOrder = $0 } }
+        .sheet(item: $showing) { FinishedNoteSheet(row: $0) }
+        .confirmationDialog("Angefangenen Lieferschein löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { n in
+            Button("Löschen", role: .destructive) { Task { await delete(n) } }
+        } message: { n in Text(n.customer.name) }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
@@ -84,7 +91,7 @@ struct DeliveryNotesView: View {
             Text("Heute steht kein Termin im Kalender. Du kannst den Kunden suchen oder frei eintragen.")
                 .font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
         }
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 16, alignment: .top)], spacing: 16) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: NoteLayout.isPhone ? 300 : 340), spacing: 16, alignment: .top)], spacing: 16) {
             ForEach(events) { e in
                 let c = NoteCustomer(e)
                 VStack(alignment: .leading, spacing: 10) {
@@ -162,7 +169,7 @@ struct DeliveryNotesView: View {
                     }
                 }
                 ForEach(remoteDrafts) { r in
-                    noteRow(r.customerName, "Von einem anderen iPad, \(r.updated.formatted(date: .abbreviated, time: .shortened))", "Weiter ausfüllen") {
+                    noteRow(r.customerName, "Von einem anderen Gerät, \(r.updated.formatted(date: .abbreviated, time: .shortened))", "Weiter ausfüllen") {
                         Task { await openRemote(r.id) }
                     }
                 }
@@ -202,10 +209,11 @@ struct DeliveryNotesView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(JKFont.semibold(16)).foregroundStyle(Color.jkText)
                     if !subtitle.isEmpty { Text(subtitle).font(JKFont.regular(14)).foregroundStyle(Color.jkMuted) }
+                    if NoteLayout.isPhone { Text(trailing).font(JKFont.medium(15)).foregroundStyle(Color.jkBlue) }
                 }
                 .multilineTextAlignment(.leading)
-                Spacer()
-                Text(trailing).font(JKFont.medium(15)).foregroundStyle(Color.jkBlue)
+                Spacer(minLength: 0)
+                if !NoteLayout.isPhone { Text(trailing).font(JKFont.medium(15)).foregroundStyle(Color.jkBlue) }
             }
             .padding(.vertical, 10)
             .frame(minHeight: 60)
@@ -227,8 +235,7 @@ struct DeliveryNotesView: View {
         _ = try? await api.deliveryNoteInfo()
         for e in store.entries.values where !e.synced && editing?.note.id != e.note.id {
             do {
-                try await api.saveDeliveryNote(e.note)
-                store.markSynced(e.note)
+                store.markSynced(e.note, version: try await api.saveDeliveryNote(e.note))
             } catch APIError.http(409, _) {
                 // Schon abgeschlossen, nur die Antwort kam damals nicht an
                 store.remove(e.note.id)
@@ -238,9 +245,20 @@ struct DeliveryNotesView: View {
             rows = try await api.deliveryNotes()
             error = nil
             for r in rows where !r.isDraft { store.remove(r.id) }
+            await updateDrafts()
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// Entwürfe, an denen inzwischen auf einem anderen Gerät gearbeitet wurde, neu holen
+    private func updateDrafts() async {
+        for r in rows where r.isDraft {
+            guard let old = store.entries[r.id], old.synced, old.version != r.updatedAt, let new = try? await api.deliveryNote(r.id).data,
+                  // Hier inzwischen geöffnet oder geändert: nicht überschreiben
+                  editing?.note.id != r.id, let now = store.entries[r.id], now.synced, now.version == old.version else { continue }
+            store.save(new, synced: true, version: r.updatedAt)
+        }
     }
 
     private func find() async {
@@ -265,7 +283,7 @@ struct DeliveryNotesView: View {
     private func openRemote(_ id: String) async {
         do {
             let detail = try await api.deliveryNote(id)
-            store.save(detail.data, synced: true)
+            store.save(detail.data, synced: true, version: rows.first { $0.id == id }?.updatedAt)
             open(detail.data)
         } catch { self.error = error.localizedDescription }
     }
@@ -316,7 +334,7 @@ private struct FinishedNoteSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.jkBackground.ignoresSafeArea())
-            .navigationTitle("\(row.number ?? "Lieferschein"), \(pageText)")
+            .navigationTitle(NoteLayout.isPhone ? row.number ?? "Lieferschein" : "\(row.number ?? "Lieferschein"), \(pageText)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } }
@@ -331,7 +349,7 @@ private struct FinishedNoteSheet: View {
                               guard let send else { return nil }
                               return try await api.sendDeliveryNote(row.id, send)
                           }, onDone: { sending = false })
-                    .padding(28)
+                    .padding(NoteLayout.isPhone ? 20 : 28)
                     .background(Color.jkBackground.ignoresSafeArea())
             }
         }

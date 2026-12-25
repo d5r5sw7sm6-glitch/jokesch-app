@@ -9,7 +9,7 @@ configFiles:
   Release: Config.xcconfig
 settings:
   base:
-    MARKETING_VERSION: 0.1.5
+    MARKETING_VERSION: 0.1.6
     CURRENT_PROJECT_VERSION: 1
     SWIFT_VERSION: "5.10"
 targets:
