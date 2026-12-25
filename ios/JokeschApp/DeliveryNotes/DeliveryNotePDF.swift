@@ -100,12 +100,21 @@ struct DeliveryNotePDF {
         c.cgContext.strokeLineSegments(between: [CGPoint(x: from, y: y), CGPoint(x: to, y: y)])
     }
 
+    private static let logoSize = CGSize(width: 200, height: 200 * 67.6 / 415)
+    /// Direkt im PDF gefärbt würde das Logo ein schwarzer Balken. Achtfach aufgelöst bleibt es auch im Druck scharf.
+    private static let logo: UIImage? = {
+        guard let image = UIImage(named: "Logo")?.withTintColor(black, renderingMode: .alwaysOriginal) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 8
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: logoSize, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: logoSize)) }
+    }()
+
     private func head(_ l: Layout) {
         let sender = Self.text([company.street, company.city, "Telefon \(company.phone)", company.email].joined(separator: "\n"), 9, "Regular", Self.gray, .right)
         l.add(72) { y in { _ in
-            Self.black.setFill()
-            // Vorlage nicht als Bild, damit das Logo im PDF scharf bleibt
-            UIImage(named: "Logo")?.withTintColor(Self.black, renderingMode: .alwaysOriginal).draw(in: CGRect(x: Self.left, y: y, width: 200, height: 200 * 67.6 / 415))
+            // Die Vorlage hat links Leerraum, das Logo soll mit dem Text abschließen
+            Self.logo?.draw(in: CGRect(origin: CGPoint(x: Self.left - 11, y: y), size: Self.logoSize))
             Self.draw(sender, CGRect(x: Self.left + 250, y: y, width: width - 250, height: 64))
         } }
         let c = note.customer

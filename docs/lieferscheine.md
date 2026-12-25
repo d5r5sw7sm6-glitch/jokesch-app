@@ -2,7 +2,7 @@
 
 Mitarbeiter füllen den Lieferschein beim Kunden in fünf Schritten aus (Kunde, Zeit, Arbeiten, Produkte, Abgleich).
 Der Kunde unterschreibt, das PDF liegt danach auf dem Server und geht auf Wunsch per E-Mail raus.
-Den Reiter „Lieferscheine“ gibt es nur auf dem iPad, nicht auf iPhone und Mac.
+Den Reiter „Scheine“ gibt es nur auf dem iPad, nicht auf iPhone und Mac.
 
 ## Ablauf und Regeln
 

@@ -15,7 +15,8 @@ enum AppTab: Hashable, CaseIterable {
         case .chat: "Chat"
         case .kalender: "Kalender"
         case .kunden: "Kunden"
-        case .lieferscheine: "Lieferscheine"
+        // Kurz, sonst passen auf dem iPad hochkant nicht alle Reiter in die Leiste
+        case .lieferscheine: "Scheine"
         case .mehr: "Mehr"
         }
     }

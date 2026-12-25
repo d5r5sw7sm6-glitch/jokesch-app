@@ -3,6 +3,8 @@ import SwiftUI
 /// Schritt 3: Was wurde gemacht?
 struct DeliveryNoteWorksStep: View {
     @Bindable var model: DeliveryNoteModel
+    /// Tastatur im Querformat offen: Platz für Eingabe und Liste
+    var cramped = false
     @State private var text = ""
     @State private var speechError: String?
     @State private var sketch: SketchTarget?
@@ -18,9 +20,9 @@ struct DeliveryNoteWorksStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                NoteTitle(title: "Was wurde gemacht?", subtitle: "Eine Zeile je Arbeit. Beim Diktieren trennt „neue Zeile“.")
+                NoteTitle(title: "Was wurde gemacht?", subtitle: cramped ? nil : "Eine Zeile je Arbeit. Beim Diktieren trennt „neue Zeile“.")
                 Spacer()
-                Button { sketch = SketchTarget() } label: { Label("Skizze zeichnen", systemImage: "pencil.tip.crop.circle") }
+                Button { UIApplication.shared.hideKeyboard(); sketch = SketchTarget() } label: { Label("Skizze zeichnen", systemImage: "pencil.tip.crop.circle") }
                     .buttonStyle(.noteSecondary)
             }
             HStack(alignment: .bottom, spacing: 12) {
@@ -34,12 +36,14 @@ struct DeliveryNoteWorksStep: View {
                     .disabled(NoteWork.lines(text).isEmpty)
             }
             if let speechError { Text(speechError).font(JKFont.regular(14)).foregroundStyle(.red) }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(Self.common, id: \.self) { w in Button(w) { add(w) }.buttonStyle(.noteSecondary) }
+            if !cramped {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Self.common, id: \.self) { w in Button(w) { add(w) }.buttonStyle(.noteSecondary) }
+                    }
                 }
+                if !model.note.sketches.isEmpty { sketches }
             }
-            if !model.note.sketches.isEmpty { sketches }
             NoteList(isEmpty: model.note.works.isEmpty, hint: "Noch keine Arbeit eingetragen", count: model.note.works.count) {
                 ForEach(Array($model.note.works.enumerated()), id: \.element.id) { i, $work in
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
@@ -104,6 +108,7 @@ struct DeliveryNoteWorksStep: View {
 /// Schritt 4: Was wurde geliefert?
 struct DeliveryNoteProductsStep: View {
     @Bindable var model: DeliveryNoteModel
+    var cramped = false
     @State private var text = ""
     @State private var speechError: String?
 
@@ -116,7 +121,7 @@ struct DeliveryNoteProductsStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            NoteTitle(title: "Was wurde geliefert?", subtitle: "Menge einfach davor schreiben oder sprechen, zum Beispiel „6 HDMI-Kabel“ oder „25 m Koaxkabel“.")
+            NoteTitle(title: "Was wurde geliefert?", subtitle: cramped ? nil : "Menge einfach davor schreiben oder sprechen, zum Beispiel „6 HDMI-Kabel“ oder „25 m Koaxkabel“.")
             HStack(alignment: .bottom, spacing: 12) {
                 DictationButton(text: $text, separator: ", ", error: $speechError)
                 TextField("Menge und Produkt", text: $text, axis: .vertical)
@@ -128,7 +133,7 @@ struct DeliveryNoteProductsStep: View {
                     .disabled(NoteProduct.parse(text).isEmpty)
             }
             if let speechError { Text(speechError).font(JKFont.regular(14)).foregroundStyle(.red) }
-            if !suggestions.isEmpty {
+            if !suggestions.isEmpty && !cramped {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(suggestions, id: \.self) { name in

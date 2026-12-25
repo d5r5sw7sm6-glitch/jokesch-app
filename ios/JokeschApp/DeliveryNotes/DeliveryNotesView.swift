@@ -68,7 +68,7 @@ struct DeliveryNotesView: View {
 
     private struct Editing: Identifiable {
         let model: DeliveryNoteModel
-        var id: String { model.note.id }
+        var id: ObjectIdentifier { ObjectIdentifier(model) }
     }
 
     // MARK: Kunde wählen

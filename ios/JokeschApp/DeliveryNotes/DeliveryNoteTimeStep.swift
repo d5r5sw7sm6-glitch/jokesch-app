@@ -205,14 +205,15 @@ struct DeliveryNoteTimeStep: View {
                 Text(p.shortName).font(JKFont.semibold(16)).foregroundStyle(Color.jkText)
                 stepper("Von", span.from, "\(p.shortName) Beginn") { move(s, span.from + $0, span.to) }
                 stepper("Bis", span.to, "\(p.shortName) Ende") { move(s, span.from, span.to + $0) }
+                Text("Pause").font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
                 Picker("Pause", selection: Binding(get: { span.pause }, set: { setPause($0, s) })) {
-                    Text("Keine Pause").tag(0)
+                    Text("Keine").tag(0)
                     Text("30 Min.").tag(30)
                     Text("45 Min.").tag(45)
                     Text("60 Min.").tag(60)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 310)
+                .frame(width: 290)
                 .disabled(span.to - span.from <= 60)
                 if spans.count > 1 {
                     Button("Diese Zeit löschen") {
@@ -313,7 +314,7 @@ private struct TimeBar: View {
         .accessibilityLabel("Zeit von \(name)")
         .accessibilityValue(span.text)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(perform: select)
+        .accessibilityAction { select() }
     }
 
     private var handle: some View {

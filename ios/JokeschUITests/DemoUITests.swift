@@ -558,7 +558,7 @@ final class DemoUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
         XCUIDevice.shared.orientation = .landscapeLeft
         launch(["-darstellung", "hell"])
-        openTab("Lieferscheine")
+        openTab("Scheine")
         let start = app.buttons["Lieferschein starten für Villa B"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "Termin von heute fehlt")
         shot("lieferschein-01-kunde")
@@ -592,7 +592,10 @@ final class DemoUITests: XCTestCase {
         work.tap()
         work.typeText("TV-Wandhalter montiert neue Zeile Kabel im Technikraum verlegt und beschriftet")
         app.buttons["Eintragen"].tap()
-        for _ in 0..<12 { app.buttons["Kunde eingewiesen"].tap() }
+        shot("lieferschein-03-arbeiten-tastatur")
+        XCTAssertTrue(app.buttons["Schließen"].isHittable, "Kopfzeile ist mit Tastatur aus dem Bild gerutscht")
+        hideKeyboard()
+        for _ in 0..<32 { app.buttons["Kunde eingewiesen"].tap() }
         app.buttons["Skizze zeichnen"].tap()
         let paper = app.descendants(matching: .any)["Zeichenfläche"].firstMatch
         XCTAssertTrue(paper.waitForExistence(timeout: 10))
@@ -607,6 +610,8 @@ final class DemoUITests: XCTestCase {
         product.tap()
         product.typeText("6 HDMI-Kabel, 25 m Koaxkabel, 77 Zoll Fernseher")
         app.buttons["Eintragen"].tap()
+        shot("lieferschein-04-produkte-tastatur")
+        hideKeyboard()
         XCTAssertEqual(app.textFields["Menge HDMI-Kabel"].value as? String, "6")
         XCTAssertEqual(app.textFields["Menge Koaxkabel"].value as? String, "25")
         XCTAssertEqual(app.textFields["Menge 77 Zoll Fernseher"].value as? String, "1")
@@ -617,6 +622,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["Weiter zu: Abgleich"].tap()
         expect("Stimmt alles?")
         expect("3 Positionen")
+        expect("Seite 1 von 3", "zwei Seiten Text und die Skizze")
         shot("lieferschein-05-abgleich")
         let sign = app.buttons["Passt, Kunde unterschreibt"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
@@ -635,7 +641,7 @@ final class DemoUITests: XCTestCase {
         mail.tap()
         mail.typeText("kunde@example.com")
         XCTAssertTrue(app.switches["AGB mitschicken"].exists)
-        app.staticTexts["Wohin mit dem PDF?"].tap()
+        hideKeyboard()
         shot("lieferschein-07-versand")
         app.buttons["Senden und speichern"].tap()
         expect("Alles erledigt")
@@ -653,7 +659,8 @@ final class DemoUITests: XCTestCase {
     func testLieferscheinEntwurf() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
         launch(["-darstellung", "dunkel"])
-        openTab("Lieferscheine")
+        XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste")
+        openTab("Scheine")
         app.segmentedControls.buttons["Aus HIW suchen"].tap()
         let search = app.textFields["Name, Straße, Ort oder Kundennummer"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -677,6 +684,11 @@ final class DemoUITests: XCTestCase {
         app.buttons["Musterbau GmbH löschen"].tap()
         app.buttons["Löschen"].firstMatch.tap()
         XCTAssertTrue(draft.waitForNonExistence(timeout: 10), "Entwurf ist noch da")
+    }
+
+    private func hideKeyboard() {
+        let key = app.keyboards.buttons["Tastatur ausblenden"].firstMatch
+        if key.exists { key.tap() }
     }
 
     private func draw(on area: XCUIElement) {

@@ -7,6 +7,8 @@ struct DeliveryNoteEditor: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var preview: Data?
     @State private var pickCustomer = false
+    /// Tastatur im Querformat offen: nur zeigen, was zum Eintippen nötig ist, sonst rutscht die Kopfzeile aus dem Bild
+    @State private var cramped = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,19 +17,24 @@ struct DeliveryNoteEditor: View {
                 switch model.step {
                 case .customer: customer
                 case .time: DeliveryNoteTimeStep(model: model)
-                case .works: DeliveryNoteWorksStep(model: model)
-                case .products: DeliveryNoteProductsStep(model: model)
+                case .works: DeliveryNoteWorksStep(model: model, cramped: cramped)
+                case .products: DeliveryNoteProductsStep(model: model, cramped: cramped)
                 case .check: DeliveryNoteCheckStep(model: model) { dismiss() }
                 }
             }
-            .padding(.horizontal, 28).padding(.vertical, 20)
+            .padding(.horizontal, 28).padding(.vertical, cramped ? 10 : 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            if model.step != .check { footer }
+            if model.step != .check && !cramped { footer }
         }
         .background(Color.jkBackground.ignoresSafeArea())
         // Balken, Tabellen und Knöpfe brauchen feste Breiten
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .task { await model.load() }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+            guard let frame = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            cramped = frame.height > 200 && frame.minY < 600
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in cramped = false }
         .onChange(of: model.note) { model.changed() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.close() } }
         .onDisappear { model.close() }
@@ -44,22 +51,11 @@ struct DeliveryNoteEditor: View {
                 Text(model.note.customer.address).font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 4) {
-                ForEach(NoteStep.allCases) { s in
-                    Button { model.step = s } label: {
-                        Text("\(s.rawValue + 1). \(s.title)")
-                            .font(JKFont.medium(14)).lineLimit(1).fixedSize()
-                            .foregroundStyle(s == model.step ? .white : Color.jkText)
-                            .padding(.horizontal, 14).frame(height: 44)
-                            .background(s == model.step ? Color.jkBlue : .clear, in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.isLocked || (s != .customer && model.note.customer.isEmpty))
-                    .opacity(model.isLocked && s != .check ? 0.4 : 1)
-                    .accessibilityAddTraits(s == model.step ? .isSelected : [])
-                }
+            .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+            // Hochkant reicht der Platz nur für den Namen des aktuellen Schritts
+            ViewThatFits(in: .horizontal) {
+                steps(short: false)
+                steps(short: true)
             }
             Button("Schließen") { dismiss() }.font(JKFont.medium(15)).foregroundStyle(Color.jkBlue).fixedSize()
         }
@@ -67,6 +63,26 @@ struct DeliveryNoteEditor: View {
         .frame(height: 72)
         .background(Color.jkBackground2.ignoresSafeArea())
         .overlay(alignment: .bottom) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+
+    private func steps(short: Bool) -> some View {
+        HStack(spacing: 4) {
+            ForEach(NoteStep.allCases) { s in
+                Button { model.step = s } label: {
+                    Text(short && s != model.step ? "\(s.rawValue + 1)" : "\(s.rawValue + 1). \(s.title)")
+                        .font(JKFont.medium(14)).lineLimit(1).fixedSize()
+                        .foregroundStyle(s == model.step ? .white : Color.jkText)
+                        .padding(.horizontal, 14).frame(height: 44)
+                        .background(s == model.step ? Color.jkBlue : .clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isLocked || (s != .customer && model.note.customer.isEmpty))
+                .opacity(model.isLocked && s != .check ? 0.4 : 1)
+                .accessibilityLabel("\(s.rawValue + 1). \(s.title)")
+                .accessibilityAddTraits(s == model.step ? .isSelected : [])
+            }
+        }
     }
 
     private var footer: some View {
