@@ -906,7 +906,6 @@ final class DemoUITests: XCTestCase {
         shot("urlaub-08-stammdaten")
         app.buttons["Schließen"].tap()
 
-        app.buttons["Kalender"].firstMatch.tap()
         app.segmentedControls.buttons["Kalender"].tap()
         expect("Nicht da")
         app.buttons["Nächster Monat"].tap()
@@ -925,7 +924,20 @@ final class DemoUITests: XCTestCase {
         app.buttons["Urlaub beantragen"].tap()
         expect("Arbeitstage")
         shot("urlaub-12-antrag")
-        app.buttons["Abbrechen"].tap()
+        let send = app.buttons["Senden"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: send)], timeout: 10),
+                       .completed, "Der vorgeschlagene Tag lässt sich nicht beantragen")
+        send.tap()
+        expect("beantragt, noch nicht abgezogen")
+
+        // Der Chef genehmigt seinen eigenen Antrag
+        app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Anträge'")).firstMatch.tap()
+        expect("Erholungsurlaub, 1 Tag")
+        element("Erholungsurlaub, 1 Tag").tap()
+        XCTAssertTrue(app.buttons["Genehmigen"].waitForExistence(timeout: 10))
+        shot("urlaub-12b-eigener-antrag")
+        app.buttons["Genehmigen"].tap()
+        expect("Alles erledigt")
 
         // Vom Stundenkonto in denselben Antrag
         app.navigationBars.buttons.firstMatch.tap()

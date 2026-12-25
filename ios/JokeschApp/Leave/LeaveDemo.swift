@@ -56,20 +56,6 @@ final class LeaveDemo {
 
     // MARK: Rechnen
 
-    static func holidays(_ year: Int) -> [LeaveHoliday] {
-        let a = year % 19, b = year / 100, c = year % 100
-        let g = (b - (b + 8) / 25 + 1) / 3
-        let h = (19 * a + b - b / 4 - g + 15) % 30
-        let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
-        let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114
-        let easter = ISODate.parseDay(String(format: "%04d-%02d-%02d", year, n / 31, n % 31 + 1))!
-        func e(_ offset: Int) -> String { ISODate.day(Calendar.current.date(byAdding: .day, value: offset, to: easter)!) }
-        return [("\(year)-01-01", "Neujahr"), (e(-2), "Karfreitag"), (e(1), "Ostermontag"), ("\(year)-05-01", "Tag der Arbeit"),
-                (e(39), "Christi Himmelfahrt"), (e(50), "Pfingstmontag"), (e(60), "Fronleichnam"), ("\(year)-10-03", "Tag der Deutschen Einheit"),
-                ("\(year)-11-01", "Allerheiligen"), ("\(year)-12-25", "1. Weihnachtstag"), ("\(year)-12-26", "2. Weihnachtstag")]
-            .map { LeaveHoliday(date: $0.0, name: $0.1) }.sorted { $0.date < $1.date }
-    }
-
     private func each(_ from: String, _ to: String) -> [String] {
         guard let start = ISODate.parseDay(from) else { return [] }
         var out: [String] = []
@@ -93,7 +79,7 @@ final class LeaveDemo {
     private func count(_ user: String, _ q: LeaveInput) -> Count {
         var c = Count()
         let years = Set([q.from, q.to].compactMap { Int($0.prefix(4)) })
-        let feast = Dictionary(uniqueKeysWithValues: years.flatMap { Self.holidays($0) }.map { ($0.date, $0.name) })
+        let feast = Dictionary(uniqueKeysWithValues: years.flatMap { LeaveHoliday.nrw($0) }.map { ($0.date, $0.name) })
         for d in each(q.from, q.to) {
             if !isWorkday(user, d) { c.free += 1 } else if let f = feast[d] { c.holidays.append(f) }
             else if blocks.contains(where: { $0.kind == .ferien && $0.from <= d && d <= $0.to }) { c.closure += 1 }
@@ -133,7 +119,7 @@ final class LeaveDemo {
                 if r.status == .genehmigt { if d.date < today { a.taken += d.value } else { a.planned += d.value } }
             }
         }
-        let feast = Set(Self.holidays(year).map(\.date))
+        let feast = Set(LeaveHoliday.nrw(year).map(\.date))
         for d in Set(blocks.filter { $0.kind == .ferien }.flatMap { each($0.from, $0.to) }) where Int(d.prefix(4)) == year && isWorkday(user, d) && !feast.contains(d) {
             a.closureDays += 1
             if d < today { a.taken += 1 } else { a.planned += 1 }
@@ -281,10 +267,10 @@ final class LeaveDemo {
                              firstHalf: $0.firstHalf, lastHalf: $0.lastHalf, status: $0.status, kind: $0.kind)
             },
             blocks: blocks.filter { $0.from <= to && $0.to >= from },
-            holidays: years.flatMap { Self.holidays($0) }.filter { $0.date >= from && $0.date <= to })
+            holidays: years.flatMap { LeaveHoliday.nrw($0) }.filter { $0.date >= from && $0.date <= to })
     }
 
-    var rules: LeaveRules { LeaveRules(blocks: blocks, holidays: Self.holidays(thisYear), log: rulesLog) }
+    var rules: LeaveRules { LeaveRules(blocks: blocks, holidays: LeaveHoliday.nrw(thisYear), log: rulesLog) }
 
     func addBlock(_ b: LeaveBlockInput) -> LeaveRules {
         blocks.append(LeaveBlock(id: UUID().uuidString, kind: b.kind, name: b.name, from: b.from, to: b.to))

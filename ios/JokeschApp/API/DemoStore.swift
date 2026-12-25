@@ -580,7 +580,7 @@ final class DemoStore {
             entry("u-tim", .anfangsstand, -30, 990, .freigegeben, by: "u-max"),
             entry("u-tim", .ueberstunden, -1, 60, .offen),
             entry("u-lena", .anfangsstand, -30, 480, .freigegeben, by: "u-max"),
-            entry("u-lena", .freizeit, 2, 240, .offen, note: "Ab Mittag frei"),
+            entry("u-lena", .ueberstunden, -2, 120, .offen, note: "Lager aufgeräumt"),
             entry("u-sara", .anfangsstand, -30, 300, .freigegeben, by: "u-max"),
             entry("u-sara", .ueberstunden, -4, 45, .freigegeben, customer: "Erika Mustermann", nr: 10871, note: "Fernbedienung erklärt"),
         ]

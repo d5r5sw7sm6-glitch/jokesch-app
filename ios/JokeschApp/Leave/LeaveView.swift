@@ -44,12 +44,15 @@ struct LeaveView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .jkReadableWidth()
-            switch current {
-            case .mein: LeaveMineView()
-            case .antraege: LeaveRequestsView()
-            case .konten: LeaveAccountsView()
-            case .kalender: LeaveCalendarView()
+            Group {
+                switch current {
+                case .mein: LeaveMineView()
+                case .antraege: LeaveRequestsView()
+                case .konten: LeaveAccountsView()
+                case .kalender: LeaveCalendarView()
+                }
             }
+            .contentMargins(.top, 8, for: .scrollContent)
         }
         .font(JKFont.regular(16))
         .background(Color.jkBackground.ignoresSafeArea())
@@ -157,10 +160,9 @@ struct LeaveHint: View {
     let text: String
 
     var body: some View {
-        Label {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true)
             Text(text).font(JKFont.regular(15)).foregroundStyle(Color.jkText)
-        } icon: {
-            Image(systemName: icon).foregroundStyle(color)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .listRowBackground(color.opacity(0.14))
@@ -318,8 +320,10 @@ struct LeaveFormView: View {
         self.onSaved = onSaved
         let hours = kind == .ueberstunden && (1..<480).contains(minutes)
         _kind = State(initialValue: kind)
-        _from = State(initialValue: date)
-        _to = State(initialValue: date)
+        // Heute kann Wochenende oder Feiertag sein, dann beginnt der Vorschlag am nächsten Arbeitstag
+        let start = Calendar.current.isDateInToday(date) ? LeaveHoliday.nextWorkday(from: date) : date
+        _from = State(initialValue: start)
+        _to = State(initialValue: start)
         _portion = State(initialValue: hours ? .stunden : .ganz)
         _minutes = State(initialValue: hours ? max(15, minutes / 15 * 15) : 120)
     }
@@ -384,7 +388,7 @@ struct LeaveFormView: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .keyboardDismissable()
-            .navigationTitle(userId == nil ? "Freie Tage beantragen" : "Freie Tage eintragen")
+            .navigationTitle(userId == nil ? "Neuer Antrag" : "Eintragen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
@@ -627,14 +631,21 @@ struct LeaveDetailView: View {
     }
 
     private func change(_ title: String, _ before: String, _ after: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
+        let values = HStack {
             Text(before).foregroundStyle(Color.jkMuted)
             Image(systemName: "arrow.right").font(.system(size: 12)).foregroundStyle(Color.jkMuted).accessibilityLabel("danach")
             Text(after).font(JKFont.semibold(16))
         }
-        .lineLimit(1).minimumScaleFactor(0.7)
+        // Passt es nicht nebeneinander (große Schrift), stehen die Werte unter dem Namen
+        return ViewThatFits(in: .horizontal) {
+            HStack { Text(title); Spacer(); values }.lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) { Text(title); values.lineLimit(1) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                Text("Jetzt: \(before)").foregroundStyle(Color.jkMuted)
+                Text("Danach: \(after)").font(JKFont.semibold(16))
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 

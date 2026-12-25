@@ -243,6 +243,29 @@ struct LeaveBlockInput: Encodable {
 struct LeaveHoliday: Codable, Hashable {
     var date: String
     var name: String
+
+    /// Feiertage in NRW, gerechnet wie auf dem Server (`server/src/leave-days.ts`)
+    static func nrw(_ year: Int) -> [LeaveHoliday] {
+        let a = year % 19, b = year / 100, c = year % 100
+        let g = (b - (b + 8) / 25 + 1) / 3
+        let h = (19 * a + b - b / 4 - g + 15) % 30
+        let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+        let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114
+        let easter = ISODate.parseDay(String(format: "%04d-%02d-%02d", year, n / 31, n % 31 + 1))!
+        func e(_ offset: Int) -> String { ISODate.day(Calendar.current.date(byAdding: .day, value: offset, to: easter)!) }
+        return [("\(year)-01-01", "Neujahr"), (e(-2), "Karfreitag"), (e(1), "Ostermontag"), ("\(year)-05-01", "Tag der Arbeit"),
+                (e(39), "Christi Himmelfahrt"), (e(50), "Pfingstmontag"), (e(60), "Fronleichnam"), ("\(year)-10-03", "Tag der Deutschen Einheit"),
+                ("\(year)-11-01", "Allerheiligen"), ("\(year)-12-25", "1. Weihnachtstag"), ("\(year)-12-26", "2. Weihnachtstag")]
+            .map { LeaveHoliday(date: $0.0, name: $0.1) }.sorted { $0.date < $1.date }
+    }
+
+    /// Heute oder der nächste Tag von Montag bis Freitag ohne Feiertag
+    static func nextWorkday(from start: Date = Date()) -> Date {
+        let cal = Calendar.current
+        return (0..<14).lazy.compactMap { cal.date(byAdding: .day, value: $0, to: start) }.first { day in
+            !cal.isDateInWeekend(day) && !nrw(cal.component(.year, from: day)).contains { $0.date == ISODate.day(day) }
+        } ?? start
+    }
 }
 
 /// Wer ist wann nicht da? `kind` fehlt, wenn einen der Grund nichts angeht.

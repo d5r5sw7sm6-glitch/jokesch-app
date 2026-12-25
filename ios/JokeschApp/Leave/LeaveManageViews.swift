@@ -179,8 +179,8 @@ struct LeaveAccountView: View {
 
     private var master: some View {
         Section {
-            field("Anspruch \(year) in Tagen", "z. B. 28", $claim)
-            field("Übertrag aus \(year - 1) in Tagen", "Rest des Vorjahres", $carry)
+            field("Anspruch \(year)", "z. B. 28", $claim)
+            field("Übertrag aus \(year - 1)", "automatisch", $carry)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Arbeitstage").font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                 HStack(spacing: 6) {
@@ -200,7 +200,7 @@ struct LeaveAccountView: View {
             if daysChanged { DatePicker("Neue Arbeitstage ab", selection: $daysFrom, displayedComponents: .date) }
             optionalDate("Eintritt", $entry)
             optionalDate("Austritt", $exit)
-        } header: { Text("Stammdaten") } footer: {
+        } header: { Text("Stammdaten, Angaben in Tagen") } footer: {
             Text("Bleibt der Übertrag leer, nimmt die App den Rest des Vorjahres. Neue Arbeitstage ändern früheren Urlaub nicht.").font(JKFont.light(13))
         }
         .listRowBackground(Color.jkSurface)
@@ -217,10 +217,11 @@ struct LeaveAccountView: View {
     }
 
     private func field(_ title: String, _ hint: String, _ text: Binding<String>) -> some View {
-        LabeledContent {
+        HStack {
+            Text(verbatim: title).layoutPriority(1).accessibilityHidden(true)
             TextField(hint, text: text).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
                 .accessibilityLabel(title)
-        } label: { Text(verbatim: title) }
+        }
     }
 
     @ViewBuilder
