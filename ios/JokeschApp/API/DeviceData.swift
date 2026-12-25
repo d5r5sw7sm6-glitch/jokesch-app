@@ -18,9 +18,10 @@ enum DeviceData {
         return Date().timeIntervalSince(last) > Double(offlineDays) * 86_400
     }
 
-    /// Kunden, Vorschauen, geöffnete Dateien und Offline-Stand löschen
+    /// Kunden, angefangene Lieferscheine, Vorschauen, geöffnete Dateien und Offline-Stand löschen
     static func wipe() async {
         RecentCustomers.clear()
+        DeliveryNoteStore.shared.clear()
         FileThumbnails.shared.clear()
         URLCache.shared.removeAllCachedResponses()
         UserDefaults.standard.removeObject(forKey: lastOnlineKey)

@@ -1,7 +1,13 @@
 import SwiftUI
 
 enum AppTab: Hashable, CaseIterable {
-    case projekte, chat, kalender, kunden, mehr
+    case projekte, chat, kalender, kunden, lieferscheine, mehr
+
+    /// Lieferscheine gibt es nur auf dem iPad, weil der Kunde dort unterschreibt
+    @MainActor static var shown: [AppTab] {
+        let hasNotes = UIDevice.current.userInterfaceIdiom == .pad && !JKPlatform.isMac
+        return allCases.filter { $0 != .lieferscheine || hasNotes }
+    }
 
     var title: String {
         switch self {
@@ -9,6 +15,7 @@ enum AppTab: Hashable, CaseIterable {
         case .chat: "Chat"
         case .kalender: "Kalender"
         case .kunden: "Kunden"
+        case .lieferscheine: "Lieferscheine"
         case .mehr: "Mehr"
         }
     }
@@ -19,6 +26,7 @@ enum AppTab: Hashable, CaseIterable {
         case .chat: "bubble.left.and.bubble.right"
         case .kalender: "calendar"
         case .kunden: "person.crop.rectangle.stack"
+        case .lieferscheine: "signature"
         case .mehr: "ellipsis.circle"
         }
     }
@@ -66,14 +74,14 @@ struct MainTabView: View {
     private var tabs: some View {
         if #available(iOS 18.0, *) {
             TabView(selection: $tab) {
-                ForEach(AppTab.allCases, id: \.self) { t in
+                ForEach(AppTab.shown, id: \.self) { t in
                     Tab(value: t, role: t.role) { page(t) } label: { barLabel(t) }
                         .badge(badges[t] ?? 0)
                 }
             }
         } else {
             TabView(selection: $tab) {
-                ForEach(AppTab.allCases, id: \.self) { t in
+                ForEach(AppTab.shown, id: \.self) { t in
                     page(t)
                         .tabItem { barLabel(t) }
                         .badge(badges[t] ?? 0)
@@ -101,6 +109,7 @@ struct MainTabView: View {
             case .chat: ChatListView()
             case .kalender: CalendarView()
             case .kunden: CustomersView()
+            case .lieferscheine: DeliveryNotesView()
             case .mehr: MoreView()
             }
         }
@@ -193,7 +202,7 @@ struct SideTabRail: View {
     var body: some View {
         VStack(spacing: 6) {
             Spacer(minLength: 0)
-            ForEach(AppTab.allCases, id: \.self) { t in
+            ForEach(AppTab.shown, id: \.self) { t in
                 Button { selection = t } label: {
                     Image(systemName: t.icon)
                         .font(.system(size: 22))

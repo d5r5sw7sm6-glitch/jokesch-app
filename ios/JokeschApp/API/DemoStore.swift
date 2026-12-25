@@ -20,6 +20,11 @@ final class DemoStore {
     /// Zeitpunkt, bis zu dem ein Chat gelesen wurde
     var lastRead: [String: Date] = [:]
 
+    /// Lieferscheine, siehe DeliveryNoteDemo.swift
+    var demoNotes: [String: DeliveryNote] = [:]
+    var demoNoteRows: [String: DeliveryNoteRow] = [:]
+    var deliveryNotePDFs: [String: Data] = [:]
+
     private init() {
         let team = [
             ("u-max", "Max Keller", Role.projektleiter),

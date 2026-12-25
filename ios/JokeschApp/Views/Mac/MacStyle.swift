@@ -284,7 +284,7 @@ struct MacSidebar: View {
             }
             .padding(.leading, JKMac.pt(8))
             .padding(.bottom, JKMac.pt(12))
-            ForEach(Array(AppTab.allCases.enumerated()), id: \.element) { i, t in
+            ForEach(Array(AppTab.shown.enumerated()), id: \.element) { i, t in
                 row(t).keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
             Spacer(minLength: 0)
