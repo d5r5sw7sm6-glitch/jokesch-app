@@ -244,8 +244,7 @@ private struct ProductRow: View {
     }
 }
 
-/// Mengenfeld, übernimmt jede Ziffer sofort. Erst beim Verlassen des Feldes übernommen, verschluckt der Wechsel sonst den
-/// ersten Tipp auf einen Knopf.
+/// Mengenfeld: Antippen leert es (die alte Menge bleibt grau stehen), jede Ziffer gilt sofort.
 struct AmountField: View {
     @Binding var amount: Double
     let label: String
@@ -255,7 +254,7 @@ struct AmountField: View {
     private var typed: Double? { Double(text.replacing(",", with: ".")) }
 
     var body: some View {
-        TextField("Menge", text: $text)
+        TextField("Menge", text: $text, prompt: Text(Hours.number(amount)))
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.center)
             .font(JKFont.semibold(17)).monospacedDigit()
@@ -266,7 +265,7 @@ struct AmountField: View {
             .accessibilityLabel(label)
             .onChange(of: text) { if let typed, typed >= 0, typed < 100_000, typed != amount { amount = typed } }
             .onChange(of: amount, initial: true) { if typed != amount { text = Hours.number(amount) } }
-            .onChange(of: focused) { if !focused { text = Hours.number(amount) } }
+            .onChange(of: focused) { text = focused ? "" : Hours.number(amount) }
     }
 }
 

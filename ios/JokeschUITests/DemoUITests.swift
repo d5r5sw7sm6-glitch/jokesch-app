@@ -808,7 +808,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["2 Positionen übernehmen"].tap()
         XCTAssertTrue(beamer.waitForNonExistence(timeout: 10), "Auswahl schließt nicht beim ersten Tipp")
         XCTAssertTrue(typed.waitForExistence(timeout: 10))
-        XCTAssertTrue((typed.value as? String ?? "").contains("5"), "Getippte Menge fehlt")
+        XCTAssertEqual(typed.value as? String, "5", "Getippte Menge ersetzt die alte nicht")
 
         // Vorschläge: Leiste und ganze Liste
         app.buttons["Koaxialkabel Vollkupfer"].tap()
