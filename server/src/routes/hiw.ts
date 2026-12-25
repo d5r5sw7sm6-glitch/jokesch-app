@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { HiwTierCache, type HiwCategoryCache, type HiwCustomerProvider } from "../hiw.js";
+import { filterOrders, HiwOrderCache, HiwTierCache, MAX_ORDERS, type HiwCategoryCache, type HiwCustomerProvider } from "../hiw.js";
 
 const searchQuery = z.object({ q: z.string().trim().max(120).default("") });
 const kundnrParam = z.object({ kundnr: z.coerce.number().int().min(1).max(2147483647) });
@@ -12,6 +12,7 @@ const notReady = "Der Kundenstamm aus HIW ist auf dem Server noch nicht eingeric
 /** Kundensuche in HIW, z. B. beim Anlegen eines Termins. Nur lesen. */
 export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null, categories?: HiwCategoryCache) {
   const tiers = new HiwTierCache(hiw, (m) => app.log.warn(m));
+  const orders = hiw?.openOrders ? new HiwOrderCache(() => hiw.openOrders!()) : null;
 
   /** Farben (Unterkategorien) des HIW-Kalenders, z. B. für die Auswahl beim Benutzer und beim Termin */
   app.get("/hiw/categories", async (_req, reply) => {
@@ -49,5 +50,20 @@ export function hiwRoutes(app: FastifyInstance, hiw: HiwCustomerProvider | null,
     const { kundnr } = kundnrParam.parse(req.params);
     const { offset } = karteiQuery.parse(req.query);
     return hiw.kartei(kundnr, offset);
+  });
+
+  /** Offene Aufträge eines Kunden, neueste zuerst */
+  app.get("/hiw/customers/:kundnr/auftraege", async (req, reply) => {
+    if (!hiw?.openOrders) return reply.code(503).send({ error: notReady });
+    const { kundnr } = kundnrParam.parse(req.params);
+    return { orders: await hiw.openOrders(kundnr), more: false };
+  });
+
+  /** Suche in allen offenen Aufträgen, z. B. im Termin; ohne Suchwort die neuesten */
+  app.get("/hiw/auftraege", async (req, reply) => {
+    if (!orders) return reply.code(503).send({ error: notReady });
+    const { q } = searchQuery.parse(req.query);
+    const found = filterOrders(await orders.list(), q);
+    return { orders: found.slice(0, MAX_ORDERS), more: found.length > MAX_ORDERS };
   });
 }

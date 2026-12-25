@@ -94,6 +94,49 @@ final class DemoUITests: XCTestCase {
         shot("kunden-05-zuletzt")
     }
 
+    /// Offene Aufträge auf der Kundenseite und Auftragssuche im Termin
+    func testOffeneAuftraege() {
+        launch()
+        searchCustomers("Muster")
+        element("Musterbau GmbH").tap()
+        expect("Kontakt")
+        app.swipeUp()
+        expect("Offene Aufträge")
+        expect("Auftrag 71198")
+        expect("Offen 2 von 6", "teilgelieferte Position")
+        shot("auftraege-01-kundenseite")
+
+        // neuer Termin für diesen Kunden: seine Aufträge stehen gleich da
+        app.buttons["Termin für diesen Kunden"].firstMatch.tap()
+        let search = app.buttons["Offenen Auftrag suchen"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "Auftragssuche fehlt im Termin")
+        search.tap()
+        expect("Offen für Max Muster")
+        XCTAssertFalse(element("Auftrag 71240").exists, "Auftrag eines anderen Kunden ohne Suche")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("beamer")
+        expect("Auftrag 71240", "Suche nach dem Gerät")
+        expectGone("Auftrag 71198")
+        shot("auftraege-02-suche")
+        element("Auftrag 71240").tap()
+
+        // Kunde, Adresse und Positionen des Auftrags ersetzen den vorherigen Kunden
+        XCTAssertTrue(app.buttons["Auftrag ändern"].waitForExistence(timeout: 10), "Auftrag nicht übernommen")
+        expect("Familie Beispiel")
+        XCTAssertFalse(element("Musterbau GmbH").exists, "alter Kunde steht noch da")
+        XCTAssertEqual(app.textFields["Ort"].value as? String, "Musterallee 12, 40212 Düsseldorf")
+        shot("auftraege-03-termin")
+
+        app.buttons["Auftrag ändern"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("hue")
+        expect("Älter, vor")
+        expect("Auftrag 61377", "alter Auftrag")
+    }
+
     func testKundenDunkelQuerGrosseSchrift() {
         launch(["-darstellung", "dunkel"])
         searchCustomers("Muster")
