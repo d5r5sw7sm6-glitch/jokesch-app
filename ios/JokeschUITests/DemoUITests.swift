@@ -663,6 +663,15 @@ final class DemoUITests: XCTestCase {
         end.press(forDuration: 0.1, thenDragTo: end.withOffset(CGVector(dx: 120, dy: 0)))
         XCTAssertFalse((bar.value as? String ?? "").contains("bis 12:00"), "Balken lässt sich nicht ziehen")
         shot("lieferschein-02-zeit")
+        if isPhone {
+            // Senkrecht über einen Balken wischen scrollt die Seite und lässt die Zeit in Ruhe
+            let time = bar.value as? String, y = bar.frame.minY
+            let middle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 20, dy: -150)))
+            XCTAssertEqual(bar.value as? String, time, "Scrollen hat die Zeit verschoben")
+            XCTAssertLessThan(bar.frame.minY, y - 40, "Seite scrollt auf dem Balken nicht")
+            app.swipeDown()
+        }
         app.buttons["Tag dazu"].tap()
         expect("an 2 Tagen")
         app.buttons["Diesen Tag löschen"].tap()
@@ -694,6 +703,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["Eintragen"].tap()
         shot("lieferschein-04-produkte-tastatur")
         hideKeyboard()
+        reveal(app.textFields["Menge 77 Zoll Fernseher"])
         XCTAssertEqual(app.textFields["Menge HDMI-Kabel"].value as? String, "6")
         XCTAssertEqual(app.textFields["Menge Koaxkabel"].value as? String, "25")
         XCTAssertEqual(app.textFields["Menge 77 Zoll Fernseher"].value as? String, "1")
@@ -800,6 +810,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertEqual(amount.value as? String, "1")
         app.buttons["Alles übernehmen"].tap()
         XCTAssertEqual(amount.value as? String, "2", "Rest nicht dazugezählt")
+        reveal(app.textFields["Menge Samsung Display 85 Zoll Besprechung"])
         XCTAssertEqual(app.textFields["Menge Samsung Display 85 Zoll Besprechung"].value as? String, "1")
         XCTAssertFalse(app.buttons["Alles übernehmen"].exists, "Auftrag ließe sich doppelt übernehmen")
 
@@ -819,11 +830,13 @@ final class DemoUITests: XCTestCase {
         typed.typeText("5")
         app.buttons["2 Positionen übernehmen"].tap()
         XCTAssertTrue(beamer.waitForNonExistence(timeout: 10), "Auswahl schließt nicht beim ersten Tipp")
+        reveal(typed)
         XCTAssertTrue(typed.waitForExistence(timeout: 10))
         XCTAssertEqual(typed.value as? String, "5", "Getippte Menge ersetzt die alte nicht")
 
         // Vorschläge: Leiste und ganze Liste
         app.buttons["Koaxialkabel Vollkupfer"].tap()
+        reveal(app.textFields["Menge Koaxialkabel Vollkupfer"])
         XCTAssertTrue(app.textFields["Menge Koaxialkabel Vollkupfer"].waitForExistence(timeout: 10))
         app.buttons["Alle Vorschläge"].tap()
         app.collectionViews.buttons["Sonos Port schwarz"].firstMatch.tap()
@@ -833,6 +846,7 @@ final class DemoUITests: XCTestCase {
         shot("lieferschein-15-produkte-auftrag")
         app.buttons["3. Arbeiten"].tap()
         app.buttons["Netzwerkdose gesetzt"].tap()
+        reveal(app.buttons["Netzwerkdose gesetzt löschen"])
         XCTAssertTrue(app.buttons["Netzwerkdose gesetzt löschen"].waitForExistence(timeout: 10), "Vorgeschlagene Arbeit fehlt")
         XCTAssertTrue(app.buttons["Montage Heimkino (Std.) löschen"].exists, "Leistung aus dem Auftrag fehlt")
         app.buttons["Vorschau"].tap()
@@ -842,8 +856,21 @@ final class DemoUITests: XCTestCase {
     }
 
     private func hideKeyboard() {
+        // iPhone: eigener Knopf über der Tastatur; beim E-Mail-Feld schließt die Eingabetaste
+        if isPhone {
+            let done = app.buttons["Tastatur schließen"].firstMatch
+            done.waitForExistence(timeout: 3) ? done.tap() : app.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Tastatur lässt sich nicht schließen")
+            return
+        }
         let key = app.keyboards.buttons["Tastatur ausblenden"].firstMatch
         if key.waitForExistence(timeout: 3) { key.tap() }
+    }
+
+    /// Auf dem iPhone ist die Seite länger als der Bildschirm
+    private func reveal(_ element: XCUIElement) {
+        guard isPhone, !element.waitForExistence(timeout: 2) else { return }
+        for _ in 0..<6 where !element.exists { app.swipeUp(velocity: .slow) }
     }
 
     private func draw(on area: XCUIElement) {
@@ -976,6 +1003,7 @@ final class DemoUITests: XCTestCase {
             XCTAssertGreaterThan(mehr.minX, kunden.maxX, "„Mehr“ ist nicht abgesetzt")
             XCTAssertEqual(mehr.width, mehr.height, accuracy: 12, "„Mehr“ ist nicht rund")
         }
+        for _ in 0..<4 where !element("Darstellung").exists { app.swipeUp() }
         expect("Darstellung")
         XCUIDevice.shared.orientation = .landscapeLeft
         shot("leiste-quer")

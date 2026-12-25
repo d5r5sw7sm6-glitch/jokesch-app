@@ -113,6 +113,8 @@ struct DeliveryNoteTimeStep: View {
                     }
                 }
             }
+            // Sonst schneidet die Leiste den Rand um den gewählten Tag an
+            .scrollClipDisabled()
         }
     }
 
@@ -125,10 +127,11 @@ struct DeliveryNoteTimeStep: View {
         }), displayedComponents: .date)
         .datePickerStyle(.graphical)
         .environment(\.locale, Locale(identifier: "de_DE"))
-        .frame(width: 320)
+        .frame(width: NoteLayout.isPhone ? nil : 340)
         .padding()
-        // Auf dem iPhone sonst ein bildschirmfüllendes Fenster
-        .presentationCompactAdaptation(.popover)
+        // Auf dem iPhone von unten, neben dem Tag ist kein Platz für den ganzen Monat
+        .presentationCompactAdaptation(.sheet)
+        .presentationDetents([.height(430)])
     }
 
     // MARK: Zeitstrahl
@@ -360,6 +363,7 @@ private struct TimeBar: View {
     let move: (Int, Int) -> Void
     /// Stand beim Beginn des Ziehens
     @State private var start: ClockSpan?
+    @State private var part = Part.middle
 
     private enum Part { case left, middle, right }
     private static let total = CGFloat(ClockSpan.dayEnd - ClockSpan.dayStart)
@@ -368,18 +372,22 @@ private struct TimeBar: View {
         let barWidth = width * CGFloat(span.to - span.from) / Self.total
         let grip = min(28, barWidth / 3)
         HStack(spacing: 0) {
-            handle.frame(width: grip).gesture(drag(.left))
+            handle.frame(width: grip)
             Text(barWidth > 130 ? "\(ClockSpan.clock(span.from)) bis \(ClockSpan.clock(span.to))" : "")
                 .font(JKFont.medium(14)).monospacedDigit().lineLimit(1).foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: select)
-                .gesture(drag(.middle))
-            handle.frame(width: grip).gesture(drag(.right))
+            handle.frame(width: grip)
         }
         .frame(width: barWidth, height: 46)
         .background(color, in: RoundedRectangle(cornerRadius: 12))
         .overlay { if isSelected { RoundedRectangle(cornerRadius: 12).stroke(Color.jkText, lineWidth: 2) } }
+        .overlay {
+            SidewaysDrag(tap: select, began: { x in
+                start = span
+                part = x < grip ? .left : x > barWidth - grip ? .right : .middle
+                select()
+            }, moved: drag, ended: { start = nil })
+        }
         .offset(x: width * CGFloat(span.from - ClockSpan.dayStart) / Self.total)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Zeit von \(name)")
@@ -391,31 +399,79 @@ private struct TimeBar: View {
     private var handle: some View {
         Capsule().fill(.white.opacity(0.75)).frame(width: 4, height: 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
     }
 
-    /// Gemessen am Bildschirm, weil sich der Balken unter dem Finger mitbewegt
-    private func drag(_ part: Part) -> some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .onChanged { v in
-                if start == nil { start = span; select() }
-                guard let s = start, width > 0 else { return }
-                let raw = v.translation.width / width * Self.total / CGFloat(ClockSpan.step)
-                let delta = Int(raw.rounded()) * ClockSpan.step
-                switch part {
-                case .left: step(from: s.from + delta, to: s.to)
-                case .right: step(from: s.from, to: s.to + delta)
-                case .middle:
-                    let d = min(max(delta, ClockSpan.dayStart - s.from), ClockSpan.dayEnd - s.to)
-                    move(s.from + d, s.to + d)
-                }
-            }
-            .onEnded { _ in start = nil }
+    private func drag(_ distance: CGFloat) {
+        guard let s = start, width > 0 else { return }
+        let raw = distance / width * Self.total / CGFloat(ClockSpan.step)
+        let delta = Int(raw.rounded()) * ClockSpan.step
+        switch part {
+        case .left: step(from: s.from + delta, to: s.to)
+        case .right: step(from: s.from, to: s.to + delta)
+        case .middle:
+            let d = min(max(delta, ClockSpan.dayStart - s.from), ClockSpan.dayEnd - s.to)
+            move(s.from + d, s.to + d)
+        }
     }
 
     private func step(from: Int, to: Int) {
         let low = max(from, ClockSpan.dayStart), high = min(to, ClockSpan.dayEnd)
         if high - low >= ClockSpan.step { move(low, high) }
+    }
+}
+
+/// Tippen und waagerechtes Ziehen. Bei senkrechter Bewegung scrollt die Seite, eine `DragGesture` würde sie festhalten.
+private struct SidewaysDrag: UIViewRepresentable {
+    let tap: () -> Void
+    /// Stelle im Balken, an der der Finger aufgesetzt hat
+    let began: (CGFloat) -> Void
+    /// Weg seit dem Aufsetzen
+    let moved: (CGFloat) -> Void
+    let ended: () -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        v.addGestureRecognizer(pan)
+        v.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) { context.coordinator.parent = self }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: SidewaysDrag
+        init(_ parent: SidewaysDrag) { self.parent = parent }
+
+        @objc func tapped() { parent.tap() }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            // Gemessen am Fenster, weil sich der Balken unter dem Finger mitbewegt
+            let distance = g.translation(in: g.view?.window).x
+            switch g.state {
+            case .began:
+                parent.began(g.location(in: g.view).x - distance)
+                parent.moved(distance)
+            case .changed: parent.moved(distance)
+            case .ended, .cancelled, .failed: parent.ended()
+            default: break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return true }
+            let t = pan.translation(in: pan.view?.window)
+            return abs(t.x) > abs(t.y)
+        }
+
+        /// Die Seite scrollt erst, wenn klar ist, dass nicht waagerecht gezogen wird
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
     }
 }
 

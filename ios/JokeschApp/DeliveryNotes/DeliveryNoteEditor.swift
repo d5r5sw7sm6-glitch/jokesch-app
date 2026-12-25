@@ -29,7 +29,9 @@ struct DeliveryNoteEditor: View {
             }
             .padding(.horizontal, NoteLayout.margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            if model.step != .check && !cramped { footer }
+            if model.step != .check {
+                if !cramped { footer } else if NoteLayout.isPhone { keyboardBar }
+            }
         }
         .background(Color.jkBackground.ignoresSafeArea())
         // Balken, Tabellen und Knöpfe brauchen feste Breiten
@@ -93,7 +95,9 @@ struct DeliveryNoteEditor: View {
     private var customerName: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(model.note.customer.isEmpty ? "Neuer Lieferschein" : model.note.customer.name).font(JKFont.semibold(17)).foregroundStyle(Color.jkText)
-            Text(model.note.customer.address).font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
+            if !model.note.customer.address.isEmpty {
+                Text(model.note.customer.address).font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
+            }
         }
         .lineLimit(1)
         .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
@@ -152,6 +156,17 @@ struct DeliveryNoteEditor: View {
         .frame(height: flat ? 60 : NoteLayout.isPhone ? 68 : 80)
         .background(Color.jkBackground2.ignoresSafeArea())
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+
+    /// Die Tastatur des iPhones hat keine Taste zum Schließen
+    private var keyboardBar: some View {
+        Button("Fertig") { UIApplication.shared.hideKeyboard() }
+            .font(JKFont.semibold(16)).foregroundStyle(Color.jkBlue)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+            .padding(.horizontal, NoteLayout.margin)
+            .background(Color.jkBackground2)
+            .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+            .accessibilityIdentifier("Tastatur schließen")
     }
 
     private func showPreview() {

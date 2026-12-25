@@ -338,14 +338,20 @@ struct NoteList<Rows: View>: View {
     }
 
     private var content: some View {
-        LazyVStack(spacing: 0) {
-            if isEmpty {
-                Text(hint).font(JKFont.regular(16)).foregroundStyle(Color.jkMuted).frame(maxWidth: .infinity, minHeight: 90)
-            }
-            rows()
-            Color.clear.frame(height: 1).id("ende")
+        Group {
+            // LazyVStack friert die App auf dem iPhone ein: Mitten in der scrollenden Seite rechnet SwiftUI die Zeilen endlos neu
+            if NoteLayout.isPhone { VStack(spacing: 0) { lines } } else { LazyVStack(spacing: 0) { lines } }
         }
         .padding(.horizontal, NoteLayout.isPhone ? 14 : 20).padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var lines: some View {
+        if isEmpty {
+            Text(hint).font(JKFont.regular(16)).foregroundStyle(Color.jkMuted).frame(maxWidth: .infinity, minHeight: 90)
+        }
+        rows()
+        Color.clear.frame(height: 1).id("ende")
     }
 
     private var scrolling: some View {
