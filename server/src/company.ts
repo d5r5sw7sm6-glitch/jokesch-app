@@ -8,8 +8,8 @@ export const COMPANY = {
   website: "jokesch.de",
   manager: "Sebastian Boss",
   vatId: "DE119269666",
-  /** Amtsgericht und Nummer, z. B. „Amtsgericht Düsseldorf, HRB 12345“; null = steht nicht auf dem Lieferschein */
-  register: null as string | null,
+  /** Amtsgericht und Nummer, aus den Einkaufs-AGB auf der Impressum-Seite; null = steht nicht auf dem Lieferschein */
+  register: "Amtsgericht Düsseldorf, HRB 14566" as string | null,
   /** AGB für Kunden (PDF), verlinkt auf der Impressum-Seite */
   termsUrl: "https://jokesch.de/@/file/dJ69iIg8sx5obmDJ",
 };

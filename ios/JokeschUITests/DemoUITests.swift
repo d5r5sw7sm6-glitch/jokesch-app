@@ -558,7 +558,7 @@ final class DemoUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
         XCUIDevice.shared.orientation = .landscapeLeft
         launch(["-darstellung", "hell"])
-        openTab("Scheine")
+        openTab("LS")
         let start = app.buttons["Lieferschein starten für Villa B"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "Termin von heute fehlt")
         shot("lieferschein-01-kunde")
@@ -660,7 +660,7 @@ final class DemoUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
         launch(["-darstellung", "dunkel"])
         XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste")
-        openTab("Scheine")
+        openTab("LS")
         app.segmentedControls.buttons["Aus HIW suchen"].tap()
         let search = app.textFields["Name, Straße, Ort oder Kundennummer"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))

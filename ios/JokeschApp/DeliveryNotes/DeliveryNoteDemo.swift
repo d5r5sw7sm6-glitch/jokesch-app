@@ -4,7 +4,7 @@ import Foundation
 extension DemoStore {
     static let deliveryNoteInfo = DeliveryNoteInfo(
         company: .init(name: "Jokesch GmbH", street: "Hansaallee 14-16", city: "40547 Düsseldorf", phone: "0211 55022622", email: "info@jokesch.de",
-                       website: "jokesch.de", manager: "Sebastian Boss", vatId: "DE119269666", register: nil,
+                       website: "jokesch.de", manager: "Sebastian Boss", vatId: "DE119269666", register: "Amtsgericht Düsseldorf, HRB 14566",
                        termsUrl: "https://jokesch.de/@/file/dJ69iIg8sx5obmDJ"),
         officeEmail: "buero@example.com", mailReady: true)
 
