@@ -127,11 +127,12 @@ struct DeliveryNoteTimeStep: View {
         }), displayedComponents: .date)
         .datePickerStyle(.graphical)
         .environment(\.locale, Locale(identifier: "de_DE"))
-        .frame(width: NoteLayout.isPhone ? nil : 340)
+        // Feste Breite, sonst schrumpft das Fenster im Querformat auf eine Spalte
+        .frame(width: 340)
         .padding()
         // Auf dem iPhone von unten, neben dem Tag ist kein Platz für den ganzen Monat
         .presentationCompactAdaptation(.sheet)
-        .presentationDetents([.height(430)])
+        .presentationDetents([.height(430), .large])
     }
 
     // MARK: Zeitstrahl
@@ -445,16 +446,27 @@ private struct SidewaysDrag: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: SidewaysDrag
+        /// Stelle, an der der Finger aufgesetzt hat, im Balken und im Fenster. `translation` lässt den Weg bis zum Erkennen aus.
+        private var touchedAt: CGFloat = 0
+        private var touchedInWindow: CGFloat = 0
         init(_ parent: SidewaysDrag) { self.parent = parent }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g is UIPanGestureRecognizer {
+                touchedAt = touch.location(in: g.view).x
+                touchedInWindow = touch.location(in: nil).x
+            }
+            return true
+        }
 
         @objc func tapped() { parent.tap() }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
             // Gemessen am Fenster, weil sich der Balken unter dem Finger mitbewegt
-            let distance = g.translation(in: g.view?.window).x
+            let distance = g.location(in: nil).x - touchedInWindow
             switch g.state {
             case .began:
-                parent.began(g.location(in: g.view).x - distance)
+                parent.began(touchedAt)
                 parent.moved(distance)
             case .changed: parent.moved(distance)
             case .ended, .cancelled, .failed: parent.ended()

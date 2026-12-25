@@ -60,6 +60,9 @@ struct InkCanvas: UIViewRepresentable {
         private var original: PKDrawing
         /// Verkleinerte Fassung davon, falls gerade eine zu sehen ist
         private var fitted: PKDrawing?
+        private var redrawing = false
+        private var usingTool = false
+        private var redraw: Task<Void, Never>?
 
         init(_ parent: InkCanvas) {
             self.parent = parent
@@ -86,9 +89,24 @@ struct InkCanvas: UIViewRepresentable {
                 fitted = nil
             }
             if v.drawing != shown { v.drawing = shown }
+            // PencilKit zeigt nach dem Drehen sonst eine leere Fläche: nach der Animation einmal neu zeichnen
+            redraw?.cancel()
+            redraw = Task { [weak self, weak v] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self, let v, !Task.isCancelled, !self.usingTool else { return }
+                let current = v.drawing
+                self.redrawing = true
+                v.drawing = PKDrawing()
+                v.drawing = current
+                self.redrawing = false
+            }
         }
 
+        func canvasViewDidBeginUsingTool(_ v: PKCanvasView) { usingTool = true }
+        func canvasViewDidEndUsingTool(_ v: PKCanvasView) { usingTool = false }
+
         func canvasViewDrawingDidChange(_ v: PKCanvasView) {
+            guard !redrawing else { return }
             remember(v.drawing)
             guard parent.drawing != v.drawing else { return }
             let new = v.drawing

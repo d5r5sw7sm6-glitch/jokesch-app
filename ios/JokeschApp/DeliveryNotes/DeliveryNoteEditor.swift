@@ -160,13 +160,18 @@ struct DeliveryNoteEditor: View {
 
     /// Die Tastatur des iPhones hat keine Taste zum Schließen
     private var keyboardBar: some View {
-        Button("Fertig") { UIApplication.shared.hideKeyboard() }
-            .font(JKFont.semibold(16)).foregroundStyle(Color.jkBlue)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
-            .padding(.horizontal, NoteLayout.margin)
-            .background(Color.jkBackground2)
-            .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
-            .accessibilityIdentifier("Tastatur schließen")
+        Button { UIApplication.shared.hideKeyboard() } label: {
+            // Größe innen, damit die ganze Leiste auf Tippen reagiert und nicht nur das Wort
+            Text("Fertig")
+                .font(JKFont.semibold(16)).foregroundStyle(Color.jkBlue)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                .padding(.horizontal, NoteLayout.margin)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(Color.jkBackground2)
+        .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+        .accessibilityIdentifier("Tastatur schließen")
     }
 
     private func showPreview() {

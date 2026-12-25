@@ -1000,6 +1000,9 @@ final class DemoUITests: XCTestCase {
         launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL", "-darstellung", "hell"])
         openTab("Mehr")
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch
+        XCTAssertTrue(app.buttons["Lieferscheine"].firstMatch.waitForExistence(timeout: 10) || !isPhone)
+        // Steht bei großer Schrift unter den Lieferscheinen und damit nicht mehr im Bild
+        for _ in 0..<4 where !(entry.exists && entry.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(entry.waitForExistence(timeout: 10))
         entry.tap()
         expect("Tim Becker")
