@@ -205,9 +205,13 @@ final class LeaveDemo {
         let r = counted(raw)
         let c = count(r.userId, input(r))
         let sign: Double = r.status == .offen ? -1 : r.cancelRequested ? 1 : 0
-        let rests = sign == 0 || r.kind != .urlaub ? [] : Set(c.days.compactMap { Int($0.date.prefix(4)) }).sorted().map { year in
-            let rest = account(r.userId, year).rest
-            return LeaveDetail.Rest(year: year, before: rest, after: rest + sign * c.days.filter { Int($0.date.prefix(4)) == year }.reduce(0) { $0 + $1.value })
+        var rests: [LeaveDetail.Rest] = []
+        if sign != 0, r.kind == .urlaub {
+            for year in Set(c.days.compactMap({ Int($0.date.prefix(4)) })).sorted() {
+                let rest = account(r.userId, year).rest
+                let days = c.days.filter { Int($0.date.prefix(4)) == year }.reduce(0.0) { $0 + $1.value }
+                rests.append(LeaveDetail.Rest(year: year, before: rest, after: rest + sign * days))
+            }
         }
         let balance = hours(r.userId).balance
         let planned = r.status != .offen ? [] : store.events.filter { e in
