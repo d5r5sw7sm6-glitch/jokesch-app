@@ -249,6 +249,8 @@ struct AmountField: View {
     @Binding var amount: Double
     let label: String
     @State private var text = ""
+    /// Menge vor dem Tippen, gilt wieder, wenn alles gelöscht wird
+    @State private var before = 0.0
     @FocusState private var focused: Bool
 
     private var typed: Double? { Double(text.replacing(",", with: ".")) }
@@ -263,9 +265,16 @@ struct AmountField: View {
             .background(Color.jkSurface2, in: RoundedRectangle(cornerRadius: 12))
             .focused($focused)
             .accessibilityLabel(label)
-            .onChange(of: text) { if let typed, typed >= 0, typed < 100_000, typed != amount { amount = typed } }
-            .onChange(of: amount, initial: true) { if typed != amount { text = Hours.number(amount) } }
-            .onChange(of: focused) { text = focused ? "" : Hours.number(amount) }
+            .onChange(of: text) {
+                if focused, text.isEmpty { amount = before } else if let typed, typed >= 0, typed < 100_000, typed != amount { amount = typed }
+            }
+            .onChange(of: amount, initial: true) {
+                if focused, text.isEmpty { before = amount } else if typed != amount { text = Hours.number(amount) }
+            }
+            .onChange(of: focused) {
+                if focused { before = amount }
+                text = focused ? "" : Hours.number(amount)
+            }
     }
 }
 
