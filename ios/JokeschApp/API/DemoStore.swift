@@ -690,6 +690,34 @@ final class DemoStore {
         return HiwKarteiPage(items: items, more: false)
     }
 
+    /// Erfundene offene Aufträge, neueste zuerst; einer teilgeliefert, einer sehr alt
+    var hiwOrders: [HiwOrder] {
+        let all: [(Int, Int, String, [HiwOrder.Item])] = [
+            (71240, 10234, "2026-12-15", [.init(fabrikat: "Epson", bezeichnung: "Laser-Beamer 4K", menge: 1, bestellt: 1),
+                                          .init(fabrikat: "Screenline", bezeichnung: "Deckenleinwand 240 cm", menge: 1, bestellt: 1),
+                                          .init(bezeichnung: "Montage Heimkino (Std.)", menge: 6.5, bestellt: 8)]),
+            (71198, 11502, "2026-12-02", [.init(fabrikat: "Ubiquiti", bezeichnung: "WLAN-Access-Point", menge: 2, bestellt: 6),
+                                          .init(fabrikat: "Samsung", bezeichnung: "Display 85 Zoll Besprechung", menge: 1, bestellt: 1)]),
+            (70855, 10234, "2026-10-07", [.init(fabrikat: "Sonos", bezeichnung: "Era 300 weiß", menge: 2, bestellt: 2),
+                                          .init(fabrikat: "Sonos", bezeichnung: "Wandhalterung Era 300", menge: 2, bestellt: 2),
+                                          .init(bezeichnung: "Einrichtung Sonos (Std.)", menge: 1, bestellt: 1)]),
+            (61377, 10871, "2021-05-18", [.init(fabrikat: "Philips", bezeichnung: "Hue Bridge", menge: 1, bestellt: 1)]),
+        ]
+        return all.compactMap { nr, kundnr, datum, items in
+            demoHiwCustomers.first { $0.kundnr == kundnr }
+                .map { HiwOrder(auftragsnr: nr, datum: datum, kunde: $0, positionen: items) }
+        }
+    }
+
+    func hiwOrders(matching query: String) -> [HiwOrder] {
+        let words = query.lowercased().split(whereSeparator: { $0 == " " || $0 == "," || $0 == ";" }).map(String.init)
+        return hiwOrders.filter { o in
+            let text = ([String(o.auftragsnr), String(o.kunde.kundnr), o.kunde.name, o.kunde.firma ?? "", o.kunde.address ?? ""]
+                        + o.positionen.flatMap { [$0.fabrikat ?? "", $0.bezeichnung] }).joined(separator: " ").lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }
+    }
+
     func hiwCustomers(matching query: String) -> [HiwCustomer] {
         let words = query.lowercased().split(whereSeparator: { $0 == " " || $0 == "," || $0 == ";" }).map(String.init)
         return demoHiwCustomers.filter { c in

@@ -25,6 +25,10 @@ import {
   searchWords,
   toCategory,
   toCustomer,
+  filterOrders,
+  HiwOrderCache,
+  openOrdersSql,
+  toOrders,
   type HiwCustomerProvider,
 } from "../src/hiw.js";
 import { hiwRoutes } from "../src/routes/hiw.js";
@@ -217,6 +221,75 @@ describe("HIW-Kundenseite und Kartei", () => {
     expect((await on.inject({ url: "/hiw/customers/5/kartei" })).json()).toEqual({ items: [], more: false });
     await on.inject({ url: "/hiw/customers/5/kartei?offset=200" });
     expect(offsets).toEqual([0, 200]);
+  });
+});
+
+describe("Offene Aufträge", () => {
+  const d = new Date(Date.UTC(2026, 11, 21));
+  const kunde = { KUNDNR: 5, NAME: "Müller", VORNAME: "Erika", STRASSE: "Musterallee 12", PLZ: "40210", ORT: "Düsseldorf", TELEFON1: "0211 1" };
+  const rows = [
+    { AUFTRAGSNR: 70002, BELEGNR: "V-100002", DATUM: d, FABRIKAT: "Sonos", BEZ: "Sonos Arc", MENGE: 0.25, BESTELLT: 2, ...kunde },
+    { AUFTRAGSNR: 70002, BELEGNR: "V-100002", DATUM: d, FABRIKAT: "", BEZ: "Verstärker anschließen", MENGE: 1, BESTELLT: 1, ...kunde },
+    { AUFTRAGSNR: 70001, BELEGNR: "", DATUM: null, FABRIKAT: "LG", BEZ: null, MENGE: -1, BESTELLT: -1, KUNDNR: 6, NAME: "", FIRMA: "Musterbau GmbH" },
+  ];
+
+  it("liest nur offene Aufträge, keine Angebote und keine Preise", () => {
+    for (const sql of [openOrdersSql(true), openOrdersSql(false)]) {
+      expect(sql).toContain("v.ART = 'U'");
+      expect(sql).toContain("vb.btyp = 1 AND vb.bmengeist0 = 0");
+      expect(sql).not.toMatch(/PREIS|\*/i);
+    }
+    expect(openOrdersSql(true)).toContain("r.KUNDNR = @nr");
+    expect(openOrdersSql(false)).not.toContain("@nr");
+  });
+
+  it("fasst Positionen je Auftrag zusammen", () => {
+    const orders = toOrders(rows);
+    expect(orders.map((o) => o.auftragsnr)).toEqual([70002, 70001]);
+    expect(orders[0]).toMatchObject({ belegnr: "V-100002", datum: "2026-12-21", kunde: { kundnr: 5, name: "Erika Müller", ort: "Düsseldorf" } });
+    expect(orders[0]!.positionen).toEqual([
+      { fabrikat: "Sonos", bezeichnung: "Arc", menge: 0.25, bestellt: 2 },
+      { fabrikat: null, bezeichnung: "Verstärker anschließen", menge: 1, bestellt: 1 },
+    ]);
+    expect(orders[1]).toMatchObject({ belegnr: null, datum: null, kunde: { name: "Musterbau GmbH" }, positionen: [{ bezeichnung: "", menge: -1 }] });
+  });
+
+  it("findet nach Nummer, Kunde und Gerät, auch gemischt und ohne Umlaute", () => {
+    const orders = toOrders(rows);
+    const find = (q: string) => filterOrders(orders, q).map((o) => o.auftragsnr);
+    expect(find("")).toEqual([70002, 70001]);
+    expect(find("70001")).toEqual([70001]);
+    expect(find("v-100002")).toEqual([70002]);
+    expect(find("muller sonos")).toEqual([70002]);
+    expect(find("arc, verstarker")).toEqual([70002]);
+    expect(find("Musterbau Sonos")).toEqual([]);
+  });
+
+  it("merkt sich die Liste kurz, Fehler aber nicht", async () => {
+    let calls = 0;
+    const cache = new HiwOrderCache(async () => {
+      if (++calls === 1) throw new Error("weg");
+      return [];
+    });
+    await expect(cache.list()).rejects.toThrow("weg");
+    expect(await cache.list()).toEqual([]);
+    await cache.list();
+    expect(calls).toBe(2);
+  });
+
+  it("Routen: je Kunde, Suche, höchstens 100, 503 ohne Einrichtung", async () => {
+    const off = Fastify();
+    hiwRoutes(off, { search: async () => [] });
+    expect((await off.inject({ url: "/hiw/customers/5/auftraege" })).statusCode).toBe(503);
+    expect((await off.inject({ url: "/hiw/auftraege?q=x" })).statusCode).toBe(503);
+
+    const many = toOrders(Array.from({ length: 101 }, (_, i) => ({ ...rows[0]!, AUFTRAGSNR: i + 1 })));
+    const on = Fastify();
+    hiwRoutes(on, { search: async () => [], openOrders: async (nr) => (nr === undefined ? many : toOrders(rows).filter((o) => o.kunde.kundnr === nr)) });
+    expect((await on.inject({ url: "/hiw/customers/6/auftraege" })).json()).toMatchObject({ orders: [{ auftragsnr: 70001 }], more: false });
+    const all = (await on.inject({ url: "/hiw/auftraege" })).json();
+    expect([all.orders.length, all.more]).toEqual([100, true]);
+    expect((await on.inject({ url: "/hiw/auftraege?q=gibtesnicht" })).json()).toEqual({ orders: [], more: false });
   });
 });
 

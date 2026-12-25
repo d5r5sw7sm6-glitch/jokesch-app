@@ -370,6 +370,18 @@ final class APIClient {
         return try await send("GET", "hiw/customers/\(kundnr)")
     }
 
+    /// Offene Aufträge eines Kunden, neueste zuerst
+    func hiwOrders(of kundnr: Int) async throws -> HiwOrderPage {
+        if let demo { return HiwOrderPage(orders: demo.hiwOrders.filter { $0.kunde.kundnr == kundnr }, more: false) }
+        return try await send("GET", "hiw/customers/\(kundnr)/auftraege")
+    }
+
+    /// Alle offenen Aufträge durchsuchen (Nummer, Kunde, Anschrift, Gerät); ohne Suchwort die neuesten
+    func hiwOrders(matching query: String) async throws -> HiwOrderPage {
+        if let demo { return HiwOrderPage(orders: demo.hiwOrders(matching: query), more: false) }
+        return try await send("GET", "hiw/auftraege", query: ["q": query])
+    }
+
     /// Kartei des Kunden (Rechnungen und Lieferscheine), neueste zuerst, 200 je Abruf
     func hiwKartei(_ kundnr: Int, offset: Int = 0) async throws -> HiwKarteiPage {
         if let demo { return demo.hiwKartei(kundnr) }

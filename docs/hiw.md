@@ -80,6 +80,20 @@ SQL Server stellt sich ohne festes Zertifikat bei jedem Start ein neues aus. Des
   `KUNDNR`), `VERKAUF` (`RECHNR`, `NR`, `ART`, `VDATUM`, `FABRIKAT`, `MENGE`), `VERKAUFINFO` (`RECHNR`, `NR`, `BEZ`),
   `VERKAUFREF` (`RECHNR`, `NR`, `REFRECHNR`, `REFNR`). Keine Preise, keine Schreibrechte.
 
+## Offene Aufträge
+
+- Kundenseite: Abschnitt „Offene Aufträge“ über der Kartei (`GET /api/hiw/customers/:kundnr/auftraege`).
+- Termin: „Offenen Auftrag suchen“ (`GET /api/hiw/auftraege?q=`, höchstens 100 Aufträge, ohne Suchwort die neuesten). Jedes Wort
+  muss im Auftrag vorkommen: Auftrags- oder Kundennummer, Name, Anschrift, Fabrikat oder Bezeichnung. Die App trägt
+  Kunde, Adresse und die offenen Positionen in den Termin ein. Der Server merkt sich die Liste eine Minute.
+- Auftrag = `VERKAUF.ART = 'U'` (Angebote sind `A` und erscheinen nicht). Offen = Eintrag in `verkaufberechnet` mit
+  `btyp = 1` und `bmengeist0 = 0`; `bmenge` ist die Restmenge. HIW verrechnet darin Teillieferungen, Teilrechnungen und
+  „manuell erledigt“ selbst. Werkstattaufträge (`RAUFTRAG`) sind nicht enthalten.
+- In HIW stehen viele sehr alte Aufträge noch auf offen. Die App zeigt zuerst die seit Beginn des Vorjahres,
+  ältere auf Antippen, in der Suche darunter.
+- Das Lesekonto braucht dafür zusätzlich: `verkaufberechnet` (`rechnr`, `nr`, `btyp`, `bmenge`, `bmengeist0`) und
+  `RECHBUCH` (`rechnr2`). Fehlen die Rechte, meldet die App „gerade nicht abrufbar“, alles andere funktioniert weiter.
+
 ## Kundenstufen Gold, Silber, Bronze
 
 - Grenzen nach Brutto-Umsatz der letzten 10 Jahre (rollierend): Gold ab 100.000 €, Silber ab 30.000 €, Bronze ab

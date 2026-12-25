@@ -288,7 +288,7 @@ struct ChatView: View {
                 .frame(maxWidth: JKPlatform.isMac ? JKMac.pt(792) : .infinity)
                 .frame(maxWidth: .infinity)
             }
-            .modifier(StayAtBottom {
+            .modifier(StayAtBottom(count: messages.count) {
                 if let last = messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
             })
             .scrollDismissesKeyboard(.immediately)
@@ -541,7 +541,13 @@ struct ChatView: View {
 
 /// Hält den Chat bei neuen Nachrichten und eingeblendeter Tastatur am Ende
 private struct StayAtBottom: ViewModifier {
+    /// Anzahl der Nachrichten
+    let count: Int
     let scrollToEnd: () -> Void
+    /// Der Chat soll am Ende stehen. Nur wer selbst nach oben schiebt, ändert das. Aus der Lage allein lässt es sich nicht
+    /// ablesen: Kommt die Tastatur, während die Liste noch zu einer neuen Nachricht rollt, steht sie gerade nicht am Ende.
+    @State private var pinned = true
+    @State private var userScrolls = false
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -551,8 +557,20 @@ private struct StayAtBottom: ViewModifier {
                 .onScrollGeometryChange(for: CGRect.self) { g in
                     CGRect(x: 0, y: g.contentOffset.y, width: g.contentSize.height, height: g.containerSize.height - g.contentInsets.bottom)
                 } action: { old, new in
-                    let wasAtEnd = old.minY + old.height >= old.width - 40
-                    if new.height < old.height, wasAtEnd { scrollToEnd() }
+                    if userScrolls {
+                        pinned = new.minY + new.height >= new.width - 40
+                    } else if new.height < old.height, pinned {
+                        scrollToEnd()
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    userScrolls = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
+                .onChange(of: count) { pinned = true }
+                // Rollt die Liste noch zum alten Ziel, während die Tastatur kommt, danach einmal nachziehen
+                .task(id: count) {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled, pinned { scrollToEnd() }
                 }
         } else {
             content.defaultScrollAnchor(.bottom)

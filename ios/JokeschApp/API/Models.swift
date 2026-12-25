@@ -813,14 +813,81 @@ struct HiwKarteiItem: Hashable, Codable {
     var fabrikat: String?
     var bezeichnung: String
     var menge: Double?
-    /// R = Rechnung, L = Lieferschein
+    /// R = Rechnung, L = Lieferschein, U = offener Auftrag
     var art: String
+    /// Nur bei offenen Aufträgen: Auftragsnummer und bestellte Menge (`menge` ist dort die noch offene)
+    var auftragsnr: Int?
+    var bestellt: Double?
 
     var date: Date? { datum.flatMap { ISODate.parseDay($0) } }
     var year: String { datum.map { String($0.prefix(4)) } ?? "Ohne Datum" }
-    var mengeText: String? {
-        menge.map { $0.formatted(.number.precision(.fractionLength(0...3)).locale(Locale(identifier: "de_DE"))) }
+    var mengeText: String? { menge.map(Self.format) }
+    /// „0,25 von 2“, wenn ein Teil des Auftrags schon geliefert oder berechnet ist
+    var offenText: String? {
+        guard let mengeText else { return nil }
+        guard let bestellt, bestellt != menge else { return mengeText }
+        return "\(mengeText) von \(Self.format(bestellt))"
     }
+
+    static func format(_ n: Double) -> String {
+        n.formatted(.number.precision(.fractionLength(0...3)).locale(Locale(identifier: "de_DE")))
+    }
+}
+
+/// Offener Auftrag aus HIW mit seinen noch offenen Positionen (nur lesen)
+struct HiwOrder: Identifiable, Hashable, Codable {
+    struct Item: Hashable, Codable {
+        var fabrikat: String?
+        var bezeichnung: String
+        var menge: Double?
+        var bestellt: Double?
+    }
+
+    let auftragsnr: Int
+    var belegnr: String?
+    /// „JJJJ-MM-TT“
+    var datum: String?
+    var kunde: HiwCustomer
+    var positionen: [Item]
+
+    var id: Int { auftragsnr }
+
+    var dateText: String? {
+        datum.flatMap { ISODate.parseDay($0) }?.formatted(.dateTime.day(.twoDigits).month(.twoDigits).year().locale(JKDate.de))
+    }
+
+    /// Erstes Jahr, das als aktuell gilt. In HIW stehen viele sehr alte Aufträge noch auf offen.
+    static var recentYear: Int { Calendar.jk.component(.year, from: Date()) - 1 }
+    var isRecent: Bool { datum.flatMap { Int($0.prefix(4)) }.map { $0 >= Self.recentYear } ?? false }
+
+    /// Positionen in der Form der Kartei
+    var karteiItems: [HiwKarteiItem] {
+        positionen.map {
+            HiwKarteiItem(datum: datum, fabrikat: $0.fabrikat, bezeichnung: $0.bezeichnung, menge: $0.menge, art: "U",
+                          auftragsnr: auftragsnr, bestellt: $0.bestellt)
+        }
+    }
+
+    /// Text für die Notiz eines Termins; lange Aufträge gekürzt
+    func noteBlock(withCustomer: Bool) -> String {
+        var head = "Auftrag \(auftragsnr)"
+        if let dateText { head += " vom \(dateText)" }
+        if withCustomer { head += ", \(kunde.name)" }
+        var lines = ["\(head):"]
+        for i in positionen.prefix(15) {
+            let name = [i.fabrikat, i.bezeichnung.isEmpty ? nil : i.bezeichnung].compactMap { $0 }.joined(separator: " ")
+            let count = i.menge.map { "\(HiwKarteiItem.format($0)) x " } ?? ""
+            lines.append("• \(count)\(name.isEmpty ? "Ohne Bezeichnung" : name)")
+        }
+        if positionen.count > 15 { lines.append("… und \(positionen.count - 15) weitere") }
+        return lines.joined(separator: "\n")
+    }
+}
+
+struct HiwOrderPage: Codable {
+    var orders: [HiwOrder]
+    /// true, wenn die Suche mehr Aufträge gefunden hat, als der Server liefert
+    var more: Bool
 }
 
 struct HiwKarteiPage: Codable {

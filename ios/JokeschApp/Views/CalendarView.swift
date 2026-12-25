@@ -773,6 +773,10 @@ struct EventFormView: View {
     @State private var saving = false
     @State private var customer: HiwCustomer?
     @State private var pickingCustomer = false
+    @State private var order: HiwOrder?
+    /// Was der gewählte Auftrag in die Notiz geschrieben hat; wird beim Wechsel wieder entfernt
+    @State private var orderNote = ""
+    @State private var pickingOrder = false
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth
     /// Farbe in HIW (Unterkategorie); bei neuen Terminen vorgewählt: die des Benutzers
@@ -854,6 +858,28 @@ struct EventFormView: View {
                 }
                 .listRowBackground(Color.jkSurface)
                 Section {
+                    if let order {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: "Auftrag \(order.auftragsnr)").font(JKFont.medium(16))
+                                Text(order.summary).font(JKFont.light(14)).foregroundStyle(Color.jkMuted).lineLimit(2)
+                            }
+                            Spacer()
+                            Button("Ändern") { pickingOrder = true }.font(JKFont.medium(14))
+                                .accessibilityLabel("Auftrag ändern")
+                        }
+                    } else {
+                        Button { pickingOrder = true } label: {
+                            Label("Offenen Auftrag suchen", systemImage: "doc.text.magnifyingglass")
+                        }
+                    }
+                } header: {
+                    Text("Auftrag")
+                } footer: {
+                    if order != nil { Text("Die offenen Positionen stehen in der Notiz und lassen sich dort ändern.") }
+                }
+                .listRowBackground(Color.jkSurface)
+                Section {
                     TextField("Titel, z. B. Montage TV-Lift", text: $title)
                     TextField("Ort", text: $location)
                 }
@@ -923,7 +949,7 @@ struct EventFormView: View {
                     .listRowBackground(Color.jkSurface)
                 }
                 Section("Notiz") {
-                    TextField("Optional", text: $notes, axis: .vertical).lineLimit(2...6)
+                    TextField("Optional", text: $notes, axis: .vertical).lineLimit(2...12)
                 }
                 .listRowBackground(Color.jkSurface)
                 if event?.hiwNr != nil {
@@ -938,6 +964,9 @@ struct EventFormView: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $pickingCustomer) {
                 HiwCustomerPicker { picked in choose(picked) }
+            }
+            .sheet(isPresented: $pickingOrder) {
+                HiwOrderPicker(customer: customer) { picked in choose(picked) }
             }
             .task { await loadCategories() }
             .onChange(of: start) { old, new in
@@ -1047,6 +1076,8 @@ extension EventFormView {
 
     /// Kunde übernehmen: Adresse ins Ortsfeld, Nummer/Name/Telefon oben in die Notiz (ersetzt einen vorher gewählten Kunden)
     fileprivate func choose(_ picked: HiwCustomer) {
+        // Ein Auftrag des vorherigen Kunden passt nicht mehr
+        if let order, order.kunde.kundnr != picked.kundnr { removeOrder() }
         var body = notes
         if let old = customer {
             if body.hasPrefix(old.noteBlock) { body.removeFirst(old.noteBlock.count) }
@@ -1056,6 +1087,147 @@ extension EventFormView {
         notes = body.isEmpty ? picked.noteBlock : picked.noteBlock + "\n\n" + body
         if location.trimmingCharacters(in: .whitespaces).isEmpty, let address = picked.address { location = address }
         customer = picked
+    }
+
+    /// Auftrag übernehmen: seinen Kunden samt Adresse (falls noch nicht eingetragen), die offenen Positionen unten in die Notiz
+    fileprivate func choose(_ picked: HiwOrder) {
+        removeOrder()
+        // Termine aus HIW beginnen mit „Kunde: …“; davor darf nichts stehen, sonst erkennt der Abgleich den Kopf nicht
+        let hiwHeader = notes.hasPrefix("Kunde:")
+        if !hiwHeader, customer?.kundnr != picked.kunde.kundnr {
+            if notes.contains("HIW-Kunde \(picked.kunde.kundnr):") { customer = picked.kunde } else { choose(picked.kunde) }
+        }
+        if location.trimmingCharacters(in: .whitespaces).isEmpty, let address = picked.kunde.address { location = address }
+        orderNote = picked.noteBlock(withCustomer: hiwHeader)
+        let body = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        notes = body.isEmpty ? orderNote : body + "\n\n" + orderNote
+        order = picked
+    }
+
+    private func removeOrder() {
+        if !orderNote.isEmpty, let r = notes.range(of: orderNote) {
+            notes.removeSubrange(r)
+            notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        orderNote = ""
+        order = nil
+    }
+}
+
+extension HiwOrder {
+    /// „15.12.2026 · Epson Laser-Beamer 4K, Montage und 2 weitere“
+    var summary: String {
+        let names = positionen.map { [$0.fabrikat, $0.bezeichnung].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ") }
+            .filter { !$0.isEmpty }
+        var text = names.prefix(3).joined(separator: ", ")
+        if positionen.count > 3 { text += " und \(positionen.count - 3) weitere" }
+        return [dateText, text.isEmpty ? nil : text].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// Suche in den offenen Aufträgen aus HIW. Ist schon ein Kunde gewählt, stehen ohne Suchwort dessen Aufträge da.
+struct HiwOrderPicker: View {
+    let customer: HiwCustomer?
+    let onPick: (HiwOrder) -> Void
+    @Environment(APIClient.self) private var api
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var orders: [HiwOrder] = []
+    @State private var more = false
+    @State private var searching = true
+    @State private var error: String?
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
+
+    private var currentTitle: String {
+        if trimmed.count >= 2 { return "Gefunden" }
+        return customer.map { "Offen für \($0.name)" } ?? "Neueste offene Aufträge"
+    }
+
+    private var emptyText: String {
+        if trimmed.count >= 2 { return "Kein offener Auftrag gefunden." }
+        return customer.map { "Für \($0.name) ist kein Auftrag offen. Oben kannst du alle offenen Aufträge durchsuchen." } ?? "Kein Auftrag offen."
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error {
+                    Text(error).font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                } else if orders.isEmpty && !searching {
+                    Text(emptyText).font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                }
+                section(currentTitle, orders.filter(\.isRecent))
+                section("Älter, vor \(String(HiwOrder.recentYear))", orders.filter { !$0.isRecent })
+                if more {
+                    Text(trimmed.count >= 2 ? "Es gibt noch mehr Treffer. Bitte genauer suchen."
+                         : "Es gibt noch mehr offene Aufträge. Oben nach Name, Nummer oder Gerät suchen.")
+                        .font(JKFont.light(14)).foregroundStyle(Color.jkMuted).listRowBackground(Color.clear)
+                }
+            }
+            .overlay { if searching && orders.isEmpty { ProgressView() } }
+            .jkScreen()
+            .navigationTitle("Offene Aufträge")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name, Auftragsnummer oder Gerät")
+            .autocorrectionDisabled()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } } }
+            .task(id: query) { await search() }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ list: [HiwOrder]) -> some View {
+        if !list.isEmpty {
+            Section {
+                ForEach(list) { o in
+                    Button {
+                        onPick(o)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(o.kunde.name).font(JKFont.medium(16)).foregroundStyle(Color.jkText)
+                                Spacer()
+                                Text(verbatim: "Auftrag \(o.auftragsnr)").font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                            }
+                            if let firma = o.kunde.firma { Text(firma).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
+                            if let address = o.kunde.address { Text(address).font(JKFont.light(14)).foregroundStyle(Color.jkMuted) }
+                            Text(o.summary).font(JKFont.regular(14)).foregroundStyle(Color.jkText).lineLimit(3)
+                        }
+                        .multilineTextAlignment(.leading)
+                    }
+                }
+            } header: {
+                Text(title).font(JKFont.semibold(14)).foregroundStyle(Color.jkMuted)
+            }
+            .listRowBackground(Color.jkSurface)
+        }
+    }
+
+    private func search() async {
+        let q = trimmed
+        if q.count >= 2 {
+            // kurz warten, bis das Tippen pausiert
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+        }
+        searching = true
+        defer { searching = false }
+        do {
+            let page = if q.count < 2, let customer { try await api.hiwOrders(of: customer.kundnr) }
+                       else { try await api.hiwOrders(matching: q.count < 2 ? "" : q) }
+            guard !Task.isCancelled else { return }
+            orders = page.orders
+            more = page.more
+            error = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch {
+            orders = []
+            more = false
+            self.error = error.localizedDescription
+        }
     }
 }
 
