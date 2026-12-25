@@ -901,7 +901,7 @@ final class DemoUITests: XCTestCase {
 
     func testArchiv() {
         launch()
-        openTab("Content")
+        openTab("Projekte")
         expect("Heimkino Untergeschoss")
         XCTAssertFalse(element("Gartenbeschallung").exists, "archiviertes Projekt steht in der Übersicht")
         element("Heimkino Untergeschoss").tap()
@@ -935,7 +935,7 @@ final class DemoUITests: XCTestCase {
 
     func testProjektmappen() {
         launch()
-        openTab("Content")
+        openTab("Projekte")
         expect("Skizzen Heimkino", "Mappe ohne Projekt als eigener Eintrag")
         XCTAssertFalse(element("Aufmaß Wohnzimmer").exists, "zugeordnete Mappe steht in der Projektliste")
         shot("promap-01-liste")
@@ -953,7 +953,7 @@ final class DemoUITests: XCTestCase {
 
         // Einem Projekt mit anderem Namen zuordnen
         launch()
-        openTab("Content")
+        openTab("Projekte")
         element("Skizzen Heimkino").tap()
         expect("nur zum Ansehen")
         app.buttons["Seite 2"].tap()
@@ -993,11 +993,11 @@ final class DemoUITests: XCTestCase {
     func testUntereLeiste() throws {
         launch()
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad hat die Leiste oben")
-        for tab in ["Content", "Chat", "Kalender", "Kunden", "Mehr"] {
+        for tab in ["Projekte", "Chat", "Kalender", "Kunden", "Mehr"] {
             openTab(tab)
             shot("leiste-\(tab)")
         }
-        XCTAssertFalse(app.tabBars.buttons["Projekte"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Content"].exists)
         let kunden = app.buttons["Kunden"].firstMatch.frame, mehr = app.buttons["Mehr"].firstMatch.frame
         if #available(iOS 26.0, *) {
             XCTAssertGreaterThan(mehr.minX, kunden.maxX, "„Mehr“ ist nicht abgesetzt")
@@ -1034,7 +1034,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(bell.waitForExistence(timeout: 10), "Glocke fehlt")
         let before = bell.label
         XCTAssertTrue(before.contains("nur für dich") && before.hasSuffix("3 für alle"), before)
-        for tab in ["Content", "Chat", "Kalender", "Kunden", "Mehr"] {
+        for tab in ["Projekte", "Chat", "Kalender", "Kunden", "Mehr"] {
             openTab(tab)
             XCTAssertTrue(bell.waitForExistence(timeout: 10) && bell.isHittable, "Glocke fehlt in \(tab)")
             shot("neu-01-\(tab)")
@@ -1064,7 +1064,7 @@ final class DemoUITests: XCTestCase {
     /// Läuft auf iPhone und iPad (dort Ordnerliste links, Inhalt rechts)
     func testDaten() {
         launch()
-        openTab("Content")
+        openTab("Projekte")
         expect("Heimkino Untergeschoss")
         shot("daten-01-projekte")
         app.segmentedControls.buttons["Daten"].tap()
@@ -1117,7 +1117,7 @@ final class DemoUITests: XCTestCase {
     /// Suche unter „Daten“: gleiches Feld an gleicher Stelle wie bei „Projekte“, findet auch in Unterordnern
     func testDatenSuche() {
         launch()
-        openTab("Content")
+        openTab("Projekte")
         expect("Heimkino Untergeschoss")
         if !projectSearch.exists { app.collectionViews.firstMatch.swipeDown() } // auf dem iPad in der linken Spalte
         XCTAssertTrue(projectSearch.waitForExistence(timeout: 10), "Projektsuche fehlt")
@@ -1162,7 +1162,7 @@ final class DemoUITests: XCTestCase {
     /// Teilen-Menü: PDF aus der Vorschau an „Jokesch“ schicken und in einem Projektordner speichern
     func testTeilen() {
         launch()
-        openTab("Content")
+        openTab("Projekte")
         app.segmentedControls.buttons["Daten"].tap()
         element("Vorlagen").tap()
         // nicht der Reiter „Jokesch“ der App selbst, sondern die Zelle in der App-Reihe des Teilen-Menüs
@@ -1205,7 +1205,7 @@ final class DemoUITests: XCTestCase {
 
     func testVorschaubilderUndLoeschen() {
         launch()
-        openTab("Content")
+        openTab("Projekte")
         element("Heimkino Untergeschoss").tap()
         let files = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Dateien'")).firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 10))
