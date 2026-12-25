@@ -693,15 +693,15 @@ final class DemoStore {
     /// Erfundene offene Aufträge, neueste zuerst; einer teilgeliefert, einer sehr alt
     var hiwOrders: [HiwOrder] {
         let all: [(Int, Int, String, [HiwOrder.Item])] = [
-            (71240, 10234, "2026-12-15", [.init(fabrikat: "Epson", bezeichnung: "Laser-Beamer 4K", menge: 1, bestellt: 1),
-                                          .init(fabrikat: "Screenline", bezeichnung: "Deckenleinwand 240 cm", menge: 1, bestellt: 1),
-                                          .init(bezeichnung: "Montage Heimkino (Std.)", menge: 6.5, bestellt: 8)]),
-            (71198, 11502, "2026-12-02", [.init(fabrikat: "Ubiquiti", bezeichnung: "WLAN-Access-Point", menge: 2, bestellt: 6),
-                                          .init(fabrikat: "Samsung", bezeichnung: "Display 85 Zoll Besprechung", menge: 1, bestellt: 1)]),
-            (70855, 10234, "2026-10-07", [.init(fabrikat: "Sonos", bezeichnung: "Era 300 weiß", menge: 2, bestellt: 2),
-                                          .init(fabrikat: "Sonos", bezeichnung: "Wandhalterung Era 300", menge: 2, bestellt: 2),
-                                          .init(bezeichnung: "Einrichtung Sonos (Std.)", menge: 1, bestellt: 1)]),
-            (61377, 10871, "2021-05-18", [.init(fabrikat: "Philips", bezeichnung: "Hue Bridge", menge: 1, bestellt: 1)]),
+            (71240, 10234, "2026-12-15", [.init(pos: 1, fabrikat: "Epson", bezeichnung: "Laser-Beamer 4K", menge: 1, bestellt: 1),
+                                          .init(pos: 2, fabrikat: "Screenline", bezeichnung: "Deckenleinwand 240 cm", menge: 1, bestellt: 1),
+                                          .init(pos: 3, bezeichnung: "Montage Heimkino (Std.)", menge: 6.5, bestellt: 8)]),
+            (71198, 11502, "2026-12-02", [.init(pos: 4, fabrikat: "Ubiquiti", bezeichnung: "WLAN-Access-Point", menge: 2, bestellt: 6),
+                                          .init(pos: 5, fabrikat: "Samsung", bezeichnung: "Display 85 Zoll Besprechung", menge: 1, bestellt: 1)]),
+            (70855, 10234, "2026-10-07", [.init(pos: 6, fabrikat: "Sonos", bezeichnung: "Era 300 weiß", menge: 2, bestellt: 2),
+                                          .init(pos: 7, fabrikat: "Sonos", bezeichnung: "Wandhalterung Era 300", menge: 2, bestellt: 2),
+                                          .init(pos: 8, bezeichnung: "Einrichtung Sonos (Std.)", menge: 1, bestellt: 1)]),
+            (61377, 10871, "2021-05-18", [.init(pos: 9, fabrikat: "Philips", bezeichnung: "Hue Bridge", menge: 1, bestellt: 1)]),
         ]
         return all.compactMap { nr, kundnr, datum, items in
             demoHiwCustomers.first { $0.kundnr == kundnr }

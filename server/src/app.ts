@@ -5,7 +5,7 @@ import { authRoutes, createAuth, createLogin } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
-import { HiwCategoryCache, HiwError, type HiwCustomerProvider } from "./hiw.js";
+import { HiwArticleCache, HiwCategoryCache, HiwError, type HiwCustomerProvider } from "./hiw.js";
 import { fileRoutes } from "./routes/files.js";
 import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
@@ -122,6 +122,7 @@ export function buildApp(opts: {
       deliveryNoteRoutes(secured, opts.db, {
         storage: opts.storage,
         mailer: opts.mailer ?? null,
+        articles: new HiwArticleCache(opts.hiw ?? null, (m) => app.log.warn(m)),
         terms: opts.terms ?? termsFromWebsite(COMPANY.termsUrl, (m) => app.log.warn(m)),
       });
       hiwRoutes(secured, opts.hiw ?? null, categories);

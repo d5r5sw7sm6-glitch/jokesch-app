@@ -8,6 +8,22 @@ extension DemoStore {
                        termsUrl: "https://jokesch.de/@/file/dJ69iIg8sx5obmDJ"),
         officeEmail: "buero@example.com", mailReady: true)
 
+    static let noteSuggestions = NoteSuggestions(
+        products: [.init(name: "Netzwerkdose Cat 6A", unit: .piece), .init(name: "Koaxialkabel Vollkupfer", unit: .meter),
+                   .init(name: "Sonos Port schwarz", unit: .piece), .init(name: "Patchkabel 1 m weiß", unit: .piece)],
+        works: ["Netzwerkdose gesetzt", "Gerät montiert"])
+
+    func orderDeliveries(_ orders: [Int]) -> [OrderDelivery] {
+        demoNotes.values.flatMap { n in
+            n.products.compactMap { p in
+                p.order.flatMap { o in
+                    orders.contains(o.auftragsnr)
+                        ? OrderDelivery(auftragsnr: o.auftragsnr, pos: o.pos, menge: p.amount, noteId: n.id, number: demoNoteRows[n.id]?.number) : nil
+                }
+            }
+        }
+    }
+
     var deliveryNoteRows: [DeliveryNoteRow] { demoNoteRows.values.sorted { $0.updated > $1.updated } }
 
     func deliveryNote(_ id: String) throws -> DeliveryNoteDetail {

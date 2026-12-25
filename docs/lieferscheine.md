@@ -9,6 +9,13 @@ Den Reiter „LS“ gibt es nur auf dem iPad, nicht auf iPhone und Mac.
 - **Kunde:** aus dem heutigen Kalender, aus HIW oder frei eingetragen. In HIW wird nichts geschrieben.
 - **Zeit:** Wer am selben Tag genau dieselbe Zeit hat, zählt als Team („5,5 Teamstunden“), sonst Einzel- oder Helferstunden.
   Wer Helfer ist, merkt sich das iPad.
+- **Produkte aus HIW:** Bei Kunden aus HIW stehen die offenen Aufträge zur Auswahl, sonst lässt sich ein Auftrag suchen.
+  Positionen kommen ganz oder teilweise auf den Lieferschein, die Auftragsnummer steht dann im PDF. In HIW bleibt der
+  Auftrag offen, bis das Büro dort bucht. Die App zeigt, was schon auf einem Lieferschein steht, und zieht es von der
+  vorgeschlagenen Menge ab, soweit HIW es noch nicht abgezogen hat.
+  Arbeitszeit und Pauschalen aus dem Auftrag kommen ohne Menge zu den Arbeiten.
+- **Vorschläge:** Produkte und Arbeiten von abgeschlossenen Lieferscheinen der letzten zwei Jahre, Häufiges und Neues zuerst.
+  Eigene kommen immer, die der Kollegen erst ab zwei Lieferscheinen. Dahinter stehen die meistverkauften Artikel aus HIW.
 - **Entwürfe** liegen sofort auf dem iPad und kurz danach auf dem Server, nur für den Ersteller sichtbar.
   Ohne Netz geht alles bis zum Abgleich; für die Nummer und das Abschließen braucht das iPad Verbindung zum Server.
 - **Nummer:** `LS-Jahr-laufende Nummer`, vergibt der Server beim Abgleich. Wird ein Entwurf danach gelöscht, bleibt eine Lücke.
@@ -33,6 +40,8 @@ Ist die Website nicht erreichbar, geht die zuletzt geladene mit, sonst steht nur
 | --- | --- | --- |
 | GET | `/api/delivery-notes/info` | Firmenangaben, Büro-Adresse, Versand eingerichtet? |
 | GET | `/api/delivery-notes` | Eigene Entwürfe und abgeschlossene, ohne Inhalt |
+| GET | `/api/delivery-notes/suggestions` | Vorschläge: `products` (`name`, `unit`), `works` |
+| GET | `/api/delivery-notes/orders?nr=1,2` | Was von diesen HIW-Aufträgen schon auf Lieferscheinen steht |
 | GET, PUT, DELETE | `/api/delivery-notes/:id` | Entwurf laden, sichern (`customerName`, `data`), löschen |
 | POST | `/api/delivery-notes/:id/number` | Nummer vergeben |
 | PUT | `/api/delivery-notes/:id/pdf` | PDF ablegen und sperren: `?signedBy=…&projectId=…`, Inhalt `application/octet-stream` |

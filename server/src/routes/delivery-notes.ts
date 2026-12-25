@@ -8,6 +8,8 @@ import { deliveryNoteMail } from "../delivery-note-mail.js";
 import {
   addMails, assignNumber, deleteDraft, DeliveryNoteError, finishNote, listNotes, loadNote, MAX_PDF_BYTES, openPdf, saveDraft, type SentMail,
 } from "../delivery-notes.js";
+import { orderDeliveries, suggestions } from "../delivery-note-suggestions.js";
+import type { HiwArticleCache } from "../hiw.js";
 import type { Mailer } from "../mail.js";
 import { disposition, type Storage } from "../storage.js";
 import type { TermsProvider } from "../terms.js";
@@ -34,10 +36,21 @@ const sendBody = z.object({
   withTerms: z.boolean().default(false),
 }).refine((b) => b.customerEmail || b.office, "Bitte einen Empfänger auswählen");
 
+/** „71240,70855“: Auftragsnummern aus HIW, höchstens 50 */
+const ordersQuery = z.object({ nr: z.string().regex(/^\d{1,9}(,\d{1,9}){0,49}$/, "Ungültige Auftragsnummern") });
+
 /** Lieferscheine vom iPad: Entwürfe sichern, abschließen (PDF ablegen und sperren), verschicken. */
-export function deliveryNoteRoutes(app: FastifyInstance, db: Db, opts: { storage: Storage; mailer: Mailer | null; terms: TermsProvider }) {
+export function deliveryNoteRoutes(app: FastifyInstance, db: Db, opts: {
+  storage: Storage; mailer: Mailer | null; terms: TermsProvider; articles: HiwArticleCache;
+}) {
   /** Firmenangaben für das PDF und ob der Versand eingerichtet ist */
   app.get("/delivery-notes/info", async () => ({ company: COMPANY, officeEmail: OFFICE_EMAIL, mailReady: opts.mailer !== null }));
+
+  /** Häufig und zuletzt benutzte Produkte und Arbeiten zum Antippen */
+  app.get("/delivery-notes/suggestions", async (req) => suggestions(db, req.user, await opts.articles.list()));
+
+  /** Was von diesen HIW-Aufträgen schon auf Lieferscheinen steht: ?nr=71240,70855 */
+  app.get("/delivery-notes/orders", async (req) => orderDeliveries(db, req.user, ordersQuery.parse(req.query).nr.split(",").map(Number)));
 
   app.get("/delivery-notes", async (req) => listNotes(db, req.user));
   app.get<ById>("/delivery-notes/:id", async (req) => loadNote(db, req.user, req.params.id));

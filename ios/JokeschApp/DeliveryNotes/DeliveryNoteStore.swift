@@ -51,30 +51,30 @@ final class DeliveryNoteStore {
     private func file(_ id: String) -> URL { dir.appending(path: "\(id).json") }
 }
 
-/// Was sich die App für den nächsten Lieferschein merkt: Helfer, zuletzt eingesetzte Kollegen, schon benutzte Produkte
+/// Was sich die App für den nächsten Lieferschein merkt: Helfer, zuletzt eingesetzte Kollegen, letzte Vorschläge vom Server
 @MainActor
 enum NoteMemory {
-    private static let helpersKey = "lieferschein.helfer", crewKey = "lieferschein.team", productsKey = "lieferschein.produkte"
+    private static let helpersKey = "lieferschein.helfer", crewKey = "lieferschein.team", suggestionsKey = "lieferschein.vorschlaege"
 
     static var helpers: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: helpersKey) ?? []) }
         set { UserDefaults.standard.set(Array(newValue), forKey: helpersKey) }
     }
     static var crew: [String] { UserDefaults.standard.stringArray(forKey: crewKey) ?? [] }
-    static var products: [String] { UserDefaults.standard.stringArray(forKey: productsKey) ?? [] }
+    /// Für Lieferscheine ohne Netz
+    static var suggestions: NoteSuggestions {
+        get { UserDefaults.standard.data(forKey: suggestionsKey).flatMap { try? JSONDecoder().decode(NoteSuggestions.self, from: $0) } ?? NoteSuggestions() }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: suggestionsKey) }
+    }
 
     /// Nach dem Abschluss: Neues nach vorn
     static func remember(_ note: DeliveryNote) {
-        func merged(_ new: [String], _ old: [String], _ limit: Int) -> [String] {
-            var seen = Set<String>()
-            return Array((new + old).filter { seen.insert($0).inserted }.prefix(limit))
-        }
         let worked = note.days.flatMap(\.entries).map(\.personId).filter { !$0.hasPrefix("gast-") }
-        UserDefaults.standard.set(merged(worked, crew, 30), forKey: crewKey)
-        UserDefaults.standard.set(merged(note.filledProducts.map(\.name), products, 300), forKey: productsKey)
+        var seen = Set<String>()
+        UserDefaults.standard.set(Array((worked + crew).filter { seen.insert($0).inserted }.prefix(30)), forKey: crewKey)
     }
 
     static func clear() {
-        for key in [helpersKey, crewKey, productsKey] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in [helpersKey, crewKey, suggestionsKey] { UserDefaults.standard.removeObject(forKey: key) }
     }
 }

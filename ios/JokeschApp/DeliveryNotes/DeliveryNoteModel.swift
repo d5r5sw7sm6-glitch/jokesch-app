@@ -29,6 +29,14 @@ final class DeliveryNoteModel {
     /// PDF liegt auf dem Server, der Lieferschein ist dort gesperrt
     private(set) var finished: DeliveryNoteRow?
     var message: String?
+    private(set) var suggestions = NoteMemory.suggestions
+    /// Offene Aufträge des Kunden aus HIW, der gewählte zuerst
+    private(set) var orders: [HiwOrder] = []
+    private(set) var ordersLoading = false
+    private(set) var ordersError: String?
+    /// false: Was schon auf anderen Lieferscheinen steht, ließ sich nicht laden
+    private(set) var deliveriesKnown = true
+    private var allDeliveries: [OrderDelivery] = []
 
     @ObservationIgnored private let api: APIClient
     @ObservationIgnored private let store = DeliveryNoteStore.shared
@@ -48,9 +56,14 @@ final class DeliveryNoteModel {
         async let users = api.users()
         async let projects = api.projects()
         async let info = api.deliveryNoteInfo()
+        async let suggestions = api.deliveryNoteSuggestions()
         self.users = ((try? await users) ?? []).filter(\.active)
         self.projects = ((try? await projects) ?? []).filter { !$0.archived && $0.folder != nil }
         self.info = try? await info
+        if let new = try? await suggestions {
+            self.suggestions = new
+            NoteMemory.suggestions = new
+        }
         if note.projectId == nil, note.closing == nil { suggestProject() }
     }
 
@@ -139,6 +152,93 @@ final class DeliveryNoteModel {
         }
         guard let send else { return nil }
         return try await api.sendDeliveryNote(note.id, send)
+    }
+
+    // MARK: Aufträge aus HIW
+
+    func loadOrders() async {
+        let kundnr = note.customer.hiwNr, wanted = note.orderNr
+        ordersError = nil
+        guard kundnr != nil || wanted != nil else {
+            orders = []
+            return
+        }
+        ordersLoading = true
+        defer { ordersLoading = false }
+        do {
+            var found: [HiwOrder] = []
+            if let kundnr { found = try await api.hiwOrders(of: kundnr).orders }
+            if let wanted {
+                if !found.contains(where: { $0.auftragsnr == wanted }) {
+                    found += try await api.hiwOrders(matching: String(wanted)).orders.filter { $0.auftragsnr == wanted }
+                }
+                found = found.filter { $0.auftragsnr == wanted } + found.filter { $0.auftragsnr != wanted }
+            }
+            var known: [OrderDelivery]? = []
+            if !found.isEmpty { known = try? await api.orderDeliveries(found.prefix(50).map(\.auftragsnr)) }
+            guard !Task.isCancelled else { return }
+            allDeliveries = known ?? []
+            deliveriesKnown = known != nil
+            orders = found
+        } catch {
+            guard !Task.isCancelled else { return }
+            orders = []
+            ordersError = error.localizedDescription
+        }
+    }
+
+    /// Der gewählte Auftrag, sonst der einzige aktuelle: lässt sich mit einem Tipp ganz übernehmen
+    var mainOrder: HiwOrder? {
+        if let nr = note.orderNr, let o = orders.first(where: { $0.auftragsnr == nr }) { return o }
+        let recent = orders.filter(\.isRecent)
+        return recent.count == 1 ? recent[0] : nil
+    }
+
+    /// Lieferscheine, auf denen die Position schon steht, ohne diesen
+    func deliveries(of ref: NoteOrderRef) -> [OrderDelivery] { allDeliveries.filter { $0.ref == ref && $0.noteId != note.id } }
+
+    func amountHere(_ ref: NoteOrderRef) -> Double { note.products.filter { $0.order == ref }.reduce(0) { $0 + $1.amount } }
+
+    /// Pauschalen und Arbeitszeit stehen bei den Arbeiten, ohne Menge
+    func isInWorks(_ ref: NoteOrderRef) -> Bool { note.works.contains { $0.order == ref } }
+
+    /// Noch zu liefernde Menge. HIW zieht nur ab, was das Büro dort schon gebucht hat; was darüber hinaus auf
+    /// Lieferscheinen der App steht, kommt deshalb hier noch weg.
+    func openAmount(_ order: HiwOrder, _ item: HiwOrder.Item) -> Double {
+        let open = item.menge ?? 0
+        let ref = NoteOrderRef(auftragsnr: order.auftragsnr, pos: item.pos)
+        let booked = max(0, (item.bestellt ?? open) - open)
+        let delivered = deliveries(of: ref).reduce(0) { $0 + $1.menge }
+        let rest = open - max(0, delivered - booked) - amountHere(ref)
+        return max(0, (rest * 1000).rounded() / 1000)
+    }
+
+    /// Alles, was von dem Auftrag noch zu liefern ist, ohne Arbeitszeit und Pauschalen
+    func rest(of order: HiwOrder) -> [NoteOrderRef: Double] {
+        var result: [NoteOrderRef: Double] = [:]
+        for i in order.positionen where !i.isService {
+            let amount = openAmount(order, i)
+            if amount > 0 { result[NoteOrderRef(auftragsnr: order.auftragsnr, pos: i.pos)] = amount }
+        }
+        return result
+    }
+
+    func take(_ amounts: [NoteOrderRef: Double]) {
+        for order in orders {
+            for item in order.positionen {
+                let ref = NoteOrderRef(auftragsnr: order.auftragsnr, pos: item.pos)
+                guard let amount = amounts[ref], amount > 0 else { continue }
+                if item.isService {
+                    if !isInWorks(ref) { note.works.append(NoteWork(text: item.name, order: ref)) }
+                    continue
+                }
+                if let i = note.products.firstIndex(where: { $0.order == ref }) {
+                    note.products[i].amount += amount
+                } else {
+                    note.products.append(NoteProduct(name: item.name, amount: amount, unit: item.einheit == "m" ? .meter : .piece, order: ref))
+                }
+            }
+        }
     }
 
     // MARK: Zeiten

@@ -7,15 +7,19 @@ import tls from "node:tls";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import {
+  ARTICLES_SQL,
   googleColorHex,
   googleColorId,
   hiwColor,
+  HiwArticleCache,
   HiwCategoryCache,
   HiwSqlCustomers,
   hiwTls,
   HiwTierCache,
   TIERS_SQL,
+  toArticle,
   toTier,
+  unitOf,
   type HiwTier,
   KARTEI_SQL,
   toCustomerDetail,
@@ -228,9 +232,9 @@ describe("Offene Aufträge", () => {
   const d = new Date(Date.UTC(2026, 11, 21));
   const kunde = { KUNDNR: 5, NAME: "Müller", VORNAME: "Erika", STRASSE: "Musterallee 12", PLZ: "40210", ORT: "Düsseldorf", TELEFON1: "0211 1" };
   const rows = [
-    { AUFTRAGSNR: 70002, BELEGNR: "V-100002", DATUM: d, FABRIKAT: "Sonos", BEZ: "Sonos Arc", MENGE: 0.25, BESTELLT: 2, ...kunde },
-    { AUFTRAGSNR: 70002, BELEGNR: "V-100002", DATUM: d, FABRIKAT: "", BEZ: "Verstärker anschließen", MENGE: 1, BESTELLT: 1, ...kunde },
-    { AUFTRAGSNR: 70001, BELEGNR: "", DATUM: null, FABRIKAT: "LG", BEZ: null, MENGE: -1, BESTELLT: -1, KUNDNR: 6, NAME: "", FIRMA: "Musterbau GmbH" },
+    { AUFTRAGSNR: 70002, POS: 1, BELEGNR: "V-100002", DATUM: d, FABRIKAT: "Sonos", BEZ: "Sonos Arc", MENGE: 0.25, BESTELLT: 2, ...kunde },
+    { AUFTRAGSNR: 70002, POS: 3, BELEGNR: "V-100002", DATUM: d, FABRIKAT: "", BEZ: "Verstärker anschließen", MENGE: 1, BESTELLT: 1, ...kunde },
+    { AUFTRAGSNR: 70001, POS: 1, BELEGNR: "", DATUM: null, FABRIKAT: "LG", BEZ: null, MENGE: -1, BESTELLT: -1, KUNDNR: 6, NAME: "", FIRMA: "Musterbau GmbH" },
   ];
 
   it("liest nur offene Aufträge, keine Angebote und keine Preise", () => {
@@ -248,8 +252,8 @@ describe("Offene Aufträge", () => {
     expect(orders.map((o) => o.auftragsnr)).toEqual([70002, 70001]);
     expect(orders[0]).toMatchObject({ belegnr: "V-100002", datum: "2026-12-21", kunde: { kundnr: 5, name: "Erika Müller", ort: "Düsseldorf" } });
     expect(orders[0]!.positionen).toEqual([
-      { fabrikat: "Sonos", bezeichnung: "Arc", menge: 0.25, bestellt: 2 },
-      { fabrikat: null, bezeichnung: "Verstärker anschließen", menge: 1, bestellt: 1 },
+      { pos: 1, fabrikat: "Sonos", bezeichnung: "Arc", menge: 0.25, bestellt: 2, einheit: "Stk" },
+      { pos: 3, fabrikat: null, bezeichnung: "Verstärker anschließen", menge: 1, bestellt: 1, einheit: "Stk" },
     ]);
     expect(orders[1]).toMatchObject({ belegnr: null, datum: null, kunde: { name: "Musterbau GmbH" }, positionen: [{ bezeichnung: "", menge: -1 }] });
   });
@@ -290,6 +294,34 @@ describe("Offene Aufträge", () => {
     const all = (await on.inject({ url: "/hiw/auftraege" })).json();
     expect([all.orders.length, all.more]).toEqual([100, true]);
     expect((await on.inject({ url: "/hiw/auftraege?q=gibtesnicht" })).json()).toEqual({ orders: [], more: false });
+  });
+});
+
+describe("Artikel als Vorschläge", () => {
+  it("nimmt nur Handelsartikel, keine Arbeitszeit und keine Preise", () => {
+    expect(ARTICLES_SQL).toContain("NOT IN ('', 'Jokesch', 'SONSTIGE')");
+    expect(ARTICLES_SQL).not.toMatch(/PREIS|\*/i);
+    expect(toArticle({ FABRIKAT: "Sonos", BEZ: "Sonos Port schwarz" })).toEqual({ name: "Sonos Port schwarz", unit: "Stk" });
+    expect(toArticle({ FABRIKAT: "Sonos", BEZ: null })).toBeNull();
+  });
+
+  it("erkennt bekannte Meterware", () => {
+    expect(["Koaxialkabel Vollkupfer", "SLiP 14/2", "Leerrohr 32mm", "Phantomas Installation Cable 28/2/152"].map(unitOf)).toEqual(["m", "m", "m", "m"]);
+    expect(["Patchkabel 1.0m WHT", "Antennenkabel 110db 2m"].map(unitOf)).toEqual(["Stk", "Stk"]);
+  });
+
+  it("merkt sich die Liste und kommt ohne HIW aus", async () => {
+    let calls = 0;
+    const list = [{ name: "Sonos Port", unit: "Stk" as const }];
+    const warnings: string[] = [];
+    const cache = new HiwArticleCache({ search: async () => [], articles: async () => { if (++calls === 1) throw new Error("weg"); return list; } },
+      (m) => warnings.push(m), 60_000, 0);
+    expect(await cache.list()).toEqual([]);
+    expect(warnings).toEqual(["Artikel aus HIW nicht lesbar: weg"]);
+    expect(await cache.list()).toEqual(list);
+    await cache.list();
+    expect(calls).toBe(2);
+    expect(await new HiwArticleCache(null).list()).toEqual([]);
   });
 });
 

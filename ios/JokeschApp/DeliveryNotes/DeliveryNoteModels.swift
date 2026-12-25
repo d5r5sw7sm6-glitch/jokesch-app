@@ -14,6 +14,8 @@ struct DeliveryNote: Codable, Identifiable, Hashable {
     var works: [NoteWork] = []
     var products: [NoteProduct] = []
     var sketches: [NoteSketch] = []
+    /// Auftrag aus HIW, zu dem der Lieferschein gehört (aus dem Termin oder ausgewählt)
+    var orderNr: Int?
     /// Projekt, in dessen Ordner das PDF kommt; nil = Bereich „Daten“
     var projectId: String?
     /// „LS-2027-0012“, vergibt der Server beim Abgleich
@@ -60,6 +62,8 @@ struct DeliveryNote: Codable, Identifiable, Hashable {
 
     var filledWorks: [NoteWork] { works.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty } }
     var filledProducts: [NoteProduct] { products.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty } }
+    /// Aufträge, aus denen etwas auf dem Lieferschein steht
+    var orderNumbers: [Int] { Set((filledProducts.map(\.order) + filledWorks.map(\.order)).compactMap { $0?.auftragsnr }).sorted() }
     var hasContent: Bool { totalMinutes > 0 || !filledWorks.isEmpty || !filledProducts.isEmpty || !sketches.isEmpty }
 }
 
@@ -245,6 +249,8 @@ enum Hours {
 struct NoteWork: Codable, Hashable, Identifiable {
     var id = UUID().uuidString
     var text: String
+    /// Aus diesem Auftrag übernommen
+    var order: NoteOrderRef?
 
     /// Eine Zeile je Arbeit; beim Diktieren trennt „neue Zeile“
     static func lines(_ text: String) -> [NoteWork] {
@@ -254,6 +260,12 @@ struct NoteWork: Codable, Hashable, Identifiable {
             .filter { !$0.isEmpty }
             .map { NoteWork(text: $0.prefix(1).uppercased() + $0.dropFirst()) }
     }
+}
+
+/// Position eines HIW-Auftrags
+struct NoteOrderRef: Codable, Hashable {
+    var auftragsnr: Int
+    var pos: Int
 }
 
 struct NoteProduct: Codable, Hashable, Identifiable {
@@ -266,6 +278,8 @@ struct NoteProduct: Codable, Hashable, Identifiable {
     var name: String
     var amount: Double = 1
     var unit = Unit.piece
+    /// Aus diesem Auftrag übernommen
+    var order: NoteOrderRef?
 
     /// Für das PDF: „6“ oder „25 m“
     var amountText: String { Hours.number(amount) + (unit == .meter ? " m" : "") }
@@ -304,6 +318,28 @@ struct NoteClosing: Codable, Hashable {
 }
 
 // MARK: Server
+
+/// Vorschläge zum Antippen, das Häufigste und Neueste zuerst
+struct NoteSuggestions: Codable, Hashable {
+    struct Product: Codable, Hashable {
+        var name: String
+        var unit: NoteProduct.Unit
+    }
+    var products: [Product] = []
+    var works: [String] = []
+}
+
+/// Menge einer Auftragsposition, die schon auf einem Lieferschein steht
+struct OrderDelivery: Codable, Hashable {
+    var auftragsnr: Int
+    var pos: Int
+    var menge: Double
+    var noteId: String
+    /// nil = Entwurf ohne Nummer
+    var number: String?
+
+    var ref: NoteOrderRef { NoteOrderRef(auftragsnr: auftragsnr, pos: pos) }
+}
 
 /// Firmenangaben für das PDF und Stand des E-Mail-Versands
 struct DeliveryNoteInfo: Codable, Hashable {
