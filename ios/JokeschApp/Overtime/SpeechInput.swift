@@ -25,13 +25,13 @@ final class SpeechInput {
         session += 1
         let current = session
         guard await Self.speechAllowed(), await AVAudioApplication.requestRecordPermission() else {
-            errorMessage = "Bitte erlaube Mikrofon und Spracherkennung in den iPhone-Einstellungen unter „Jokesch“."
+            errorMessage = "Bitte erlaube Mikrofon und Spracherkennung in den Einstellungen unter „Jokesch“."
             return
         }
         // Während der Abfrage geschlossen oder erneut gestartet
         guard current == session, !isListening else { return }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "de-DE")), recognizer.isAvailable else {
-            errorMessage = "Die Spracherkennung ist gerade nicht verfügbar. Du kannst den Satz auch eintippen."
+            errorMessage = "Die Spracherkennung ist gerade nicht verfügbar. Du kannst den Text auch eintippen."
             return
         }
         do {
@@ -59,7 +59,7 @@ final class SpeechInput {
             }
         } catch {
             stopAudio()
-            errorMessage = "Die Aufnahme konnte nicht starten. Du kannst den Satz auch eintippen."
+            errorMessage = "Die Aufnahme konnte nicht starten. Du kannst den Text auch eintippen."
         }
     }
 

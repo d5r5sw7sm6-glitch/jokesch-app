@@ -458,6 +458,56 @@ final class APIClient {
         let _: OK = try await send("POST", "overtime/mail-test", ["userId": userId])
     }
 
+    // MARK: Lieferscheine (nur iPad)
+
+    /// Firmenangaben für das PDF; bleiben offline verfügbar
+    func deliveryNoteInfo() async throws -> DeliveryNoteInfo {
+        if demo != nil { return DemoStore.deliveryNoteInfo }
+        return try await send("GET", "delivery-notes/info")
+    }
+    /// Eigene Entwürfe und die letzten abgeschlossenen, ohne Inhalt
+    func deliveryNotes() async throws -> [DeliveryNoteRow] {
+        if let demo { return demo.deliveryNoteRows }
+        return try await send("GET", "delivery-notes")
+    }
+    func deliveryNote(_ id: String) async throws -> DeliveryNoteDetail {
+        if let demo { return try demo.deliveryNote(id) }
+        return try await send("GET", "delivery-notes/\(id)")
+    }
+    func saveDeliveryNote(_ note: DeliveryNote) async throws {
+        if let demo { demo.saveDeliveryNote(note); return }
+        let _: DeliveryNoteRow = try await send("PUT", "delivery-notes/\(note.id)", DeliveryNoteDraft(customerName: note.customer.name, data: note))
+    }
+    func deleteDeliveryNote(_ id: String) async throws {
+        if let demo { demo.deleteDeliveryNote(id); return }
+        let _: OK = try await send("DELETE", "delivery-notes/\(id)")
+    }
+    func deliveryNoteNumber(_ id: String) async throws -> String {
+        if let demo { return demo.deliveryNoteNumber(id) }
+        let r: [String: String] = try await send("POST", "delivery-notes/\(id)/number")
+        return r["number"] ?? ""
+    }
+    /// PDF ablegen; danach ist der Lieferschein auf dem Server gesperrt
+    func finishDeliveryNote(_ id: String, pdf: Data, signedBy: String?, projectId: String?) async throws -> DeliveryNoteRow {
+        if let demo { return try demo.finishDeliveryNote(id, pdf: pdf, signedBy: signedBy, projectId: projectId) }
+        var query: [String: String] = [:]
+        if let signedBy { query["signedBy"] = signedBy }
+        if let projectId { query["projectId"] = projectId }
+        let data = try await raw("PUT", "delivery-notes/\(id)/pdf", query: query, body: pdf)
+        return try JSONDecoder().decode(DeliveryNoteRow.self, from: data)
+    }
+    func deliveryNotePDF(_ id: String) async throws -> Data {
+        if let demo { return demo.deliveryNotePDFs[id] ?? Data() }
+        return try await raw("GET", "delivery-notes/\(id)/pdf")
+    }
+    func sendDeliveryNote(_ id: String, _ s: DeliveryNoteSend) async throws -> DeliveryNoteSent {
+        if demo != nil {
+            return DeliveryNoteSent(sent: ([s.customerEmail].compactMap { $0 } + (s.office ? [DemoStore.deliveryNoteInfo.officeEmail] : [])).map { .init(to: $0) },
+                                    failed: [], termsMissing: false)
+        }
+        return try await send("POST", "delivery-notes/\(id)/send", s)
+    }
+
     // MARK: Fotos und Dateien im Projektordner und im Bereich „Daten“
 
     /// Pfad auf dem Server: ein Projekt oder der Bereich „Daten“ (`datenAreaId`)

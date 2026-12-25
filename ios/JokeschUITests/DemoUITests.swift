@@ -625,6 +625,154 @@ final class DemoUITests: XCTestCase {
         }
     }
 
+    // MARK: Lieferscheine
+
+    /// Kunde aus dem Kalender, Zeiten, Arbeiten, Produkte, Unterschrift und Versand
+    func testLieferschein() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch(["-darstellung", "hell"])
+        openTab("LS")
+        let start = app.buttons["Lieferschein starten für Villa B"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "Termin von heute fehlt")
+        shot("lieferschein-01-kunde")
+        start.tap()
+
+        // Zeit: 08:00 bis 12:00 aus dem Termin, Lena nur die letzte Stunde als Helferin
+        expect("Wer war wann da?")
+        for name in ["Max Keller", "Tim Becker", "Lena Wagner"] { app.buttons[name].firstMatch.tap() }
+        expect("4 Teamstunden (Max + Tim + Lena)")
+        for _ in 0..<12 { app.buttons["Lena Beginn 15 Minuten später"].tap() }
+        expect("4 Teamstunden (Max + Tim), 1 Einzelstunde (Lena)")
+        let helper = app.switches["Helfer"].firstMatch
+        if !helper.isHittable { app.staticTexts["Bis"].swipeLeft() }
+        helper.switches.firstMatch.exists ? helper.switches.firstMatch.tap() : helper.tap()
+        expect("1 Helferstunde (Lena)")
+        expect("Zusammen 9 Mitarbeiterstunden")
+        // rechtes Ende ziehen
+        let bar = app.buttons["Zeit von Tim Becker"]
+        let end = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5))
+        end.press(forDuration: 0.1, thenDragTo: end.withOffset(CGVector(dx: 120, dy: 0)))
+        XCTAssertFalse((bar.value as? String ?? "").contains("bis 12:00"), "Balken lässt sich nicht ziehen")
+        shot("lieferschein-02-zeit")
+        app.buttons["Tag dazu"].tap()
+        expect("an 2 Tagen")
+        app.buttons["Diesen Tag löschen"].tap()
+
+        // Arbeiten, viele auf einmal für eine zweite Seite
+        app.buttons["Weiter zu: Arbeiten"].tap()
+        let work = app.descendants(matching: .any)["Neue Arbeit"].firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 10))
+        work.tap()
+        work.typeText("TV-Wandhalter montiert neue Zeile Kabel im Technikraum verlegt und beschriftet")
+        app.buttons["Eintragen"].tap()
+        shot("lieferschein-03-arbeiten-tastatur")
+        XCTAssertTrue(app.buttons["Schließen"].isHittable, "Kopfzeile ist mit Tastatur aus dem Bild gerutscht")
+        hideKeyboard()
+        for _ in 0..<32 { app.buttons["Kunde eingewiesen"].tap() }
+        app.buttons["Skizze zeichnen"].tap()
+        let paper = app.descendants(matching: .any)["Zeichenfläche"].firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 10))
+        draw(on: paper)
+        app.buttons["Übernehmen"].tap()
+        XCTAssertTrue(app.buttons["Skizze 1"].waitForExistence(timeout: 10))
+        shot("lieferschein-03-arbeiten")
+
+        app.buttons["Weiter zu: Produkte"].tap()
+        let product = app.descendants(matching: .any)["Neues Produkt"].firstMatch
+        XCTAssertTrue(product.waitForExistence(timeout: 10))
+        product.tap()
+        product.typeText("6 HDMI-Kabel, 25 m Koaxkabel, 77 Zoll Fernseher")
+        app.buttons["Eintragen"].tap()
+        shot("lieferschein-04-produkte-tastatur")
+        hideKeyboard()
+        XCTAssertEqual(app.textFields["Menge HDMI-Kabel"].value as? String, "6")
+        XCTAssertEqual(app.textFields["Menge Koaxkabel"].value as? String, "25")
+        XCTAssertEqual(app.textFields["Menge 77 Zoll Fernseher"].value as? String, "1")
+        app.buttons["HDMI-Kabel mehr"].tap()
+        XCTAssertEqual(app.textFields["Menge HDMI-Kabel"].value as? String, "7")
+        shot("lieferschein-04-produkte")
+
+        app.buttons["Weiter zu: Abgleich"].tap()
+        expect("Stimmt alles?")
+        expect("3 Positionen")
+        expect("Seite 1 von 3", "zwei Seiten Text und die Skizze")
+        shot("lieferschein-05-abgleich")
+        let sign = app.buttons["Passt, Kunde unterschreibt"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: sign)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, "Nummer oder Blatt fehlt")
+        sign.tap()
+        let confirm = app.buttons["Bestätigen"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10) && !confirm.isEnabled, "Bestätigen ohne Unterschrift möglich")
+        draw(on: app.descendants(matching: .any)["Unterschriftenfeld"].firstMatch)
+        shot("lieferschein-06-unterschrift")
+        confirm.tap()
+
+        expect("Unterschrieben und gesperrt")
+        XCTAssertFalse(app.buttons["2. Zeit"].isEnabled, "Nach der Unterschrift noch änderbar")
+        let mail = app.textFields["E-Mail-Adresse des Kunden"]
+        XCTAssertTrue(mail.waitForExistence(timeout: 10))
+        mail.tap()
+        mail.typeText("kunde@example.com")
+        XCTAssertTrue(app.switches["AGB mitschicken"].exists)
+        hideKeyboard()
+        shot("lieferschein-07-versand")
+        app.buttons["Senden und speichern"].tap()
+        expect("Alles erledigt")
+        shot("lieferschein-08-fertig")
+        app.buttons["Fertig"].firstMatch.tap()
+
+        let finished = app.buttons.matching(NSPredicate(format: "label CONTAINS 'LS-' AND label CONTAINS 'unterschrieben'")).firstMatch
+        XCTAssertTrue(finished.waitForExistence(timeout: 10), "Abgeschlossener Lieferschein fehlt")
+        finished.tap()
+        XCTAssertTrue(app.buttons["Verschicken"].waitForExistence(timeout: 10))
+        shot("lieferschein-09-ansehen")
+    }
+
+    /// Angefangener Lieferschein bleibt beim Schließen erhalten und lässt sich löschen
+    func testLieferscheinEntwurf() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
+        launch(["-darstellung", "dunkel"])
+        XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste")
+        openTab("LS")
+        app.segmentedControls.buttons["Aus HIW suchen"].tap()
+        let search = app.textFields["Name, Straße, Ort oder Kundennummer"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Musterbau")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '11502'")).firstMatch.tap()
+        expect("Wer war wann da?")
+        app.buttons["Max Keller"].firstMatch.tap()
+        expect("8 Einzelstunden (Max)")
+        shot("lieferschein-10-hochkant-dunkel")
+        app.buttons["Schließen"].tap()
+        let draft = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Musterbau GmbH' AND label CONTAINS 'Weiter ausfüllen'")).firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 10), "Entwurf fehlt")
+        shot("lieferschein-11-angefangen")
+        draft.tap()
+        expect("Was wurde gemacht?")
+        app.buttons["5. Abgleich"].tap()
+        expect("8 Einzelstunden")
+        shot("lieferschein-12-abgleich-hochkant")
+        app.buttons["Schließen"].tap()
+        app.buttons["Musterbau GmbH löschen"].tap()
+        app.buttons["Löschen"].firstMatch.tap()
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 10), "Entwurf ist noch da")
+    }
+
+    private func hideKeyboard() {
+        let key = app.keyboards.buttons["Tastatur ausblenden"].firstMatch
+        if key.waitForExistence(timeout: 3) { key.tap() }
+    }
+
+    private func draw(on area: XCUIElement) {
+        let points = [(0.2, 0.6), (0.35, 0.3), (0.45, 0.7), (0.6, 0.35), (0.75, 0.6)]
+        for (a, b) in zip(points, points.dropFirst()) {
+            area.coordinate(withNormalizedOffset: CGVector(dx: a.0, dy: a.1))
+                .press(forDuration: 0.05, thenDragTo: area.coordinate(withNormalizedOffset: CGVector(dx: b.0, dy: b.1)))
+        }
+    }
+
     // MARK: Archiv
 
     private var projectSearch: XCUIElement { app.searchFields["Kunde oder Projekt"] }

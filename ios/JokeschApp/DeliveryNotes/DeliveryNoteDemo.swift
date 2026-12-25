@@ -1,0 +1,50 @@
+import Foundation
+
+/// Lieferscheine im Demo-Modus: bleiben im Speicher, es geht keine E-Mail raus
+extension DemoStore {
+    static let deliveryNoteInfo = DeliveryNoteInfo(
+        company: .init(name: "Jokesch GmbH", street: "Hansaallee 14-16", city: "40547 Düsseldorf", phone: "0211 55022622", email: "info@jokesch.de",
+                       website: "jokesch.de", manager: "Sebastian Boss", vatId: "DE119269666", register: "Amtsgericht Düsseldorf, HRB 14566",
+                       termsUrl: "https://jokesch.de/@/file/dJ69iIg8sx5obmDJ"),
+        officeEmail: "buero@example.com", mailReady: true)
+
+    var deliveryNoteRows: [DeliveryNoteRow] { demoNoteRows.values.sorted { $0.updated > $1.updated } }
+
+    func deliveryNote(_ id: String) throws -> DeliveryNoteDetail {
+        guard let row = demoNoteRows[id], let note = demoNotes[id] else { throw APIError.http(404, "Lieferschein nicht gefunden") }
+        return DeliveryNoteDetail(status: row.status, data: note)
+    }
+
+    func saveDeliveryNote(_ note: DeliveryNote) {
+        guard demoNoteRows[note.id]?.isDraft != false else { return }
+        demoNotes[note.id] = note
+        let old = demoNoteRows[note.id]
+        demoNoteRows[note.id] = DeliveryNoteRow(id: note.id, number: old?.number, customerName: note.customer.name, status: "entwurf",
+                                                createdByName: me.displayName, updatedAt: ISODate.string(Date()))
+    }
+
+    func deleteDeliveryNote(_ id: String) {
+        demoNotes[id] = nil
+        demoNoteRows[id] = nil
+    }
+
+    func deliveryNoteNumber(_ id: String) -> String {
+        if let number = demoNoteRows[id]?.number { return number }
+        let year = Calendar.current.component(.year, from: Date())
+        let number = "LS-\(year)-" + String(format: "%04d", demoNoteRows.values.filter { $0.number != nil }.count + 1)
+        demoNoteRows[id]?.number = number
+        return number
+    }
+
+    func finishDeliveryNote(_ id: String, pdf: Data, signedBy: String?, projectId: String?) throws -> DeliveryNoteRow {
+        guard var row = demoNoteRows[id] else { throw APIError.http(404, "Lieferschein nicht gefunden") }
+        row.status = "fertig"
+        row.signedBy = signedBy
+        row.projectId = projectId
+        row.finishedAt = ISODate.string(Date())
+        demoNoteRows[id] = row
+        deliveryNotePDFs[id] = pdf
+        _ = saveFile(projectId ?? datenAreaId, "Lieferscheine/\(row.number ?? "") \(row.customerName).pdf", pdf)
+        return row
+    }
+}

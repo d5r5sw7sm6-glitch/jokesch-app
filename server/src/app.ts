@@ -11,6 +11,10 @@ import { hiwRoutes } from "./routes/hiw.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { chatRoutes } from "./routes/chats.js";
 import { customerRoutes } from "./routes/customers.js";
+import { DeliveryNoteError } from "./delivery-notes.js";
+import { deliveryNoteRoutes } from "./routes/delivery-notes.js";
+import { COMPANY } from "./company.js";
+import { termsFromWebsite, type TermsProvider } from "./terms.js";
 import type { Mailer } from "./mail.js";
 import { News } from "./news.js";
 import { OvertimeError } from "./overtime.js";
@@ -37,6 +41,8 @@ export function buildApp(opts: {
   hiw?: HiwCustomerProvider | null;
   /** E-Mail-Versand; null = kein Postfach eingerichtet */
   mailer?: Mailer | null;
+  /** AGB als Anhang für Kunden; fehlt = von der Website laden */
+  terms?: TermsProvider;
   /** Neuigkeiten und Mitteilungen; fehlt = ohne Mitteilungen ans iPhone */
   news?: News;
   logger?: boolean;
@@ -58,6 +64,7 @@ export function buildApp(opts: {
       return reply.code(err.status).send({ error: err.userMessage ?? "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
     }
     if (err instanceof OvertimeError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof DeliveryNoteError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
     if ((err as { code?: string }).code === "22P02") return reply.code(404).send({ error: "Nicht gefunden" });
     req.log.error(err);
@@ -112,6 +119,11 @@ export function buildApp(opts: {
       newsRoutes(secured, opts.db, news);
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories, opts.db, news));
       overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL, news });
+      deliveryNoteRoutes(secured, opts.db, {
+        storage: opts.storage,
+        mailer: opts.mailer ?? null,
+        terms: opts.terms ?? termsFromWebsite(COMPANY.termsUrl, (m) => app.log.warn(m)),
+      });
       hiwRoutes(secured, opts.hiw ?? null, categories);
     });
   }, { prefix: "/api" });

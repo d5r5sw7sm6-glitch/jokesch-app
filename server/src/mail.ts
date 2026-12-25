@@ -6,6 +6,11 @@ export interface Mail {
   subject: string;
   text: string;
   html: string;
+  /** Angezeigter Absender, sonst „Jokesch App“ */
+  fromName?: string;
+  /** Wohin Antworten gehen, sonst an das Postfach der App */
+  replyTo?: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 export interface Mailer {
@@ -35,7 +40,7 @@ export class SmtpMailer implements Mailer {
     return new SmtpMailer(o.from, { ...o, password });
   }
 
-  async send(mail: Mail) {
-    await this.transport.sendMail({ from: { name: "Jokesch App", address: this.from }, ...mail });
+  async send({ fromName, ...mail }: Mail) {
+    await this.transport.sendMail({ from: { name: fromName ?? "Jokesch App", address: this.from }, ...mail });
   }
 }
