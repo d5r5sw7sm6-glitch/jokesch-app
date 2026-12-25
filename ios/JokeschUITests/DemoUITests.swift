@@ -619,6 +619,8 @@ final class DemoUITests: XCTestCase {
             expect("WLAN-Access-Point")
             shot("mac-06-kunde-\(look)")
             openTab("Mehr")
+            // Die Liste ist länger als der Bildschirm und lädt Zeilen erst beim Scrollen
+            for _ in 0..<3 where !element("Darstellung").exists { app.swipeUp() }
             expect("Darstellung")
             shot("mac-07-mehr-\(look)")
             app.terminate()
@@ -1072,6 +1074,8 @@ final class DemoUITests: XCTestCase {
             XCTAssertGreaterThan(mehr.minX, kunden.maxX, "„Mehr“ ist nicht abgesetzt")
             XCTAssertEqual(mehr.width, mehr.height, accuracy: 12, "„Mehr“ ist nicht rund")
         }
+        // Die Liste ist länger als der Bildschirm und lädt Zeilen erst beim Scrollen
+        for _ in 0..<3 where !element("Darstellung").exists { app.swipeUp() }
         expect("Darstellung")
         XCUIDevice.shared.orientation = .landscapeLeft
         shot("leiste-quer")
