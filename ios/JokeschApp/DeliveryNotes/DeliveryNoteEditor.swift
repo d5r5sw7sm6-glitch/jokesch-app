@@ -5,10 +5,14 @@ struct DeliveryNoteEditor: View {
     @State var model: DeliveryNoteModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// iPhone quer: Kopf und Fuß niedriger
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var preview: Data?
     @State private var pickCustomer = false
-    /// Tastatur im Querformat offen: nur zeigen, was zum Eintippen nötig ist, sonst rutscht die Kopfzeile aus dem Bild
+    /// Tastatur im Querformat oder auf dem iPhone offen: nur zeigen, was zum Eintippen nötig ist, sonst rutscht die Kopfzeile aus dem Bild
     @State private var cramped = false
+
+    private var flat: Bool { NoteLayout.isPhone && verticalSizeClass == .compact }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,13 +20,14 @@ struct DeliveryNoteEditor: View {
             Group {
                 switch model.step {
                 case .customer: customer
-                case .time: DeliveryNoteTimeStep(model: model)
-                case .works: DeliveryNoteWorksStep(model: model, cramped: cramped)
-                case .products: DeliveryNoteProductsStep(model: model, cramped: cramped)
-                case .check: DeliveryNoteCheckStep(model: model) { dismiss() }
+                case .time: page { DeliveryNoteTimeStep(model: model) }
+                case .works: page { DeliveryNoteWorksStep(model: model, cramped: cramped) }
+                case .products: page { DeliveryNoteProductsStep(model: model, cramped: cramped) }
+                case .check: DeliveryNoteCheckStep(model: model, cramped: cramped) { dismiss() }
+                    .padding(.vertical, verticalPadding)
                 }
             }
-            .padding(.horizontal, 28).padding(.vertical, cramped ? 10 : 20)
+            .padding(.horizontal, NoteLayout.margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if model.step != .check && !cramped { footer }
         }
@@ -32,7 +37,8 @@ struct DeliveryNoteEditor: View {
         .task { await model.load() }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
             guard let frame = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            cramped = frame.height > 200 && frame.minY < 600
+            let visible = NoteLayout.isPhone ? frame.minY < UIScreen.main.bounds.height - 100 : frame.minY < 600
+            cramped = frame.height > (NoteLayout.isPhone ? 150 : 200) && visible
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in cramped = false }
         .onChange(of: model.note) { model.changed() }
@@ -44,25 +50,58 @@ struct DeliveryNoteEditor: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 20) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.note.customer.isEmpty ? "Neuer Lieferschein" : model.note.customer.name).font(JKFont.semibold(17)).foregroundStyle(Color.jkText)
-                Text(model.note.customer.address).font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
-            }
-            .lineLimit(1)
-            .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
-            // Hochkant reicht der Platz nur für den Namen des aktuellen Schritts
-            ViewThatFits(in: .horizontal) {
-                steps(short: false)
-                steps(short: true)
-            }
-            Button("Schließen") { dismiss() }.font(JKFont.medium(15)).foregroundStyle(Color.jkBlue).fixedSize()
+    private var verticalPadding: CGFloat { cramped || flat ? 10 : NoteLayout.isPhone ? 16 : 20 }
+
+    /// Auf dem iPhone scrollt der ganze Schritt, auf dem iPad nur die Liste darin
+    @ViewBuilder
+    private func page(@ViewBuilder _ step: () -> some View) -> some View {
+        if NoteLayout.isPhone {
+            ScrollView { step().padding(.vertical, verticalPadding) }
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+        } else {
+            step().padding(.vertical, verticalPadding)
         }
-        .padding(.horizontal, 28)
-        .frame(height: 72)
+    }
+
+    private var header: some View {
+        Group {
+            if NoteLayout.isPhone && !flat {
+                VStack(spacing: 6) {
+                    HStack(spacing: 16) { customerName; closeButton }
+                    steps(short: true)
+                }
+                .padding(.vertical, 8)
+            } else {
+                HStack(spacing: 20) {
+                    customerName
+                    // Hochkant reicht der Platz nur für den Namen des aktuellen Schritts
+                    ViewThatFits(in: .horizontal) {
+                        steps(short: false)
+                        steps(short: true)
+                    }
+                    closeButton
+                }
+                .frame(height: flat ? 52 : 72)
+            }
+        }
+        .padding(.horizontal, NoteLayout.margin)
         .background(Color.jkBackground2.ignoresSafeArea())
         .overlay(alignment: .bottom) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+
+    private var customerName: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(model.note.customer.isEmpty ? "Neuer Lieferschein" : model.note.customer.name).font(JKFont.semibold(17)).foregroundStyle(Color.jkText)
+            Text(model.note.customer.address).font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
+        }
+        .lineLimit(1)
+        .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var closeButton: some View {
+        Button("Schließen") { dismiss() }.font(JKFont.medium(15)).foregroundStyle(Color.jkBlue).fixedSize()
+            .frame(minHeight: 44)
     }
 
     private func steps(short: Bool) -> some View {
@@ -86,22 +125,38 @@ struct DeliveryNoteEditor: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 14) {
+        let noPreview = model.info == nil || model.note.customer.isEmpty
+        return HStack(spacing: NoteLayout.isPhone ? 10 : 14) {
             if let previous = model.step.previous {
-                Button("Zurück") { go(previous) }.buttonStyle(.noteSecondary)
+                if NoteLayout.isPhone {
+                    NoteIconButton(icon: "chevron.left", label: "Zurück") { go(previous) }
+                } else {
+                    Button("Zurück") { go(previous) }.buttonStyle(.noteSecondary)
+                }
             }
-            Spacer()
-            Button { UIApplication.shared.hideKeyboard(); preview = model.pdf() } label: { Label("Vorschau", systemImage: "doc.text.magnifyingglass") }
-                .buttonStyle(.noteSecondary)
-                .disabled(model.info == nil || model.note.customer.isEmpty)
+            if NoteLayout.isPhone {
+                NoteIconButton(icon: "doc.text.magnifyingglass", label: "Vorschau", action: showPreview).disabled(noPreview)
+            } else {
+                Spacer()
+                Button(action: showPreview) { Label("Vorschau", systemImage: "doc.text.magnifyingglass") }
+                    .buttonStyle(.noteSecondary)
+                    .disabled(noPreview)
+            }
             if let next = model.step.next {
-                Button("Weiter zu: \(next.title)") { go(next) }.buttonStyle(.notePrimary).disabled(model.note.customer.isEmpty)
+                Button("Weiter zu: \(next.title)") { go(next) }
+                    .buttonStyle(NoteButtonStyle(primary: true, wide: NoteLayout.isPhone))
+                    .disabled(model.note.customer.isEmpty)
             }
         }
-        .padding(.horizontal, 28)
-        .frame(height: 80)
+        .padding(.horizontal, NoteLayout.margin)
+        .frame(height: flat ? 60 : NoteLayout.isPhone ? 68 : 80)
         .background(Color.jkBackground2.ignoresSafeArea())
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+
+    private func showPreview() {
+        UIApplication.shared.hideKeyboard()
+        preview = model.pdf()
     }
 
     private func go(_ step: NoteStep) {
@@ -110,15 +165,17 @@ struct DeliveryNoteEditor: View {
     }
 
     private var customer: some View {
-        ScrollView {
+        let layout = NoteLayout.isPhone ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout())
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
+                layout {
                     NoteTitle(title: "Stimmt der Kunde?", subtitle: model.note.customer.hiwNr.map { "Kundennummer \($0) aus HIW" } ?? "Frei eingetragen")
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button { pickCustomer = true } label: { Label("Aus HIW suchen", systemImage: "magnifyingglass") }.buttonStyle(.noteSecondary)
                 }
                 CustomerFields(customer: $model.note.customer)
             }
+            .padding(.vertical, verticalPadding)
         }
         .scrollDismissesKeyboard(.interactively)
     }
@@ -150,7 +207,7 @@ struct CustomerFields: View {
     @Binding var customer: NoteCustomer
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())], spacing: 16) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: NoteLayout.isPhone ? 1 : 2), spacing: 16) {
             field("Name oder Firma", $customer.name, .name)
             field("Ansprechpartner", $customer.contact, .name)
             field("Straße und Hausnummer", $customer.street, .fullStreetAddress)

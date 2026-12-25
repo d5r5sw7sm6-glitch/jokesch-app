@@ -26,26 +26,29 @@ struct DeliveryNoteTimeStep: View {
         VStack(alignment: .leading, spacing: 16) {
             header
             VStack(spacing: 0) {
-                hours
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(crew) { row($0, groups) }
-                        Button { pickPeople = true } label: {
-                            Label("Weitere Mitarbeiter", systemImage: "plus")
-                                .font(JKFont.medium(15)).foregroundStyle(Color.jkBlue)
-                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                if NoteLayout.isPhone {
+                    ForEach(crew) { phoneRow($0, groups) }
+                    morePeople
+                } else {
+                    HStack(spacing: 14) {
+                        Color.clear.frame(width: Self.nameWidth, height: 1)
+                        hours
+                        Color.clear.frame(width: Self.sumWidth, height: 1)
                     }
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(crew) { row($0, groups) }
+                            morePeople
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, NoteLayout.isPhone ? 14 : 20)
             .padding(.vertical, 10)
             .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
-            if let s = selected, let person = model.note.person(s.person), current.spans(of: s.person).indices.contains(s.index) {
+            if !NoteLayout.isPhone, let s = selected, let person = model.note.person(s.person), current.spans(of: s.person).indices.contains(s.index) {
                 fineTuning(person, s)
             }
             summary(groups)
@@ -56,6 +59,16 @@ struct DeliveryNoteTimeStep: View {
                 add(p)
             }
         }
+    }
+
+    private var morePeople: some View {
+        Button { pickPeople = true } label: {
+            Label("Weitere Mitarbeiter", systemImage: "plus")
+                .font(JKFont.medium(15)).foregroundStyle(Color.jkBlue)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Kopf mit Tagen
@@ -112,8 +125,10 @@ struct DeliveryNoteTimeStep: View {
         }), displayedComponents: .date)
         .datePickerStyle(.graphical)
         .environment(\.locale, Locale(identifier: "de_DE"))
-        .frame(width: 340)
+        .frame(width: 320)
         .padding()
+        // Auf dem iPhone sonst ein bildschirmfüllendes Fenster
+        .presentationCompactAdaptation(.popover)
     }
 
     // MARK: Zeitstrahl
@@ -121,15 +136,11 @@ struct DeliveryNoteTimeStep: View {
     private static let nameWidth: CGFloat = 160, sumWidth: CGFloat = 92
 
     private var hours: some View {
-        HStack(spacing: 14) {
-            Color.clear.frame(width: Self.nameWidth, height: 1)
-            GeometryReader { g in
-                ForEach([6, 8, 10, 12, 14, 16, 18, 20], id: \.self) { h in
-                    Text("\(h)").font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
-                        .position(x: g.size.width * CGFloat(h - 6) / 14, y: 12)
-                }
+        GeometryReader { g in
+            ForEach([6, 8, 10, 12, 14, 16, 18, 20], id: \.self) { h in
+                Text("\(h)").font(JKFont.regular(13)).foregroundStyle(Color.jkMuted)
+                    .position(x: g.size.width * CGFloat(h - 6) / 14, y: 12)
             }
-            Color.clear.frame(width: Self.sumWidth, height: 1)
         }
         .frame(height: 24)
         .accessibilityHidden(true)
@@ -145,41 +156,73 @@ struct DeliveryNoteTimeStep: View {
     }
 
     private func row(_ p: NotePerson, _ groups: [TimeGroup]) -> some View {
-        let spans = current.spans(of: p.id)
-        let sum = spans.reduce(0) { $0 + $1.minutes }
-        return HStack(spacing: 14) {
-            Button { toggle(p) } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(p.name).font(JKFont.medium(15)).lineLimit(1).minimumScaleFactor(0.75)
-                    if p.isHelper { Text("Helfer").font(JKFont.regular(12)).opacity(0.85) }
-                }
-                .foregroundStyle(spans.isEmpty ? Color.jkText : .white)
-                .padding(.horizontal, 12)
-                .frame(width: Self.nameWidth, height: 46, alignment: .leading)
-                .background(spans.isEmpty ? Color.jkSurface2 : color(p.id, spans[0], groups), in: RoundedRectangle(cornerRadius: 14))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(p.name)
-            .accessibilityValue(spans.isEmpty ? "nicht dabei" : "\(Hours.text(sum)) Stunden")
-            GeometryReader { g in
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 12).fill(Color.jkSurface2)
-                    ForEach(Array(spans.enumerated()), id: \.offset) { i, span in
-                        TimeBar(span: span, color: color(p.id, span, groups), width: g.size.width, name: p.name,
-                                isSelected: selected == Selection(person: p.id, index: i),
-                                select: { selected = Selection(person: p.id, index: i) },
-                                move: { from, to in model.note.days[day].move(p.id, i, from: from, to: to) })
-                    }
-                }
-            }
-            .frame(height: 46)
-            Text(spans.isEmpty ? "" : "\(Hours.text(sum)) Std.")
-                .font(JKFont.semibold(16)).monospacedDigit().foregroundStyle(Color.jkText)
-                .frame(width: Self.sumWidth, alignment: .trailing)
+        HStack(spacing: 14) {
+            nameButton(p, groups).frame(width: Self.nameWidth)
+            bars(p, groups)
+            sum(p).frame(width: Self.sumWidth, alignment: .trailing)
         }
         .frame(height: 60)
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
     }
+
+    /// iPhone: Name und Summe, darunter der Balken in voller Breite, darunter die Feineinstellung
+    private func phoneRow(_ p: NotePerson, _ groups: [TimeGroup]) -> some View {
+        let spans = current.spans(of: p.id)
+        return VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                nameButton(p, groups)
+                if !spans.isEmpty { sum(p).fixedSize() }
+            }
+            if !spans.isEmpty {
+                VStack(spacing: 0) {
+                    bars(p, groups)
+                    hours
+                }
+            }
+            if let s = selected, s.person == p.id, spans.indices.contains(s.index) { phoneTuning(p, s) }
+        }
+        .padding(.vertical, 8)
+        .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+
+    private func nameButton(_ p: NotePerson, _ groups: [TimeGroup]) -> some View {
+        let spans = current.spans(of: p.id)
+        return Button { toggle(p) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(p.name).font(JKFont.medium(15)).lineLimit(1).minimumScaleFactor(0.75)
+                if p.isHelper { Text("Helfer").font(JKFont.regular(12)).opacity(0.85) }
+            }
+            .foregroundStyle(spans.isEmpty ? Color.jkText : .white)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46, alignment: .leading)
+            .background(spans.isEmpty ? Color.jkSurface2 : color(p.id, spans[0], groups), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.name)
+        .accessibilityValue(spans.isEmpty ? "nicht dabei" : "\(Hours.text(minutes(p))) Stunden")
+    }
+
+    private func bars(_ p: NotePerson, _ groups: [TimeGroup]) -> some View {
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 12).fill(Color.jkSurface2)
+                ForEach(Array(current.spans(of: p.id).enumerated()), id: \.offset) { i, span in
+                    TimeBar(span: span, color: color(p.id, span, groups), width: g.size.width, name: p.name,
+                            isSelected: selected == Selection(person: p.id, index: i),
+                            select: { selected = Selection(person: p.id, index: i) },
+                            move: { from, to in model.note.days[day].move(p.id, i, from: from, to: to) })
+                }
+            }
+        }
+        .frame(height: 46)
+    }
+
+    private func sum(_ p: NotePerson) -> some View {
+        Text(current.spans(of: p.id).isEmpty ? "" : "\(Hours.text(minutes(p))) Std.")
+            .font(JKFont.semibold(16)).monospacedDigit().foregroundStyle(Color.jkText)
+    }
+
+    private func minutes(_ p: NotePerson) -> Int { current.spans(of: p.id).reduce(0) { $0 + $1.minutes } }
 
     private func add(_ p: NotePerson) {
         model.addTime(for: p, day: day)
@@ -198,37 +241,16 @@ struct DeliveryNoteTimeStep: View {
     // MARK: Feineinstellung
 
     private func fineTuning(_ p: NotePerson, _ s: Selection) -> some View {
-        let spans = current.spans(of: p.id)
-        let span = spans[s.index]
+        let span = current.spans(of: p.id)[s.index]
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
                 Text(p.shortName).font(JKFont.semibold(16)).foregroundStyle(Color.jkText)
                 stepper("Von", span.from, "\(p.shortName) Beginn") { move(s, span.from + $0, span.to) }
                 stepper("Bis", span.to, "\(p.shortName) Ende") { move(s, span.from, span.to + $0) }
                 Text("Pause").font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
-                Picker("Pause", selection: Binding(get: { span.pause }, set: { setPause($0, s) })) {
-                    Text("Keine").tag(0)
-                    Text("30 Min.").tag(30)
-                    Text("45 Min.").tag(45)
-                    Text("60 Min.").tag(60)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 290)
-                .disabled(span.to - span.from <= 60)
-                if spans.count > 1 {
-                    Button("Diese Zeit löschen") {
-                        var left = spans
-                        left.remove(at: s.index)
-                        model.note.days[day].set(left, for: p.id)
-                        selected = Selection(person: p.id, index: 0)
-                    }
-                    .buttonStyle(.noteSecondary)
-                }
-                Button("Zweite Zeit") { addSpan(p) }
-                    .buttonStyle(.noteSecondary)
-                    .disabled(current.freeSpan(for: p.id) == nil)
-                Toggle("Helfer", isOn: Binding(get: { p.isHelper }, set: { model.setHelper($0, p.id) }))
-                    .font(JKFont.medium(15)).fixedSize()
+                pausePicker(span, s).frame(width: 290)
+                spanButtons(p, s)
+                helperToggle(p).fixedSize()
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
         }
@@ -236,9 +258,58 @@ struct DeliveryNoteTimeStep: View {
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
     }
 
+    private func phoneTuning(_ p: NotePerson, _ s: Selection) -> some View {
+        let span = current.spans(of: p.id)[s.index]
+        return VStack(alignment: .leading, spacing: 12) {
+            stepper("Von", span.from, "\(p.shortName) Beginn") { move(s, span.from + $0, span.to) }
+            stepper("Bis", span.to, "\(p.shortName) Ende") { move(s, span.from, span.to + $0) }
+            Text("Pause").font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
+            pausePicker(span, s)
+            helperToggle(p)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { spanButtons(p, s) }
+                VStack(alignment: .leading, spacing: 10) { spanButtons(p, s) }
+            }
+        }
+        .padding(.bottom, 6)
+    }
+
+    private func pausePicker(_ span: ClockSpan, _ s: Selection) -> some View {
+        Picker("Pause", selection: Binding(get: { span.pause }, set: { setPause($0, s) })) {
+            Text("Keine").tag(0)
+            Text("30 Min.").tag(30)
+            Text("45 Min.").tag(45)
+            Text("60 Min.").tag(60)
+        }
+        .pickerStyle(.segmented)
+        .disabled(span.to - span.from <= 60)
+    }
+
+    @ViewBuilder
+    private func spanButtons(_ p: NotePerson, _ s: Selection) -> some View {
+        let spans = current.spans(of: p.id)
+        if spans.count > 1 {
+            Button("Diese Zeit löschen") {
+                var left = spans
+                left.remove(at: s.index)
+                model.note.days[day].set(left, for: p.id)
+                selected = Selection(person: p.id, index: 0)
+            }
+            .buttonStyle(.noteSecondary).fixedSize()
+        }
+        Button("Zweite Zeit") { addSpan(p) }
+            .buttonStyle(.noteSecondary).fixedSize()
+            .disabled(current.freeSpan(for: p.id) == nil)
+    }
+
+    private func helperToggle(_ p: NotePerson) -> some View {
+        Toggle("Helfer", isOn: Binding(get: { p.isHelper }, set: { model.setHelper($0, p.id) })).font(JKFont.medium(15))
+    }
+
     private func stepper(_ title: String, _ minutes: Int, _ label: String, _ change: @escaping (Int) -> Void) -> some View {
         HStack(spacing: 6) {
             Text(title).font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
+                .frame(maxWidth: NoteLayout.isPhone ? .infinity : nil, alignment: .leading)
             NoteIconButton(icon: "minus", label: "\(label) 15 Minuten früher") { change(-ClockSpan.step) }
             Text(ClockSpan.clock(minutes)).font(JKFont.semibold(17)).monospacedDigit().foregroundStyle(Color.jkText).frame(width: 58)
             NoteIconButton(icon: "plus", label: "\(label) 15 Minuten später") { change(ClockSpan.step) }

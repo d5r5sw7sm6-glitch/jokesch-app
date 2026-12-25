@@ -37,8 +37,9 @@ struct OrderItemsSheet: View {
                                 .buttonStyle(.noteSecondary)
                         }
                     }
+                    if NoteLayout.isPhone { Button("Anderer Auftrag") { searching = true }.buttonStyle(.noteSecondary) }
                 }
-                .padding(24)
+                .padding(NoteLayout.isPhone ? 16 : 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -52,11 +53,13 @@ struct OrderItemsSheet: View {
                 .padding(16)
                 .background(Color.jkBackground2.ignoresSafeArea())
             }
-            .navigationTitle("Aus HIW-Auftrag übernehmen")
+            .navigationTitle(NoteLayout.isPhone ? "Aus HIW-Auftrag" : "Aus HIW-Auftrag übernehmen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) { Button("Anderer Auftrag") { searching = true } }
+                if !NoteLayout.isPhone {
+                    ToolbarItem(placement: .primaryAction) { Button("Anderer Auftrag") { searching = true } }
+                }
             }
             .sheet(isPresented: $searching) {
                 // Der Schritt Produkte lädt daraufhin neu
@@ -78,7 +81,7 @@ struct OrderItemsSheet: View {
                     if o.kunde.kundnr != model.note.customer.hiwNr { hint(o.kunde.name) }
                 }
                 Spacer()
-                if !rest.isEmpty { Button("Alles anhaken") { amounts.merge(rest) { chosen, _ in chosen } }.buttonStyle(.noteSecondary) }
+                if !rest.isEmpty { Button("Alles anhaken") { amounts.merge(rest) { chosen, _ in chosen } }.buttonStyle(.noteSecondary).fixedSize() }
             }
             .padding(.bottom, 8)
             ForEach(items.filter { !$0.isService }, id: \.pos) { row(o, $0) }
@@ -95,7 +98,8 @@ struct OrderItemsSheet: View {
         let ref = NoteOrderRef(auftragsnr: o.auftragsnr, pos: i.pos)
         let chosen = amounts[ref] != nil
         let open = model.openAmount(o, i)
-        return HStack(spacing: 10) {
+        let layout = NoteLayout.isPhone ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             Button { amounts[ref] = chosen ? nil : (open > 0 ? open : i.menge ?? 1) } label: {
                 HStack(spacing: 14) {
                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle").font(.system(size: 26))
@@ -115,7 +119,7 @@ struct OrderItemsSheet: View {
             .accessibilityLabel(i.name)
             .accessibilityValue(status(ref, i))
             .accessibilityAddTraits(chosen ? .isSelected : [])
-            if chosen && !i.isService { amountField(ref, i) }
+            if chosen && !i.isService { HStack(spacing: 10) { amountField(ref, i) }.padding(.bottom, NoteLayout.isPhone ? 10 : 0) }
         }
         .overlay(alignment: .top) { Rectangle().fill(Color.jkLine).frame(height: 1) }
     }

@@ -77,15 +77,18 @@ struct SketchSheet: View {
             InkCanvas(drawing: $drawing, width: 3, erasing: erasing, label: "Zeichenfläche")
                 .background(.white, in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.jkLine))
-                .padding(20)
+                .padding(NoteLayout.isPhone ? 12 : 20)
                 .background(Color.jkBackground.ignoresSafeArea())
                 .navigationTitle("Skizze")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
-                    ToolbarItemGroup(placement: .primaryAction) {
+                    // Auf dem iPhone ist oben kein Platz für alle vier Knöpfe
+                    ToolbarItemGroup(placement: NoteLayout.isPhone ? .bottomBar : .primaryAction) {
                         Button { erasing.toggle() } label: { Label(erasing ? "Stift" : "Radierer", systemImage: erasing ? "pencil.tip" : "eraser") }
                         Button("Leeren", systemImage: "trash") { drawing = PKDrawing() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
                         Button("Übernehmen") {
                             onSave(drawing.dataRepresentation())
                             dismiss()

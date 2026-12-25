@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Angefangene Lieferscheine auf diesem iPad. Jede Änderung liegt zuerst hier und geht dann zum Server,
+/// Angefangene Lieferscheine auf diesem Gerät. Jede Änderung liegt zuerst hier und geht dann zum Server,
 /// damit beim Kunden ohne Netz nichts verloren geht. Beim Abmelden wird alles gelöscht (`DeviceData`).
 @MainActor
 @Observable
@@ -12,6 +12,8 @@ final class DeliveryNoteStore {
         var note: DeliveryNote
         /// Dieser Stand liegt auch auf dem Server
         var synced: Bool
+        /// Zeitstempel des Servers dazu; ist er dort neuer, wurde auf einem anderen Gerät weitergearbeitet
+        var version: String?
     }
 
     private(set) var entries: [String: Entry] = [:]
@@ -26,15 +28,15 @@ final class DeliveryNoteStore {
 
     var notes: [DeliveryNote] { entries.values.map(\.note).sorted { $0.updatedAt > $1.updatedAt } }
 
-    func save(_ note: DeliveryNote, synced: Bool = false) {
-        entries[note.id] = Entry(note: note, synced: synced)
+    func save(_ note: DeliveryNote, synced: Bool = false, version: String? = nil) {
+        entries[note.id] = Entry(note: note, synced: synced, version: version)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? JSONEncoder().encode(entries[note.id]).write(to: file(note.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// Nur als übertragen merken, wenn inzwischen nichts Neues dazugekommen ist
-    func markSynced(_ note: DeliveryNote) {
-        if entries[note.id]?.note == note { save(note, synced: true) }
+    func markSynced(_ note: DeliveryNote, version: String) {
+        if entries[note.id]?.note == note { save(note, synced: true, version: version) }
     }
 
     func remove(_ id: String) {

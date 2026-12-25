@@ -1,14 +1,16 @@
-# Lieferscheine vom iPad
+# Lieferscheine auf iPad und iPhone
 
 Mitarbeiter füllen den Lieferschein beim Kunden in fünf Schritten aus (Kunde, Zeit, Arbeiten, Produkte, Abgleich).
 Der Kunde unterschreibt, das PDF liegt danach auf dem Server und geht auf Wunsch per E-Mail raus.
-Den Reiter „LS“ gibt es nur auf dem iPad, nicht auf iPhone und Mac.
+Auf dem iPad gibt es dafür den Reiter „LS“, auf dem iPhone steht „Lieferscheine“ unter „Mehr“ (die Leiste fasst dort nur fünf Reiter).
+Auf dem Mac fehlt die Funktion. Beide Geräte nutzen denselben Code: `NoteLayout.isPhone` ordnet alles untereinander an,
+und der ganze Schritt scrollt statt nur der Liste.
 
 ## Ablauf und Regeln
 
 - **Kunde:** aus dem heutigen Kalender, aus HIW oder frei eingetragen. In HIW wird nichts geschrieben.
 - **Zeit:** Wer am selben Tag genau dieselbe Zeit hat, zählt als Team („5,5 Teamstunden“), sonst Einzel- oder Helferstunden.
-  Wer Helfer ist, merkt sich das iPad.
+  Wer Helfer ist, merkt sich das Gerät.
 - **Produkte aus HIW:** Bei Kunden aus HIW stehen die offenen Aufträge zur Auswahl, sonst lässt sich ein Auftrag suchen.
   Positionen kommen ganz oder teilweise auf den Lieferschein, die Auftragsnummer steht dann im PDF. In HIW bleibt der
   Auftrag offen, bis das Büro dort bucht. Die App zeigt, was schon auf einem Lieferschein steht, und zieht es von der
@@ -16,8 +18,10 @@ Den Reiter „LS“ gibt es nur auf dem iPad, nicht auf iPhone und Mac.
   Arbeitszeit und Pauschalen aus dem Auftrag kommen ohne Menge zu den Arbeiten.
 - **Vorschläge:** Produkte und Arbeiten von abgeschlossenen Lieferscheinen der letzten zwei Jahre, Häufiges und Neues zuerst.
   Eigene kommen immer, die der Kollegen erst ab zwei Lieferscheinen. Dahinter stehen die meistverkauften Artikel aus HIW.
-- **Entwürfe** liegen sofort auf dem iPad und kurz danach auf dem Server, nur für den Ersteller sichtbar.
-  Ohne Netz geht alles bis zum Abgleich; für die Nummer und das Abschließen braucht das iPad Verbindung zum Server.
+- **Entwürfe** liegen sofort auf dem Gerät und kurz danach auf dem Server, nur für den Ersteller sichtbar.
+  Ohne Netz geht alles bis zum Abgleich; für die Nummer und das Abschließen braucht das Gerät Verbindung zum Server.
+  Ein Entwurf lässt sich auf dem iPhone beginnen und auf dem iPad fortsetzen: Beim Öffnen der Übersicht holt die App den neueren Stand.
+  Wird derselbe Entwurf ohne Netz auf zwei Geräten geändert, gilt der zuletzt übertragene.
 - **Nummer:** `LS-Jahr-laufende Nummer`, vergibt der Server beim Abgleich. Wird ein Entwurf danach gelöscht, bleibt eine Lücke.
 - **Gesperrt:** Sobald das PDF auf dem Server liegt, lässt sich der Lieferschein nicht mehr ändern.
 - **Ablage:** `<Projektordner>/Lieferscheine/`, ohne Projekt `Daten/Lieferscheine/`.

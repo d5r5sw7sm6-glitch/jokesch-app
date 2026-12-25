@@ -3,7 +3,7 @@ import SwiftUI
 enum AppTab: Hashable, CaseIterable {
     case projekte, chat, kalender, kunden, lieferscheine, mehr
 
-    /// Lieferscheine gibt es nur auf dem iPad, weil der Kunde dort unterschreibt
+    /// Eigener Reiter für Lieferscheine nur auf dem iPad. Die Leiste des iPhones fasst nur fünf, dort stehen sie unter „Mehr“
     @MainActor static var shown: [AppTab] {
         let hasNotes = UIDevice.current.userInterfaceIdiom == .pad && !JKPlatform.isMac
         return allCases.filter { $0 != .lieferscheine || hasNotes }
@@ -110,7 +110,7 @@ struct MainTabView: View {
             case .chat: ChatListView()
             case .kalender: CalendarView()
             case .kunden: CustomersView()
-            case .lieferscheine: DeliveryNotesView()
+            case .lieferscheine: NavigationStack { DeliveryNotesView().jkLogoToolbar() }
             case .mehr: MoreView()
             }
         }
@@ -300,6 +300,12 @@ struct MoreView: View {
                         }
                     }
                     .listRowBackground(Color.jkSurface)
+                    if NoteLayout.isPhone {
+                        Section {
+                            NavigationLink { DeliveryNotesView() } label: { Label("Lieferscheine", systemImage: AppTab.lieferscheine.icon).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        }
+                        .listRowBackground(Color.jkSurface)
+                    }
                     Section {
                         NavigationLink { OvertimeView() } label: { Label("Meine Überstunden", systemImage: "clock").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
                         if api.overtimePending.canApprove {

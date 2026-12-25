@@ -625,14 +625,22 @@ final class DemoUITests: XCTestCase {
         }
     }
 
-    // MARK: Lieferscheine
+    // MARK: Lieferscheine (iPad und iPhone)
+
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
+    /// iPad: eigener Reiter, iPhone: unter „Mehr“
+    private func openNotes() {
+        guard isPhone else { return openTab("LS") }
+        openTab("Mehr")
+        app.buttons["Lieferscheine"].firstMatch.tap()
+    }
 
     /// Kunde aus dem Kalender, Zeiten, Arbeiten, Produkte, Unterschrift und Versand
-    func testLieferschein() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
-        XCUIDevice.shared.orientation = .landscapeLeft
+    func testLieferschein() {
+        if !isPhone { XCUIDevice.shared.orientation = .landscapeLeft }
         launch(["-darstellung", "hell"])
-        openTab("LS")
+        openNotes()
         let start = app.buttons["Lieferschein starten für Villa B"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "Termin von heute fehlt")
         shot("lieferschein-01-kunde")
@@ -645,7 +653,7 @@ final class DemoUITests: XCTestCase {
         for _ in 0..<12 { app.buttons["Lena Beginn 15 Minuten später"].tap() }
         expect("4 Teamstunden (Max + Tim), 1 Einzelstunde (Lena)")
         let helper = app.switches["Helfer"].firstMatch
-        if !helper.isHittable { app.staticTexts["Bis"].swipeLeft() }
+        if !helper.isHittable { isPhone ? app.swipeUp() : app.staticTexts["Bis"].swipeLeft() }
         helper.switches.firstMatch.exists ? helper.switches.firstMatch.tap() : helper.tap()
         expect("1 Helferstunde (Lena)")
         expect("Zusammen 9 Mitarbeiterstunden")
@@ -695,7 +703,7 @@ final class DemoUITests: XCTestCase {
 
         app.buttons["Weiter zu: Abgleich"].tap()
         expect("Stimmt alles?")
-        expect("3 Positionen")
+        if !isPhone { expect("3 Positionen") }
         expect("Seite 1 von 3", "zwei Seiten Text und die Skizze")
         shot("lieferschein-05-abgleich")
         let sign = app.buttons["Passt, Kunde unterschreibt"]
@@ -706,6 +714,12 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 10) && !confirm.isEnabled, "Bestätigen ohne Unterschrift möglich")
         draw(on: app.descendants(matching: .any)["Unterschriftenfeld"].firstMatch)
         shot("lieferschein-06-unterschrift")
+        if isPhone {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            shot("lieferschein-06-unterschrift-quer")
+            XCTAssertTrue(confirm.isHittable, "Quer ist „Bestätigen“ nicht erreichbar")
+            XCUIDevice.shared.orientation = .portrait
+        }
         confirm.tap()
 
         expect("Unterschrieben und gesperrt")
@@ -730,12 +744,11 @@ final class DemoUITests: XCTestCase {
     }
 
     /// Angefangener Lieferschein bleibt beim Schließen erhalten und lässt sich löschen
-    func testLieferscheinEntwurf() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
+    func testLieferscheinEntwurf() {
         launch(["-darstellung", "dunkel"])
-        XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste")
-        openTab("LS")
-        app.segmentedControls.buttons["Aus HIW suchen"].tap()
+        if !isPhone { XCTAssertFalse(app.buttons["Nächste Seite"].exists, "Hochkant passen nicht alle Reiter in die Leiste") }
+        openNotes()
+        app.segmentedControls.buttons[isPhone ? "HIW" : "Aus HIW suchen"].tap()
         let search = app.textFields["Name, Straße, Ort oder Kundennummer"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -752,7 +765,7 @@ final class DemoUITests: XCTestCase {
         draft.tap()
         expect("Was wurde gemacht?")
         app.buttons["5. Abgleich"].tap()
-        expect("8 Einzelstunden")
+        isPhone ? expect("Stimmt alles?") : expect("8 Einzelstunden")
         shot("lieferschein-12-abgleich-hochkant")
         app.buttons["Schließen"].tap()
         app.buttons["Musterbau GmbH löschen"].tap()
@@ -761,12 +774,11 @@ final class DemoUITests: XCTestCase {
     }
 
     /// Start aus einem HIW-Auftrag: Positionen teilweise und ganz übernehmen, dazu Vorschläge antippen
-    func testLieferscheinAuftrag() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
-        XCUIDevice.shared.orientation = .landscapeLeft
+    func testLieferscheinAuftrag() {
+        if !isPhone { XCUIDevice.shared.orientation = .landscapeLeft }
         launch(["-darstellung", "hell"])
-        openTab("LS")
-        app.segmentedControls.buttons["Offener Auftrag"].tap()
+        openNotes()
+        app.segmentedControls.buttons[isPhone ? "Auftrag" : "Offener Auftrag"].tap()
         app.buttons["Offenen Auftrag suchen"].tap()
         let order = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Auftrag 71198'")).firstMatch
         XCTAssertTrue(order.waitForExistence(timeout: 10), "Auftrag fehlt in der Suche")

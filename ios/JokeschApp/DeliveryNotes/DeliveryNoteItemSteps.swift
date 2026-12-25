@@ -31,19 +31,15 @@ struct DeliveryNoteWorksStep: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 NoteTitle(title: "Was wurde gemacht?", subtitle: cramped ? nil : "Eine Zeile je Arbeit. Beim Diktieren trennt „neue Zeile“.")
-                Spacer()
-                Button { UIApplication.shared.hideKeyboard(); sketch = SketchTarget() } label: { Label("Skizze zeichnen", systemImage: "pencil.tip.crop.circle") }
-                    .buttonStyle(.noteSecondary)
+                if !NoteLayout.isPhone {
+                    Spacer()
+                    sketchButton
+                }
             }
-            HStack(alignment: .bottom, spacing: 12) {
-                DictationButton(text: $text, error: $speechError)
-                TextField("Tippen, diktieren oder mit dem Stift schreiben", text: $text, axis: .vertical)
-                    .lineLimit(2...6)
-                    .jkInputField()
-                    .accessibilityIdentifier("Neue Arbeit")
-                Button("Eintragen") { add(text); text = "" }
-                    .buttonStyle(.notePrimary)
-                    .disabled(NoteWork.lines(text).isEmpty)
+            NoteEntry(prompt: NoteLayout.isPhone ? "Tippen oder diktieren" : "Tippen, diktieren oder mit dem Stift schreiben",
+                      identifier: "Neue Arbeit", text: $text, speechError: $speechError, isEmpty: NoteWork.lines(text).isEmpty) {
+                add(text)
+                text = ""
             }
             if let speechError { Text(speechError).font(JKFont.regular(14)).foregroundStyle(.red) }
             if !cramped || (!text.isEmpty && !matching.isEmpty) {
@@ -56,6 +52,7 @@ struct DeliveryNoteWorksStep: View {
                     add(w)
                 }
             }
+            if NoteLayout.isPhone, !cramped { sketchButton }
             if !cramped, !model.note.sketches.isEmpty { sketches }
             NoteList(isEmpty: model.note.works.isEmpty, hint: "Noch keine Arbeit eingetragen", count: model.note.works.count) {
                 ForEach(Array($model.note.works.enumerated()), id: \.element.id) { i, $work in
@@ -86,6 +83,11 @@ struct DeliveryNoteWorksStep: View {
     }
 
     private func add(_ text: String) { model.note.works += NoteWork.lines(text) }
+
+    private var sketchButton: some View {
+        Button { UIApplication.shared.hideKeyboard(); sketch = SketchTarget() } label: { Label("Skizze zeichnen", systemImage: "pencil.tip.crop.circle") }
+            .buttonStyle(.noteSecondary)
+    }
 
     private var sketches: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -148,15 +150,10 @@ struct DeliveryNoteProductsStep: View {
         VStack(alignment: .leading, spacing: 16) {
             NoteTitle(title: "Was wurde geliefert?", subtitle: cramped ? nil : "Menge einfach davor schreiben oder sprechen, zum Beispiel „6 HDMI-Kabel“ oder „25 m Koaxkabel“.")
             if !cramped { orderRow }
-            HStack(alignment: .bottom, spacing: 12) {
-                DictationButton(text: $text, separator: ", ", error: $speechError)
-                TextField("Menge und Produkt", text: $text, axis: .vertical)
-                    .lineLimit(2...6)
-                    .jkInputField()
-                    .accessibilityIdentifier("Neues Produkt")
-                Button("Eintragen") { add(NoteProduct.parse(text)); text = "" }
-                    .buttonStyle(.notePrimary)
-                    .disabled(NoteProduct.parse(text).isEmpty)
+            NoteEntry(prompt: "Menge und Produkt", identifier: "Neues Produkt", separator: ", ", text: $text, speechError: $speechError,
+                      isEmpty: NoteProduct.parse(text).isEmpty) {
+                add(NoteProduct.parse(text))
+                text = ""
             }
             if let speechError { Text(speechError).font(JKFont.regular(14)).foregroundStyle(.red) }
             if !model.suggestions.products.isEmpty, !cramped || (!text.isEmpty && !matching.isEmpty) {
@@ -192,22 +189,38 @@ struct DeliveryNoteProductsStep: View {
     }
 
     private var orderRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "shippingbox").font(.system(size: 20, weight: .medium)).foregroundStyle(Color.jkBlue)
-            Text(verbatim: orderText).font(JKFont.medium(16)).foregroundStyle(Color.jkText).frame(maxWidth: .infinity, alignment: .leading)
-            if let o = model.mainOrder {
-                let rest = model.rest(of: o)
-                if !rest.isEmpty { Button("Alles übernehmen") { model.take(rest) }.buttonStyle(.notePrimary).fixedSize() }
+        let layout = NoteLayout.isPhone ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            HStack(spacing: 12) {
+                Image(systemName: "shippingbox").font(.system(size: 20, weight: .medium)).foregroundStyle(Color.jkBlue)
+                Text(verbatim: orderText).font(JKFont.medium(16)).foregroundStyle(Color.jkText).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button(model.orders.isEmpty ? "Auftrag suchen" : "Auswählen") {
-                UIApplication.shared.hideKeyboard()
-                choosing = true
+            if NoteLayout.isPhone {
+                // Auf schmalen iPhones passen die beiden Knöpfe nicht nebeneinander
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { orderButtons }
+                    VStack(alignment: .leading, spacing: 10) { orderButtons }
+                }
+            } else {
+                orderButtons
             }
-            .buttonStyle(.noteSecondary).fixedSize()
         }
-        .padding(.leading, 20).padding(10)
+        .padding(.leading, NoteLayout.isPhone ? 6 : 20).padding(10)
         .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
+    }
+
+    @ViewBuilder
+    private var orderButtons: some View {
+        if let o = model.mainOrder {
+            let rest = model.rest(of: o)
+            if !rest.isEmpty { Button("Alles übernehmen") { model.take(rest) }.buttonStyle(.notePrimary).fixedSize() }
+        }
+        Button(model.orders.isEmpty ? "Auftrag suchen" : "Auswählen") {
+            UIApplication.shared.hideKeyboard()
+            choosing = true
+        }
+        .buttonStyle(.noteSecondary).fixedSize()
     }
 
     /// Gleiches Produkt zählt hoch, statt doppelt in der Liste zu stehen
@@ -227,20 +240,41 @@ private struct ProductRow: View {
     let delete: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            NoteIconButton(icon: "minus", label: "\(product.name) weniger") { product.amount = max(1, product.amount - 1) }
-            AmountField(amount: $product.amount, label: "Menge \(product.name)")
-            NoteIconButton(icon: "plus", label: "\(product.name) mehr") { product.amount += 1 }
-            Picker("Einheit", selection: $product.unit) {
-                ForEach(NoteProduct.Unit.allCases) { Text($0.rawValue).tag($0) }
+        Group {
+            if NoteLayout.isPhone {
+                VStack(spacing: 2) {
+                    HStack(spacing: 10) { name; trash }
+                    HStack(spacing: 8) { amount; Spacer(minLength: 0); unit }
+                }
+            } else {
+                HStack(spacing: 10) { amount; unit; name.padding(.leading, 8); trash }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 110)
-            TextField("Produkt", text: $product.name, axis: .vertical).font(JKFont.regular(16)).foregroundStyle(Color.jkText).padding(.leading, 8)
-            NoteIconButton(icon: "trash", label: "\(product.name) löschen", tint: .jkMuted, fill: .clear, action: delete)
         }
         .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.jkLine).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private var amount: some View {
+        NoteIconButton(icon: "minus", label: "\(product.name) weniger") { product.amount = max(1, product.amount - 1) }
+        AmountField(amount: $product.amount, label: "Menge \(product.name)")
+        NoteIconButton(icon: "plus", label: "\(product.name) mehr") { product.amount += 1 }
+    }
+
+    private var unit: some View {
+        Picker("Einheit", selection: $product.unit) {
+            ForEach(NoteProduct.Unit.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .frame(width: 110)
+    }
+
+    private var name: some View {
+        TextField("Produkt", text: $product.name, axis: .vertical).font(JKFont.regular(16)).foregroundStyle(Color.jkText)
+    }
+
+    private var trash: some View {
+        NoteIconButton(icon: "trash", label: "\(product.name) löschen", tint: .jkMuted, fill: .clear, action: delete)
     }
 }
 
@@ -278,7 +312,8 @@ struct AmountField: View {
     }
 }
 
-/// Karte mit wachsender Liste; neue Einträge kommen ins Bild
+/// Karte mit wachsender Liste. Auf dem iPad scrollt sie selbst und holt neue Einträge ins Bild,
+/// auf dem iPhone scrollt die ganze Seite und die Anzahl steht darüber.
 struct NoteList<Rows: View>: View {
     let isEmpty: Bool
     let hint: String
@@ -286,24 +321,41 @@ struct NoteList<Rows: View>: View {
     @ViewBuilder let rows: () -> Rows
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if isEmpty {
-                        Text(hint).font(JKFont.regular(16)).foregroundStyle(Color.jkMuted).frame(maxWidth: .infinity, minHeight: 90)
-                    }
-                    rows()
-                    Color.clear.frame(height: 1).id("ende")
-                }
-                .padding(.horizontal, 20).padding(.vertical, 8)
+        if NoteLayout.isPhone {
+            VStack(alignment: .leading, spacing: 8) {
+                if !isEmpty { Text("\(count) eingetragen").font(JKFont.semibold(16)).foregroundStyle(Color.jkText).accessibilityAddTraits(.isHeader) }
+                card { content }
             }
+        } else {
+            card { scrolling }
+        }
+    }
+
+    private func card(@ViewBuilder _ inner: () -> some View) -> some View {
+        inner()
+            .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
+    }
+
+    private var content: some View {
+        LazyVStack(spacing: 0) {
+            if isEmpty {
+                Text(hint).font(JKFont.regular(16)).foregroundStyle(Color.jkMuted).frame(maxWidth: .infinity, minHeight: 90)
+            }
+            rows()
+            Color.clear.frame(height: 1).id("ende")
+        }
+        .padding(.horizontal, NoteLayout.isPhone ? 14 : 20).padding(.vertical, 8)
+    }
+
+    private var scrolling: some View {
+        ScrollViewReader { proxy in
+            ScrollView { content }
             .scrollDismissesKeyboard(.interactively)
             .frame(maxHeight: .infinity)
             .onChange(of: count) { old, new in
                 if new > old { withAnimation { proxy.scrollTo("ende", anchor: .bottom) } }
             }
         }
-        .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
     }
 }

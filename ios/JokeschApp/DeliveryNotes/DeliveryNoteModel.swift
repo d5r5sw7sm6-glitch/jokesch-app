@@ -76,7 +76,7 @@ final class DeliveryNoteModel {
 
     // MARK: Speichern
 
-    /// Nach jeder Änderung: sofort auf dem iPad, kurz darauf auf dem Server
+    /// Nach jeder Änderung: sofort auf dem Gerät, kurz darauf auf dem Server
     func changed() {
         guard finished == nil, note.content != lastSaved.content, !note.customer.isEmpty else { return }
         note.updatedAt = Date()
@@ -86,20 +86,20 @@ final class DeliveryNoteModel {
         pushTask = Task {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            // Ohne Netz bleibt der Stand auf dem iPad und geht beim nächsten Öffnen mit
+            // Ohne Netz bleibt der Stand auf dem Gerät und geht beim nächsten Öffnen mit
             try? await push()
         }
     }
 
     private func push() async throws {
         let current = note
-        try await api.saveDeliveryNote(current)
-        store.markSynced(current)
+        store.markSynced(current, version: try await api.saveDeliveryNote(current))
     }
 
     func close() {
         changed()
-        guard finished == nil, !note.customer.isEmpty else { return }
+        // Nur angesehen: nichts senden, sonst ginge neuerer Inhalt von einem anderen Gerät verloren
+        guard finished == nil, !note.customer.isEmpty, store.entries[note.id]?.synced != true else { return }
         pushTask?.cancel()
         Task { try? await push() }
     }

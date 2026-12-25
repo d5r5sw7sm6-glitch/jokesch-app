@@ -31,12 +31,14 @@ extension DemoStore {
         return DeliveryNoteDetail(status: row.status, data: note)
     }
 
-    func saveDeliveryNote(_ note: DeliveryNote) {
-        guard demoNoteRows[note.id]?.isDraft != false else { return }
+    func saveDeliveryNote(_ note: DeliveryNote) -> String {
+        if let done = demoNoteRows[note.id], !done.isDraft { return done.updatedAt }
+        let now = ISODate.string(Date())
         demoNotes[note.id] = note
         let old = demoNoteRows[note.id]
         demoNoteRows[note.id] = DeliveryNoteRow(id: note.id, number: old?.number, customerName: note.customer.name, status: "entwurf",
-                                                createdByName: me.displayName, updatedAt: ISODate.string(Date()))
+                                                createdByName: me.displayName, updatedAt: now)
+        return now
     }
 
     func deleteDeliveryNote(_ id: String) {
