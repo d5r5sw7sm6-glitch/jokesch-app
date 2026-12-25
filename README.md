@@ -28,6 +28,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Chat (Firmen-Chat und Projekt-Chats, Fotos, Dateien, Reaktionen, Standort) läuft über den Server
 - Neuigkeiten („Nur für dich“ und „Neues für alle“), Zahl am App-Symbol und Mitteilungen: [docs/mitteilungen.md](docs/mitteilungen.md)
 - Überstunden und Freizeit: Stundenkonto, Spracheingabe, Freigabe (App, E-Mail, Browser), Übersicht und Excel, siehe [docs/ueberstunden.md](docs/ueberstunden.md)
+- Urlaub: Konten, Anträge, Betriebsferien, Firmenkalender und Abbau von Überstunden, siehe [docs/urlaub.md](docs/urlaub.md)
 
 ## Server lokal starten
 
@@ -90,6 +91,7 @@ Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich
 | POST | `/chats/:id/messages/:messageId/reactions` (`emoji`, an/aus), `/chats/:id/read` | Chat-Mitglieder |
 | GET / POST | `/news`, `/news/read` (`ids`), `/devices` (`token`, `sandbox`) | jeder für sich |
 | | `/overtime…` | siehe [docs/ueberstunden.md](docs/ueberstunden.md) |
+| | `/leave…` | siehe [docs/urlaub.md](docs/urlaub.md) |
 
 ## App bauen (iPhone und iPad)
 

@@ -66,7 +66,7 @@ ${codeFor ? `<label for="c">${codeFor.source === "own" ? "Code aus deiner Authen
 
   async function entryPage(reply: FastifyReply, u: AppUser, id: string, error = "", code = 200) {
     const e = await findEntry(db, id);
-    if (e.kind === "anfangsstand" || e.createdById !== e.userId) throw new OvertimeError(404, "Eintrag nicht gefunden");
+    if (e.kind === "anfangsstand" || e.createdById !== e.userId || e.leaveRequestId) throw new OvertimeError(404, "Eintrag nicht gefunden");
     const { balance } = await accountOf(db, e.userId);
     const own = e.userId === u.id && u.role !== "admin";
     const enough = e.kind !== "freizeit" || e.minutes <= balance;

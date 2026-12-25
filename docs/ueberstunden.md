@@ -14,14 +14,14 @@ nicht ausgezahlt, sondern nur als Freizeit abgebaut.
 - Jeder Eintrag und jeder Freizeitantrag wartet auf Freigabe. Eine Ablehnung braucht einen Grund.
 - Freigegebene Einträge kann der Mitarbeiter nicht mehr ändern.
 - Eigene Anträge kann nur ein Admin selbst freigeben.
-- Freizeit geht nur bis zum aktuellen Stand.
+- Freizeit geht nur bis zum aktuellen Stand. Beantragt wird sie als „Überstunden abbauen“ unter *Urlaub*, siehe [urlaub.md](urlaub.md).
 - Das Büro kann Freizeit auch direkt buchen und den Anfangsstand eintragen.
 - Excel-Tabelle (*Mehr → Stundenkonten*) mit den Blättern Überstunden, Freizeit und Stand je Mitarbeiter.
 
 ## Rechte
 
 Admins dürfen alles. Beim Werkstattleiter sind die Rechte mit der Rolle eingeschaltet (außer der E-Mail). Für alle anderen schaltet ein Admin die Rechte einzeln frei
-(Personenliste, Menü am Namen, *Rechte für Überstunden*):
+(Personenliste, Menü am Namen, *Rechte für Überstunden und Urlaub*):
 
 | Recht | Feld | Beispiel |
 | --- | --- | --- |

@@ -4,11 +4,12 @@ import { userColumns } from "./auth.js";
 import { TIME_ZONE, type CalendarEvent } from "./calendar.js";
 import { HIW_PREFIX, type EventChange } from "./calendar-watch.js";
 import type { Db } from "./db.js";
+import { amountText, approvesTimeOff, kindText, mayDecide, openLeaveFor, periodText, type LeaveRow } from "./leave.js";
 import { canApprove, dateText, durationText, openFor, type OvertimeRow } from "./overtime.js";
 import type { Pusher } from "./push.js";
 import { chatQuery } from "./routes/chats.js";
 
-export type NewsKind = "chat" | "termin" | "projekt" | "ueberstunden" | "antraege" | "sicherheit";
+export type NewsKind = "chat" | "termin" | "projekt" | "ueberstunden" | "antraege" | "sicherheit" | "urlaub";
 
 export interface NewsItem {
   id: string;
@@ -26,7 +27,7 @@ export interface NewsItem {
 
 interface Notice {
   userId: string;
-  kind: "termin" | "projekt" | "ueberstunden" | "sicherheit";
+  kind: "termin" | "projekt" | "ueberstunden" | "sicherheit" | "urlaub";
   ref: string;
   personal: boolean;
   title: string;
@@ -36,6 +37,7 @@ type Alert = Omit<Notice, "userId" | "kind"> & { kind: NewsKind };
 
 /** Mehr Mitteilungen auf einmal (z. B. nach einem großen HIW-Abgleich) werden zu einer zusammengefasst. */
 const MAX_ALERTS = 3;
+const LEAVE_REF = "urlaub";
 const CHANGED = "Termin geändert";
 const CREATED = "Neuer Termin";
 const REMOVED = "Termin abgesagt";
@@ -79,12 +81,13 @@ export class News {
 
   /** Alles Ungelesene eines Benutzers, neueste zuerst */
   async list(user: AppUser): Promise<{ total: number; items: NewsItem[] }> {
-    const [chats, rows, requests] = await Promise.all([
+    const [chats, rows, requests, leave] = await Promise.all([
       this.db.query(chatQuery(user, "true"), [user.id]),
       this.db.query(
         `SELECT id, kind, ref, personal, title, body, created_at AS date, 1 AS count
          FROM news WHERE user_id = $1 AND read_at IS NULL`, [user.id]),
       canApprove(user) ? openFor(this.db, user) : [],
+      openLeaveFor(this.db, user),
     ]);
     const items: NewsItem[] = [
       ...chats.rows.filter((c) => c.unreadCount > 0).map((c): NewsItem => ({
@@ -97,6 +100,13 @@ export class News {
       items.unshift({
         id: "antraege", kind: "antraege", ref: "antraege", personal: true, title: "Anträge warten auf dich",
         body: [...new Set(requests.map((r) => r.userName))].join(", "), date: null, count: requests.length,
+      });
+    }
+    if (leave.length) {
+      // Gleiche Art wie oben, damit auch ältere App-Fassungen den Eintrag kennen; „ref“ führt zum Bereich „Urlaub“
+      items.unshift({
+        id: "urlaubsantraege", kind: "antraege", ref: LEAVE_REF, personal: true, title: "Urlaubsanträge warten auf dich",
+        body: [...new Set(leave.map((r) => r.userName))].join(", "), date: null, count: leave.length,
       });
     }
     return { total: items.reduce((n, i) => n + i.count, 0), items };
@@ -185,11 +195,41 @@ export class News {
     this.requestsChanged();
   }
 
+  /** Neuer Antrag oder Wunsch nach Stornierung: an alle, die darüber entscheiden dürfen */
+  leaveRequest(r: LeaveRow, actorId: string) {
+    this.background(async () => {
+      for (const u of await this.users()) {
+        if (u.id === actorId || !mayDecide(u, r)) continue;
+        await this.deliver(u.id, [{
+          kind: "antraege", ref: LEAVE_REF, personal: true, title: r.cancelRequested ? "Stornierung gewünscht" : `${kindText[r.kind]} beantragt`,
+          body: `${r.userName}: ${periodText(r)}, ${amountText(r)}`,
+        }]);
+      }
+    });
+  }
+
+  /** Entschieden oder von der Buchhaltung eingetragen: der Mitarbeiter erfährt es */
+  leaveDecided(r: LeaveRow, title: string, actorId: string) {
+    this.background(async () => {
+      if (r.userId !== actorId) {
+        await this.add([{ userId: r.userId, kind: "urlaub", ref: r.id, personal: true, title,
+          body: `${kindText[r.kind]} ${periodText(r)}, ${amountText(r)}${r.rejectReason ? `, Grund: ${r.rejectReason}` : ""}` }]);
+      }
+    });
+    this.requestsChanged();
+  }
+
+  /** Hinweis im Herbst auf nicht beantragten Urlaub */
+  leaveReminder(list: { userId: string; year: number; text: string }[]) {
+    this.background(() => this.add(list.map((r): Notice => (
+      { userId: r.userId, kind: "urlaub", ref: `rest-${r.year}`, personal: true, title: "Resturlaub", body: r.text }))));
+  }
+
   /** Ein offener Antrag ist erledigt oder zurückgezogen: Zahl bei den Freigebenden nachziehen */
   requestsChanged() {
     if (!this.push) return;
     this.background(async () => {
-      for (const u of await this.users()) if (canApprove(u)) await this.deliver(u.id, []);
+      for (const u of await this.users()) if (approvesTimeOff(u)) await this.deliver(u.id, []);
     });
   }
 

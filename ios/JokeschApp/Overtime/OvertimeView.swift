@@ -19,13 +19,30 @@ struct OvertimeView: View {
     @State private var speaking = false
     /// Aus der Spracheingabe; das Formular öffnet sich, sobald das Sprachblatt zu ist
     @State private var spoken: OvertimeDraft?
+    /// Überstunden als Freizeit nehmen: derselbe Antrag wie unter „Urlaub“
+    @State private var timeOff: OvertimeDraft?
+    @State private var requests: [LeaveRequest] = []
+    @State private var opened: LeaveRef?
 
     var body: some View {
         List {
             if let error { Text(error).foregroundStyle(.red).listRowBackground(Color.clear) }
             if let overview {
-                Section { OvertimeBalance(title: "Dein Stand", account: overview.account) }
+                Section {
+                    OvertimeBalance(title: "Dein Stand", account: overview.account)
+                    if api.leavePending != nil {
+                        Button { timeOff = OvertimeDraft() } label: { Label("Als Freizeit nehmen", systemImage: "sun.max") }
+                    }
+                }
+                .listRowBackground(Color.jkSurface)
+                if !requests.isEmpty {
+                    Section {
+                        ForEach(requests) { r in
+                            Button { opened = LeaveRef(id: r.id) } label: { LeaveRow(request: r) }.buttonStyle(.plain)
+                        }
+                    } header: { Text("Beantragte Freizeit") }
                     .listRowBackground(Color.jkSurface)
+                }
                 Section {
                     if overview.entries.isEmpty {
                         Text("Noch keine Einträge.").foregroundStyle(Color.jkMuted)
@@ -75,11 +92,16 @@ struct OvertimeView: View {
             OvertimeFormView(draft: draft, balance: overview?.account.balance ?? 0) { await load() }
         }
         .sheet(isPresented: $speaking, onDismiss: {
-            form = spoken
+            // Gesprochene Freizeit geht denselben Weg wie der Knopf „Als Freizeit nehmen“
+            if spoken?.isTimeOff == true, api.leavePending != nil { timeOff = spoken } else { form = spoken }
             spoken = nil
         }) {
             OvertimeSpeechView { spoken = $0 }
         }
+        .sheet(item: $timeOff) { d in
+            LeaveFormView(kind: .ueberstunden, date: d.date, minutes: d.minutes) { await load() }
+        }
+        .sheet(item: $opened) { ref in LeaveDetailView(id: ref.id) { await load() } }
         .task { await load() }
         .refreshable { await load() }
     }
@@ -88,6 +110,10 @@ struct OvertimeView: View {
         do {
             overview = try await api.overtime()
             error = nil
+            if api.leavePending != nil {
+                requests = ((try? await api.leave(year: LeaveYearPicker.thisYear))?.requests ?? requests)
+                    .filter { $0.kind == .ueberstunden && ($0.status == .offen || $0.cancelRequested) }
+            }
         } catch is CancellationError {
         } catch { self.error = error.localizedDescription }
     }
@@ -215,17 +241,18 @@ struct OvertimeDraft: Identifiable {
 struct DurationPicker: View {
     @Binding var minutes: Int
     var presets = [30, 60, 90, 120, 180]
+    var range = 0...1440
 
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                step("minus", -15, "15 Minuten weniger").disabled(minutes <= 0)
+                step("minus", -15, "15 Minuten weniger").disabled(minutes <= range.lowerBound)
                 Spacer()
                 Text(minutes > 0 ? OvertimeText.duration(minutes) : "Wählen")
                     .font(JKFont.semibold(24, relativeTo: .title2))
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer()
-                step("plus", 15, "15 Minuten mehr").disabled(minutes >= 1440)
+                step("plus", 15, "15 Minuten mehr").disabled(minutes >= range.upperBound)
             }
             HStack(spacing: 6) {
                 ForEach(presets, id: \.self) { m in
@@ -255,7 +282,7 @@ struct DurationPicker: View {
     }
 
     private func step(_ icon: String, _ by: Int, _ name: String) -> some View {
-        Button { minutes = min(1440, max(0, minutes + by)) } label: {
+        Button { minutes = min(range.upperBound, max(range.lowerBound, minutes + by)) } label: {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: 48, height: 48)
@@ -295,7 +322,8 @@ struct OvertimeFormView: View {
                     }
                     .listRowBackground(Color.clear)
                 }
-                if draft.entryId == nil {
+                // Neue Freizeit wird unter „Urlaub“ beantragt; nur ältere App-Server kennen das noch nicht
+                if draft.entryId == nil && api.leavePending == nil {
                     Section {
                         Picker("Art", selection: $draft.isTimeOff) {
                             Text("Überstunden").tag(false)

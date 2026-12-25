@@ -21,6 +21,8 @@ export interface OvertimeRow {
   decidedByName: string | null;
   decidedAt: Date | null;
   rejectReason: string | null;
+  /** Freizeit aus einem Antrag unter „Urlaub“; ändern lässt sie sich nur dort */
+  leaveRequestId: string | null;
   version: number;
 }
 
@@ -63,7 +65,8 @@ export const dateText = (day: string) => day.split("-").reverse().join(".");
 const select = `SELECT o.id, o.user_id AS "userId", u.display_name AS "userName", o.kind,
   to_char(o.work_date, 'YYYY-MM-DD') AS date, o.minutes, o.customer_name AS "customerName",
   o.hiw_kundnr AS "hiwKundnr", o.note, o.status, o.created_by AS "createdById", c.display_name AS "createdByName",
-  d.display_name AS "decidedByName", o.decided_at AS "decidedAt", o.reject_reason AS "rejectReason", o.version
+  d.display_name AS "decidedByName", o.decided_at AS "decidedAt", o.reject_reason AS "rejectReason",
+  o.leave_request_id AS "leaveRequestId", o.version
   FROM overtime o JOIN users u ON u.id = o.user_id JOIN users c ON c.id = o.created_by
   LEFT JOIN users d ON d.id = o.decided_by`;
 
@@ -88,7 +91,7 @@ export async function openFor(db: Db, user: AppUser) {
 /** Zuletzt entschiedene Anträge der Mitarbeiter (ohne Buchungen des Büros) */
 export async function recentlyDecided(db: Db) {
   return (await db.query<OvertimeRow>(
-    `${select} WHERE o.status <> 'offen' AND o.user_id = o.created_by AND o.kind <> 'anfangsstand'
+    `${select} WHERE o.status <> 'offen' AND o.user_id = o.created_by AND o.kind <> 'anfangsstand' AND o.leave_request_id IS NULL
      ORDER BY o.decided_at DESC LIMIT 100`)).rows;
 }
 
@@ -159,10 +162,15 @@ export function createEntry(db: Db, user: AppUser, b: EntryInput) {
   });
 }
 
+const requireOvertimeOnly = (e: OvertimeRow) => {
+  if (e.leaveRequestId) throw new OvertimeError(409, "Diese Freizeit gehört zu einem Antrag unter „Urlaub“ und lässt sich nur dort ändern.");
+};
+
 /** Eigener, noch nicht freigegebener Eintrag; sonst eine verständliche Fehlermeldung */
 async function requireEditable(c: PoolClient, id: string, userId: string) {
   const e = await findEntry(c, id);
   if (e.userId !== userId) throw new OvertimeError(404, "Eintrag nicht gefunden");
+  requireOvertimeOnly(e);
   if (e.createdById !== userId || e.kind === "anfangsstand") throw new OvertimeError(409, "Diese Buchung kann nur das Büro ändern.");
   if (e.status === "freigegeben") throw new OvertimeError(409, "Der Eintrag ist schon freigegeben und lässt sich nicht mehr ändern.");
   return e;
@@ -207,6 +215,7 @@ export function decide(db: Db, user: AppUser, id: string, b: Decision) {
     const { userId } = await findEntry(c, id);
     await lockAccount(c, userId);
     const e = await findEntry(c, id);
+    requireOvertimeOnly(e);
     if (e.createdById !== e.userId || e.kind === "anfangsstand") throw new OvertimeError(409, "Dieser Eintrag ist eine Buchung und braucht keine Freigabe.");
     if (e.userId === user.id && user.role !== "admin") throw new OvertimeError(403, "Eigene Einträge muss jemand anderes freigeben.");
     if (e.version !== b.version) throw new OvertimeError(409, "Der Eintrag wurde inzwischen geändert. Bitte neu laden.");
@@ -238,6 +247,7 @@ export function bookTimeOff(db: Db, user: AppUser, b: { userId: string; date: st
 /** Buchung des Büros zurücknehmen */
 export async function deleteBooking(db: Db, user: AppUser, id: string) {
   const e = await findEntry(db, id);
+  requireOvertimeOnly(e);
   if (e.kind !== "freizeit" || e.createdById === e.userId) throw new OvertimeError(409, "Das ist keine Buchung des Büros.");
   if (e.userId === user.id && user.role !== "admin") throw new OvertimeError(403, "Eigene Buchungen kann nur jemand anderes löschen.");
   await db.query("DELETE FROM overtime WHERE id = $1", [id]);

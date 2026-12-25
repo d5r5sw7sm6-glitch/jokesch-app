@@ -20,6 +20,9 @@ final class DemoStore {
     /// Zeitpunkt, bis zu dem ein Chat gelesen wurde
     var lastRead: [String: Date] = [:]
 
+    /// Urlaub, siehe LeaveDemo.swift
+    lazy var leave = LeaveDemo(self)
+
     /// Lieferscheine, siehe DeliveryNoteDemo.swift
     var demoNotes: [String: DeliveryNote] = [:]
     var demoNoteRows: [String: DeliveryNoteRow] = [:]
@@ -167,6 +170,10 @@ final class DemoStore {
         if !open.isEmpty {
             items.insert(NewsItem(id: "antraege", kind: .antraege, ref: "antraege", personal: true, title: "Anträge warten auf dich",
                                   body: Set(open.map(\.userName)).sorted().joined(separator: ", "), date: nil, count: open.count), at: 0)
+        }
+        if leave.pending.count > 0 {
+            items.insert(NewsItem(id: "urlaubsantraege", kind: .antraege, ref: "urlaub", personal: true, title: "Urlaubsanträge warten auf dich",
+                                  body: leave.openNames.joined(separator: ", "), date: nil, count: leave.pending.count), at: 0)
         }
         return NewsList(items: items)
     }
@@ -467,6 +474,8 @@ final class DemoStore {
         if let v = u.canViewOvertime { users[i].canViewOvertime = v }
         if let v = u.canApproveOvertime { users[i].canApproveOvertime = v }
         if let v = u.canBookTimeOff { users[i].canBookTimeOff = v }
+        if let v = u.canApproveLeave { users[i].canApproveLeave = v }
+        if let v = u.canManageLeave { users[i].canManageLeave = v }
         if let v = u.notifyOvertime { users[i].notifyOvertime = v }
         return users[i]
     }
@@ -477,7 +486,11 @@ final class DemoStore {
             \.canSeeAllProjects, \.canManageProjects, \.canEditCalendar, \.canManageUsers,
             \.canViewOvertime, \.canApproveOvertime, \.canBookTimeOff,
         ] { users[i][keyPath: right] = on }
-        if !on { users[i].notifyOvertime = false }
+        if !on {
+            users[i].notifyOvertime = false
+            users[i].canApproveLeave = false
+            users[i].canManageLeave = false
+        }
         return users[i]
     }
 
@@ -567,7 +580,7 @@ final class DemoStore {
             entry("u-tim", .anfangsstand, -30, 990, .freigegeben, by: "u-max"),
             entry("u-tim", .ueberstunden, -1, 60, .offen),
             entry("u-lena", .anfangsstand, -30, 480, .freigegeben, by: "u-max"),
-            entry("u-lena", .freizeit, 2, 240, .offen, note: "Ab Mittag frei"),
+            entry("u-lena", .ueberstunden, -2, 120, .offen, note: "Lager aufgeräumt"),
             entry("u-sara", .anfangsstand, -30, 300, .freigegeben, by: "u-max"),
             entry("u-sara", .ueberstunden, -4, 45, .freigegeben, customer: "Erika Mustermann", nr: 10871, note: "Fernbedienung erklärt"),
         ]
@@ -633,6 +646,12 @@ final class DemoStore {
     func setOvertimeStart(_ minutes: Int, for userId: String) {
         overtimeEntries.removeAll { $0.userId == userId && $0.kind == .anfangsstand }
         book(userId, .anfangsstand, ISODate.day(Date()), minutes, note: nil)
+    }
+
+    /// Genehmigter Überstundenabbau aus „Urlaub“
+    func bookLeave(_ requestId: String, _ userId: String, _ date: String, _ minutes: Int) {
+        book(userId, .freizeit, date, minutes, note: "Antrag unter „Urlaub“")
+        overtimeEntries[overtimeEntries.count - 1].leaveRequestId = requestId
     }
 
     private func book(_ userId: String, _ kind: OvertimeKind, _ date: String, _ minutes: Int, note: String?) {

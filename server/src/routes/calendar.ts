@@ -128,6 +128,17 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     if (Date.parse(change.event.end) > Date.now()) news.calendar([change], req.user.id);
   }
 
+  /** Urlaub und freie Tage stehen im Kalender, ändern lassen sie sich nur unter „Urlaub“ */
+  async function fromLeave(ids: string[]) {
+    const r = await db.query("SELECT calendar_event_id AS id FROM leave_requests WHERE calendar_event_id = ANY($1)", [ids]);
+    return new Set(r.rows.map((x) => x.id as string));
+  }
+  const present = async (req: FastifyRequest, events: CalendarEvent[]) => {
+    const [leave, paint] = await Promise.all([fromLeave(events.map((e) => e.id)), colorizer(categories)]);
+    return events.map((e) => ({ ...paint(e), editable: mayEdit(req, e) && !leave.has(e.id) }));
+  };
+  const LEAVE_ONLY = "Diese freien Tage lassen sich nur unter „Mehr“, „Urlaub“ ändern.";
+
   /** Termine im Zeitraum (Standard: ab gestern bis 60 Tage voraus, höchstens 400 Tage am Stück) */
   app.get("/calendar/events", async (req, reply) => {
     const q = range.parse(req.query);
@@ -135,8 +146,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const to = q.to ? new Date(q.to) : new Date(from.getTime() + 61 * DAY);
     if (to <= from) return reply.code(400).send({ error: "„to“ muss nach „from“ liegen" });
     if (to.getTime() - from.getTime() > 400 * DAY) return reply.code(400).send({ error: "Zeitraum zu groß (max. 400 Tage)" });
-    const [events, paint] = await Promise.all([cal().list(from, to), colorizer(categories)]);
-    return events.map((e) => ({ ...paint(e), editable: mayEdit(req, e) }));
+    return present(req, await cal().list(from, to));
   });
 
   /**
@@ -146,7 +156,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
   app.get("/calendar/search", async (req) => {
     const { q } = z.object({ q: z.string().trim().min(2, "Bitte mindestens 2 Zeichen eingeben").max(200) }).parse(req.query);
     const words = fold(q).split(/\s+/);
-    const [events, paint] = await Promise.all([searchableEvents(), colorizer(categories)]);
+    const events = await searchableEvents();
     const hits = events.filter((e) => {
       const text = fold([e.title, e.location, e.description, e.createdBy].filter(Boolean).join("\n"));
       return words.every((w) => text.includes(w));
@@ -154,7 +164,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const now = Date.now();
     const coming = hits.filter((e) => Date.parse(e.end) > now).slice(0, SEARCH_LIMIT);
     const past = hits.filter((e) => Date.parse(e.end) <= now).reverse().slice(0, SEARCH_LIMIT);
-    return [...coming, ...past].map((e) => ({ ...paint(e), editable: mayEdit(req, e) }));
+    return present(req, [...coming, ...past]);
   });
 
   app.post("/calendar/events", async (req, reply) => {
@@ -176,6 +186,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const existing = await cal().get(id);
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht ändern" });
+    if ((await fromLeave([id])).size) return reply.code(409).send({ error: LEAVE_ONLY });
     const before = { ...existing };
     const { hiwKategorie, ...rest } = b;
     let change = {};
@@ -197,6 +208,7 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const existing = await cal().get(id);
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht löschen" });
+    if ((await fromLeave([id])).size) return reply.code(409).send({ error: LEAVE_ONLY });
     await cal().remove(id);
     await announce(req, { type: "abgesagt", event: existing });
     return { ok: true };

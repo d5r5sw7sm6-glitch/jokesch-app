@@ -15,6 +15,8 @@ final class AppRouter {
     var projectId: String?
     /// Unter „Mehr“ die Seite „Sicherheit“ öffnen
     var security = false
+    /// Unter „Mehr“ den Bereich „Urlaub“ öffnen, auf dieser Seite
+    var leave: LeaveView.Page?
     /// Chat, der gerade zu sehen ist: dafür keine Mitteilung einblenden
     @ObservationIgnored var visibleChatId: String?
 
@@ -25,7 +27,13 @@ final class AppRouter {
             tab = .chat
         case .termin: tab = .kalender
         case .projekt: tab = .projekte
-        case .ueberstunden, .antraege: tab = .mehr
+        case .ueberstunden: tab = .mehr
+        case .antraege:
+            if ref == "urlaub" { leave = .antraege }
+            tab = .mehr
+        case .urlaub:
+            leave = .mein
+            tab = .mehr
         case .sicherheit:
             security = true
             tab = .mehr

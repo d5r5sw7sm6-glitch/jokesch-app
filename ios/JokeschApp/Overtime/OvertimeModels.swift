@@ -32,6 +32,8 @@ struct OvertimeEntry: Codable, Identifiable, Hashable {
     let createdByName: String
     var decidedByName: String?
     var rejectReason: String?
+    /// Freizeit aus einem Antrag unter „Urlaub“
+    var leaveRequestId: String?
     var version: Int
 
     /// Vom Büro gebucht (nicht vom Mitarbeiter eingetragen)
