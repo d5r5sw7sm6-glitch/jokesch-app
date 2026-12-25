@@ -16,9 +16,12 @@ import { deliveryNoteRoutes } from "./routes/delivery-notes.js";
 import { COMPANY } from "./company.js";
 import { termsFromWebsite, type TermsProvider } from "./terms.js";
 import type { Mailer } from "./mail.js";
+import { LeaveError } from "./leave.js";
+import { LeaveCalendar } from "./leave-calendar.js";
 import { News } from "./news.js";
 import { OvertimeError } from "./overtime.js";
 import { approvalPages } from "./routes/approval-public.js";
+import { leaveRoutes } from "./routes/leave.js";
 import { newsRoutes } from "./routes/news.js";
 import { overtimeRoutes } from "./routes/overtime.js";
 import { ProMapStore } from "./promap.js";
@@ -45,6 +48,8 @@ export function buildApp(opts: {
   terms?: TermsProvider;
   /** Neuigkeiten und Mitteilungen; fehlt = ohne Mitteilungen ans iPhone */
   news?: News;
+  /** Freie Tage im Firmenkalender; fehlt = mit `calendar` */
+  leaveCalendar?: LeaveCalendar;
   logger?: boolean;
 }) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: TRUSTED_PROXIES });
@@ -63,6 +68,7 @@ export function buildApp(opts: {
       req.log.warn(err.message);
       return reply.code(err.status).send({ error: err.userMessage ?? "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
     }
+    if (err instanceof LeaveError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof OvertimeError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof DeliveryNoteError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
@@ -119,6 +125,9 @@ export function buildApp(opts: {
       newsRoutes(secured, opts.db, news);
       secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories, opts.db, news));
       overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL, news });
+      leaveRoutes(secured, opts.db, {
+        news, calendar: opts.calendar ?? null, leaveCalendar: opts.leaveCalendar ?? new LeaveCalendar(opts.db, opts.calendar ?? null),
+      });
       deliveryNoteRoutes(secured, opts.db, {
         storage: opts.storage,
         mailer: opts.mailer ?? null,

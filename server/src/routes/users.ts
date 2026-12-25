@@ -11,8 +11,8 @@ const adminOnly = (role?: Role) => role === "admin" || role === "werkstattleiter
 
 /** Rechte, die jemand mit Benutzerverwaltung weitergeben darf, wenn er sie selbst hat */
 const ownRights = ["canSeeAllProjects", "canManageProjects", "canEditCalendar", "canManageUsers"] as const;
-/** Rechte an Stundenkonten vergibt und entzieht nur ein Admin, sonst ließen sich eigene Überstunden über ein Zweitkonto freigeben */
-const overtimeRights = ["canViewOvertime", "canApproveOvertime", "canBookTimeOff"] as const;
+/** Rechte an Stunden- und Urlaubskonten vergibt und entzieht nur ein Admin, sonst ließen sich eigene Überstunden über ein Zweitkonto freigeben */
+const overtimeRights = ["canViewOvertime", "canApproveOvertime", "canBookTimeOff", "canApproveLeave", "canManageLeave"] as const;
 
 export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache, twoFactor: TwoFactor) {
   app.get("/me", async (req) => req.user);
@@ -82,6 +82,8 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     canViewOvertime: z.boolean().optional(),
     canApproveOvertime: z.boolean().optional(),
     canBookTimeOff: z.boolean().optional(),
+    canApproveLeave: z.boolean().optional(),
+    canManageLeave: z.boolean().optional(),
     notifyOvertime: z.boolean().optional(),
     canEditProMap: z.boolean().optional(),
     displayName: z.string().trim().min(1).max(120).optional(),
@@ -101,7 +103,7 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     if (req.user.role !== "admin") {
       // Unveränderte Werte sind erlaubt, die App schickt manchmal alle Schalter mit
       if (overtimeRights.some((k) => body[k] !== undefined && body[k] !== allowed[k])) {
-        return reply.code(403).send({ error: "Rechte für Überstunden kann nur ein Admin ändern" });
+        return reply.code(403).send({ error: "Rechte für Überstunden und Urlaub kann nur ein Admin ändern" });
       }
       if (ownRights.some((k) => body[k] === true && !allowed[k] && !req.user[k])) {
         return reply.code(403).send({ error: "Du kannst nur Rechte vergeben, die du selbst hast" });
@@ -135,14 +137,17 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
          can_manage_projects = COALESCE($16, can_manage_projects),
          can_edit_calendar = COALESCE($17, can_edit_calendar),
          can_manage_users = COALESCE($18, can_manage_users),
-         can_edit_promap = COALESCE($19, can_edit_promap)
+         can_edit_promap = COALESCE($19, can_edit_promap),
+         can_approve_leave = COALESCE($20, can_approve_leave),
+         can_manage_leave = COALESCE($21, can_manage_leave)
        WHERE id = $1 RETURNING ${userColumns}`,
       [req.params.id, body.role ?? null, body.active ?? null, body.displayName ?? null,
         body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? right,
         body.canViewOvertime ?? right, body.canBookTimeOff ?? right, body.notifyOvertime ?? notify,
         body.hiwKategorie !== undefined, cat?.nr ?? null, cat?.name ?? null, cat?.color ?? null,
         body.canSeeAllProjects ?? right, body.canManageProjects ?? right, body.canEditCalendar ?? right, body.canManageUsers ?? right,
-        body.canEditProMap ?? null],
+        // Urlaub gehört nicht zur Rolle: Der Chef schaltet die Vertretung ausdrücklich ein. Mit der Rolle endet sie.
+        body.canEditProMap ?? null, body.canApproveLeave ?? (right ? null : right), body.canManageLeave ?? (right ? null : right)],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     // Der eigene Eintrag gehört zur Admin-Rolle; wer sie später wieder bekommt, richtet ihn neu ein
