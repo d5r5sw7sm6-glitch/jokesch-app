@@ -517,7 +517,8 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(unlock.waitForExistence(timeout: 10), "Sperre fehlt, obwohl noch eine Anmeldung gespeichert ist")
         unlock.tap()
         openTab("Mehr")
-        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        // Halb unter der Leiste gilt die Zeile schon als antippbar, der Schalter aber nicht
+        for _ in 0..<4 where !row.isHittable || row.frame.maxY > app.frame.maxY - 130 { app.swipeUp() }
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed)
@@ -893,6 +894,9 @@ final class DemoUITests: XCTestCase {
         reason.tap()
         reason.typeText("Messe in dieser Woche")
         shot("urlaub-04-ablehnen")
+        // Mit Bildschirmtastatur liegt „Ablehnung senden“ darunter
+        let done = app.buttons["Fertig"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
         app.buttons["Ablehnung senden"].tap()
         expect("Alles erledigt")
         expect("Grund: Messe in dieser Woche")
