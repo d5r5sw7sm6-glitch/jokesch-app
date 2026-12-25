@@ -91,7 +91,9 @@ final class DemoStore {
 
         let cal = Calendar.current
         func at(_ dayOffset: Int, _ hour: Int, _ minute: Int = 0) -> Date {
-            let day = cal.date(byAdding: .day, value: dayOffset, to: cal.startOfDay(for: now))!
+            var day = cal.date(byAdding: .day, value: dayOffset, to: cal.startOfDay(for: now))!
+            // Die Wochenansicht zeigt keine Sonntage, freitags und samstags fehlten dort sonst Termine
+            if dayOffset > 0 && cal.component(.weekday, from: day) == 1 { day = cal.date(byAdding: .day, value: 1, to: day)! }
             return cal.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
         }
         events = [
