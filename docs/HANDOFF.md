@@ -96,6 +96,7 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
 - **Überstunden und Freizeit** (Server + App): Stundenkonto, Spracheingabe, Anträge mit Freigabe in der
   App oder im Browser (`/freigabe`), E-Mail an Freigebende, Einzelrechte je Person, Excel. Regeln und
   Einrichtung des Postfachs: [ueberstunden.md](ueberstunden.md).
+- **Urlaub** (Server + App): Konten, Anträge, Betriebsferien, Eintrag im Firmenkalender, verknüpft mit den Überstunden: [urlaub.md](urlaub.md).
 
 - **ProMap**: Ablage und Abgleich für die iPad-App ProMap, alle sehen an, ändern nur mit dem Recht `canEditProMap`. Mappen
   mit Häkchen stehen in der Jokesch-App in der Projektliste oder im zugeordneten Projekt (`Views/ProMapView.swift`), siehe [promap.md](promap.md).

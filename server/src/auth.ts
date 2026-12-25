@@ -25,6 +25,10 @@ export interface AppUser {
   canViewOvertime: boolean;
   canApproveOvertime: boolean;
   canBookTimeOff: boolean;
+  /** Stellvertreter des Chefs: Urlaub entscheiden */
+  canApproveLeave: boolean;
+  /** Buchhaltung: Urlaubskonten pflegen */
+  canManageLeave: boolean;
   /** E-Mail bei neuen Anträgen */
   notifyOvertime: boolean;
   /** Mappen in ProMap ändern; gilt auch für Admins nur, wenn es gesetzt ist */
@@ -42,7 +46,7 @@ declare module "fastify" {
   }
 }
 
-export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_see_all_projects AS "canSeeAllProjects", can_manage_projects AS "canManageProjects", can_edit_calendar AS "canEditCalendar", can_manage_users AS "canManageUsers", can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", notify_overtime AS "notifyOvertime", can_edit_promap AS "canEditProMap", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
+export const userColumns = `id, username, display_name AS "displayName", email, role, active, can_see_all_projects AS "canSeeAllProjects", can_manage_projects AS "canManageProjects", can_edit_calendar AS "canEditCalendar", can_manage_users AS "canManageUsers", can_view_overtime AS "canViewOvertime", can_approve_overtime AS "canApproveOvertime", can_book_time_off AS "canBookTimeOff", can_approve_leave AS "canApproveLeave", can_manage_leave AS "canManageLeave", notify_overtime AS "notifyOvertime", can_edit_promap AS "canEditProMap", hiw_kategorie AS "hiwKategorie", hiw_kategorie_name AS "hiwKategorieName", hiw_kategorie_farbe AS "hiwKategorieFarbe"`;
 
 /** Abgemeldet wird nur, wer die App so viele Tage am Stück nicht benutzt; jede Nutzung verlängert die Sitzung. */
 const SESSION_DAYS = 90;

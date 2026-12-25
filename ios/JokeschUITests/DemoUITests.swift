@@ -517,7 +517,8 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(unlock.waitForExistence(timeout: 10), "Sperre fehlt, obwohl noch eine Anmeldung gespeichert ist")
         unlock.tap()
         openTab("Mehr")
-        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        // Halb unter der Leiste gilt die Zeile schon als antippbar, der Schalter aber nicht
+        for _ in 0..<4 where !row.isHittable || row.frame.maxY > app.frame.maxY - 130 { app.swipeUp() }
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '0'"), object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 5), .completed)
@@ -619,6 +620,8 @@ final class DemoUITests: XCTestCase {
             expect("WLAN-Access-Point")
             shot("mac-06-kunde-\(look)")
             openTab("Mehr")
+            // Die Liste ist länger als der Bildschirm und lädt Zeilen erst beim Scrollen
+            for _ in 0..<3 where !element("Darstellung").exists { app.swipeUp() }
             expect("Darstellung")
             shot("mac-07-mehr-\(look)")
             app.terminate()
@@ -860,6 +863,117 @@ final class DemoUITests: XCTestCase {
         button.tap()
     }
 
+    // MARK: Urlaub
+
+    /// Anträge entscheiden, Konto, Kalender, Regeln, eigener Antrag und Überstunden als Freizeit
+    func testUrlaub() {
+        launch()
+        openTab("Mehr")
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "„Urlaub“ fehlt unter „Mehr“")
+        shot("urlaub-01-mehr")
+        entry.tap()
+
+        // Tim ist an dem Tag eingeplant und möchte Überstunden abbauen
+        expect("Tim Becker")
+        expect("Sara Yilmaz")
+        shot("urlaub-02-antraege")
+        element("Tim Becker").tap()
+        expect("Eingeplant: [Tim Becker] Screens montieren")
+        expect("Überstunden, 16 Std. 30 Min.")
+        shot("urlaub-03-antrag-tim")
+        app.buttons["Genehmigen"].tap()
+        expectHidden("Eingeplant")
+
+        // Ablehnen geht nur mit Grund
+        element("Sara Yilmaz").tap()
+        XCTAssertTrue(app.buttons["Ablehnen"].waitForExistence(timeout: 10))
+        app.buttons["Ablehnen"].tap()
+        XCTAssertFalse(app.buttons["Ablehnung senden"].isEnabled, "Ablehnen ohne Grund möglich")
+        let reason = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Grund, den der Mitarbeiter sieht'")).firstMatch
+        reason.tap()
+        reason.typeText("Messe in dieser Woche")
+        shot("urlaub-04-ablehnen")
+        // Mit Bildschirmtastatur liegt „Ablehnung senden“ darunter
+        let done = app.buttons["Fertig"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+        app.buttons["Ablehnung senden"].tap()
+        expect("Alles erledigt")
+        expect("Grund: Messe in dieser Woche")
+        shot("urlaub-05-entschieden")
+
+        app.buttons["Konten"].tap()
+        expect("Lena Wagner")
+        shot("urlaub-06-konten")
+        element("Lena Wagner").tap()
+        expect("Stammdaten")
+        shot("urlaub-07-konto")
+        app.swipeUp()
+        shot("urlaub-08-stammdaten")
+        app.buttons["Schließen"].tap()
+
+        app.segmentedControls.buttons["Kalender"].tap()
+        expect("Nicht da")
+        app.buttons["Nächster Monat"].tap()
+        expect("Lena Wagner")
+        shot("urlaub-09-kalender")
+
+        app.buttons["Regeln"].tap()
+        expect("Betriebsferien und Sperrzeiten")
+        expect("Weihnachten")
+        shot("urlaub-10-regeln")
+        app.buttons["Fertig"].tap()
+
+        app.segmentedControls.buttons["Mein"].tap()
+        expect("Resturlaub")
+        shot("urlaub-11-mein")
+        app.buttons["Urlaub beantragen"].tap()
+        expect("Arbeitstage")
+        shot("urlaub-12-antrag")
+        let send = app.buttons["Senden"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: send)], timeout: 10),
+                       .completed, "Der vorgeschlagene Tag lässt sich nicht beantragen")
+        send.tap()
+        expect("beantragt, noch nicht abgezogen")
+
+        // Der Chef genehmigt seinen eigenen Antrag
+        app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Anträge'")).firstMatch.tap()
+        expect("Erholungsurlaub, 1 Tag")
+        element("Erholungsurlaub, 1 Tag").tap()
+        XCTAssertTrue(app.buttons["Genehmigen"].waitForExistence(timeout: 10))
+        shot("urlaub-12b-eigener-antrag")
+        app.buttons["Genehmigen"].tap()
+        expect("Alles erledigt")
+
+        // Vom Stundenkonto in denselben Antrag
+        app.navigationBars.buttons.firstMatch.tap()
+        element("Meine Überstunden").tap()
+        XCTAssertTrue(app.buttons["Als Freizeit nehmen"].waitForExistence(timeout: 10))
+        shot("urlaub-13-ueberstunden")
+        app.buttons["Als Freizeit nehmen"].tap()
+        expect("Konto danach")
+        expect("Dein Urlaub bleibt unberührt")
+        shot("urlaub-14-freizeit")
+    }
+
+    /// Große Schrift und heller Modus: nichts abgeschnitten
+    func testUrlaubGrosseSchrift() {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL", "-darstellung", "hell"])
+        openTab("Mehr")
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        expect("Tim Becker")
+        shot("urlaub-gross-01-antraege")
+        element("Tim Becker").tap()
+        expect("Eingeplant")
+        shot("urlaub-gross-02-antrag")
+        app.buttons["Schließen"].tap()
+        app.segmentedControls.buttons["Mein"].tap()
+        expect("Resturlaub")
+        shot("urlaub-gross-03-mein")
+    }
+
     func testArchiv() {
         launch()
         openTab("Projekte")
@@ -964,6 +1078,8 @@ final class DemoUITests: XCTestCase {
             XCTAssertGreaterThan(mehr.minX, kunden.maxX, "„Mehr“ ist nicht abgesetzt")
             XCTAssertEqual(mehr.width, mehr.height, accuracy: 12, "„Mehr“ ist nicht rund")
         }
+        // Die Liste ist länger als der Bildschirm und lädt Zeilen erst beim Scrollen
+        for _ in 0..<3 where !element("Darstellung").exists { app.swipeUp() }
         expect("Darstellung")
         XCUIDevice.shared.orientation = .landscapeLeft
         shot("leiste-quer")

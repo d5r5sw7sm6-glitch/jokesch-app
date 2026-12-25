@@ -9,6 +9,7 @@ In der App trennt die Glocke oben rechts:
 | Termine | eigene (HIW-Farbe, „[Name]“ im Titel oder selbst angelegt), auch wenn man sie gerade verloren hat | Termine der Kollegen |
 | Projekte | man wurde als Mitglied eingetragen | Projekt für alle freigegeben |
 | Überstunden | Entscheidung oder Buchung; für Freigebende die offenen Anträge | |
+| Urlaub | Entscheidung, Nachtrag, Hinweis auf Resturlaub im Herbst; für Entscheidende die offenen Anträge | |
 
 - Wer etwas selbst ändert, bekommt dazu keine Neuigkeit.
 - „Nur für dich“ meldet sich mit Ton, „Neues für alle“ leise. Mehr als drei Mitteilungen auf einmal werden zusammengefasst.

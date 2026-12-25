@@ -49,6 +49,7 @@ final class APIClient {
         unreadTotal = 0
         news = NewsList()
         overtimePending = OvertimePending()
+        leavePending = nil
         attachmentCache = [:]
         lastPrefetch = nil
         offlineDetectedAt = nil
@@ -394,6 +395,7 @@ final class APIClient {
     private(set) var overtimePending = OvertimePending()
 
     func refreshOvertimePending() async {
+        await refreshLeavePending()
         if let demo { overtimePending = demo.overtimePending; return }
         if let p: OvertimePending = try? await send("GET", "overtime/pending") { overtimePending = p }
     }
@@ -456,6 +458,80 @@ final class APIClient {
     func sendTestMail(to userId: String) async throws {
         if demo != nil { throw APIError.http(503, "Im Demo-Modus werden keine E-Mails verschickt.") }
         let _: OK = try await send("POST", "overtime/mail-test", ["userId": userId])
+    }
+
+    // MARK: Urlaub
+
+    /// Eigene Rechte und wartende Anträge; nil, solange der Server den Bereich noch nicht kennt
+    private(set) var leavePending: LeavePending?
+
+    func refreshLeavePending() async {
+        if let demo { leavePending = demo.leave.pending; return }
+        if let p: LeavePending = try? await send("GET", "leave/pending") { leavePending = p }
+    }
+    /// Eigenes Konto und eigene Anträge
+    func leave(year: Int) async throws -> LeaveOverview {
+        if let demo { return demo.leave.overview(year) }
+        return try await send("GET", "leave", query: ["year": String(year)])
+    }
+    func checkLeave(_ input: LeaveInput) async throws -> LeaveCheck {
+        if let demo { return demo.leave.check(input) }
+        return try await send("POST", "leave/check", input)
+    }
+    func requestLeave(_ input: LeaveInput) async throws {
+        if let demo { try demo.leave.create(input) } else { let _: LeaveRequest = try await send("POST", "leave", input) }
+        await refreshLeavePending()
+    }
+    func leaveRequests() async throws -> LeaveRequests {
+        if let demo { return demo.leave.requestLists }
+        return try await send("GET", "leave/requests")
+    }
+    func leaveDetail(_ id: String) async throws -> LeaveDetail {
+        if let demo { return try demo.leave.detail(id) }
+        return try await send("GET", "leave/requests/\(id)")
+    }
+    func decideLeave(_ id: String, _ decision: LeaveDecision) async throws {
+        if let demo { try demo.leave.decide(id, decision) } else {
+            let _: LeaveRequest = try await send("POST", "leave/requests/\(id)/decision", decision)
+        }
+        await refreshLeavePending()
+    }
+    func withdrawLeave(_ id: String) async throws {
+        if let demo { demo.leave.withdraw(id) } else { let _: LeaveRequest = try await send("POST", "leave/requests/\(id)/withdraw") }
+        await refreshLeavePending()
+    }
+    /// Genehmigte freie Tage zurückgeben; das muss noch bestätigt werden
+    func cancelLeave(_ id: String) async throws {
+        if demo != nil { return }
+        let _: LeaveRequest = try await send("POST", "leave/requests/\(id)/cancel")
+    }
+    func leaveAccounts(year: Int) async throws -> [LeaveAccount] {
+        if let demo { return demo.leave.accounts(year) }
+        return try await send("GET", "leave/accounts", query: ["year": String(year)])
+    }
+    func leaveAccount(of userId: String, year: Int) async throws -> LeaveAccountDetail {
+        if let demo { return demo.leave.accountDetail(userId, year) }
+        return try await send("GET", "leave/accounts/\(userId)", query: ["year": String(year)])
+    }
+    func saveLeaveAccount(of userId: String, _ input: LeaveAccountInput) async throws -> LeaveAccountDetail {
+        if let demo { return try demo.leave.save(userId, input) }
+        return try await send("PUT", "leave/accounts/\(userId)", input)
+    }
+    func leaveCalendar(from: String, to: String) async throws -> LeaveCalendarData {
+        if let demo { return demo.leave.calendar(from, to) }
+        return try await send("GET", "leave/calendar", query: ["from": from, "to": to])
+    }
+    func leaveRules() async throws -> LeaveRules {
+        if let demo { return demo.leave.rules }
+        return try await send("GET", "leave/rules")
+    }
+    func addLeaveBlock(_ b: LeaveBlockInput) async throws -> LeaveRules {
+        if let demo { return demo.leave.addBlock(b) }
+        return try await send("POST", "leave/blocks", b)
+    }
+    func removeLeaveBlock(_ id: String) async throws -> LeaveRules {
+        if let demo { return demo.leave.removeBlock(id) }
+        return try await send("DELETE", "leave/blocks/\(id)")
     }
 
     // MARK: Lieferscheine (nur iPad)

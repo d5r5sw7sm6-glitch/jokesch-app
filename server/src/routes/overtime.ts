@@ -11,12 +11,12 @@ import {
 import { overtimeWorkbook } from "../overtime-excel.js";
 import { recipients, requestMail } from "../overtime-mail.js";
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum")
+export const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum")
   .refine((s) => {
     const d = new Date(`${s}T00:00:00Z`);
     return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
   }, "Ungültiges Datum");
-const text = (max: number) => z.string().trim().max(max, `Höchstens ${max} Zeichen`).nullish().transform((s) => s || null);
+export const text = (max: number) => z.string().trim().max(max, `Höchstens ${max} Zeichen`).nullish().transform((s) => s || null);
 const minutes = z.number().int().min(1, "Bitte eine Dauer angeben").max(1440, "Höchstens 24 Stunden je Eintrag");
 
 const entryBody = z.object({

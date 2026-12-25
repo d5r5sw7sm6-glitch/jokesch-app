@@ -8,6 +8,8 @@ import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { SmtpMailer } from "./mail.js";
 import { migrate } from "./migrate.js";
+import { dueReminders } from "./leave.js";
+import { LeaveCalendar } from "./leave-calendar.js";
 import { News } from "./news.js";
 import { ProMapStore } from "./promap.js";
 import { ApplePush } from "./push.js";
@@ -99,7 +101,8 @@ if (config.APNS_KEY_FILE && config.APNS_KEY_ID) {
   console.log("Mitteilungen ans iPhone nicht eingerichtet (APNS_KEY_ID oder APNS_KEY_FILE fehlt).");
 }
 const news = new News(db, push);
-const app = buildApp({ db, storage, config, calendar, hiw, mailer, news, logger: true });
+const leaveCalendar = new LeaveCalendar(db, calendar);
+const app = buildApp({ db, storage, config, calendar, leaveCalendar, hiw, mailer, news, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });
 
 if (calendar) {
@@ -116,6 +119,16 @@ if (calendar) {
   };
   void check();
 }
+
+// Freie Tage im Kalender: gelöschte wiederherstellen, bei einem Ausfall Verpasstes nachholen; im Herbst an Resturlaub erinnern
+const checkLeave = async () => {
+  await leaveCalendar.checkAll();
+  const due = await dueReminders(db);
+  if (due.length) news.leaveReminder(due);
+};
+const leaveLoop = () => void checkLeave().catch((e) => app.log.warn(`Urlaub nicht geprüft: ${(e as Error).message}`));
+leaveLoop();
+setInterval(leaveLoop, 60 * 60_000);
 
 // Suchtexte von Mappen, die schon vor der Suche da waren; danach ist hier nichts mehr zu tun
 void promap.indexMissing().then(
