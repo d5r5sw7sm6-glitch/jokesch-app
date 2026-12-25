@@ -175,8 +175,12 @@ final class DemoUITests: XCTestCase {
         element("Musterbau GmbH").tap()
         expect("Goldkunde")
         shot("kunden-09-grosse-schrift-seite")
-        app.swipeUp()
-        app.swipeUp()
+        // nur so weit, bis die letzte offene Position über dem Terminknopf steht
+        let last = element("Display 85 Zoll")
+        for _ in 0..<8 where !last.exists || last.frame.maxY > app.frame.height * 0.75 {
+            app.swipeUp(velocity: .slow)
+        }
+        expect("Offene Aufträge")
         shot("auftraege-05-grosse-schrift")
         app.navigationBars.buttons.firstMatch.tap()
         app.terminate()
