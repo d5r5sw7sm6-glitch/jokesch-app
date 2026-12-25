@@ -470,6 +470,16 @@ final class APIClient {
         if let demo { return demo.deliveryNoteRows }
         return try await send("GET", "delivery-notes")
     }
+    /// Häufig und zuletzt benutzte Produkte und Arbeiten
+    func deliveryNoteSuggestions() async throws -> NoteSuggestions {
+        if demo != nil { return DemoStore.noteSuggestions }
+        return try await send("GET", "delivery-notes/suggestions")
+    }
+    /// Was von diesen HIW-Aufträgen schon auf Lieferscheinen steht (höchstens 50 Aufträge)
+    func orderDeliveries(_ orders: [Int]) async throws -> [OrderDelivery] {
+        if let demo { return demo.orderDeliveries(orders) }
+        return try await send("GET", "delivery-notes/orders", query: ["nr": orders.map(String.init).joined(separator: ",")])
+    }
     func deliveryNote(_ id: String) async throws -> DeliveryNoteDetail {
         if let demo { return try demo.deliveryNote(id) }
         return try await send("GET", "delivery-notes/\(id)")

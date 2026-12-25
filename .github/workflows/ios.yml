@@ -30,6 +30,7 @@ jobs:
               -only-testing:JokeschUITests/DemoUITests/testMacAnsicht
               -only-testing:JokeschUITests/DemoUITests/testLieferschein
               -only-testing:JokeschUITests/DemoUITests/testLieferscheinEntwurf
+              -only-testing:JokeschUITests/DemoUITests/testLieferscheinAuftrag
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       TZ: Europe/Berlin

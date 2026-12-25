@@ -15,7 +15,17 @@ struct DeliveryNoteWorksStep: View {
         var existing: NoteSketch?
     }
 
+    /// Solange es noch wenig Historie gibt
     private static let common = ["Gerät montiert", "Kabel verlegt", "Anlage eingemessen", "Kunde eingewiesen"]
+
+    private var all: [String] {
+        let known = Set(model.suggestions.works.map { $0.lowercased() })
+        return model.suggestions.works + Self.common.filter { !known.contains($0.lowercased()) }
+    }
+    private var matching: [String] {
+        guard let typed = NoteWork.lines(text).last?.text else { return all }
+        return all.filter { $0.localizedCaseInsensitiveContains(typed) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -36,14 +46,17 @@ struct DeliveryNoteWorksStep: View {
                     .disabled(NoteWork.lines(text).isEmpty)
             }
             if let speechError { Text(speechError).font(JKFont.regular(14)).foregroundStyle(.red) }
-            if !cramped {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(Self.common, id: \.self) { w in Button(w) { add(w) }.buttonStyle(.noteSecondary) }
-                    }
+            if !cramped || (!text.isEmpty && !matching.isEmpty) {
+                SuggestionBar(title: "Arbeiten", matching: matching, all: all, taken: { w in
+                    model.note.works.contains { $0.text.lowercased() == w.lowercased() } ? "eingetragen" : nil
+                }) { w in
+                    // Angefangenes Wort ersetzen, frühere Zeilen eintragen
+                    if !text.isEmpty { model.note.works += NoteWork.lines(text).dropLast() }
+                    text = ""
+                    add(w)
                 }
-                if !model.note.sketches.isEmpty { sketches }
             }
+            if !cramped, !model.note.sketches.isEmpty { sketches }
             NoteList(isEmpty: model.note.works.isEmpty, hint: "Noch keine Arbeit eingetragen", count: model.note.works.count) {
                 ForEach(Array($model.note.works.enumerated()), id: \.element.id) { i, $work in
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
@@ -112,16 +125,29 @@ struct DeliveryNoteProductsStep: View {
     @State private var text = ""
     @State private var speechError: String?
 
-    /// Schon einmal benutzte Produkte, die zum Getippten passen
-    private var suggestions: [String] {
-        let typed = NoteProduct.parse(text).last?.name.lowercased() ?? ""
-        let used = Set(model.note.products.map(\.name))
-        return Array(NoteMemory.products.filter { !used.contains($0) && (typed.isEmpty || $0.lowercased().contains(typed)) }.prefix(12))
+    @State private var choosing = false
+
+    /// Vorschläge, die zum Getippten passen und noch nicht auf dem Lieferschein stehen
+    private var matching: [String] {
+        let typed = NoteProduct.parse(text).last?.name ?? ""
+        let used = Set(model.note.products.map { $0.name.lowercased() })
+        return model.suggestions.products.map(\.name)
+            .filter { !used.contains($0.lowercased()) && (typed.isEmpty || $0.localizedCaseInsensitiveContains(typed)) }
+    }
+
+    private func pick(_ name: String) {
+        var typed = NoteProduct.parse(text)
+        var p = typed.popLast() ?? NoteProduct(name: name)
+        p.name = name
+        if p.unit == .piece, let known = model.suggestions.products.first(where: { $0.name == name }) { p.unit = known.unit }
+        add(typed + [p])
+        text = ""
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             NoteTitle(title: "Was wurde geliefert?", subtitle: cramped ? nil : "Menge einfach davor schreiben oder sprechen, zum Beispiel „6 HDMI-Kabel“ oder „25 m Koaxkabel“.")
+            if !cramped { orderRow }
             HStack(alignment: .bottom, spacing: 12) {
                 DictationButton(text: $text, separator: ", ", error: $speechError)
                 TextField("Menge und Produkt", text: $text, axis: .vertical)
@@ -133,20 +159,10 @@ struct DeliveryNoteProductsStep: View {
                     .disabled(NoteProduct.parse(text).isEmpty)
             }
             if let speechError { Text(speechError).font(JKFont.regular(14)).foregroundStyle(.red) }
-            if !suggestions.isEmpty && !cramped {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(suggestions, id: \.self) { name in
-                            Button(name) {
-                                var p = NoteProduct.parse(text).last ?? NoteProduct(name: name)
-                                p.name = name
-                                add([p])
-                                text = ""
-                            }
-                            .buttonStyle(.noteSecondary)
-                        }
-                    }
-                }
+            if !model.suggestions.products.isEmpty, !cramped || (!text.isEmpty && !matching.isEmpty) {
+                SuggestionBar(title: "Produkte", matching: matching, all: model.suggestions.products.map(\.name), taken: { name in
+                    model.note.products.first { $0.name.lowercased() == name.lowercased() }?.amountText
+                }, add: pick)
             }
             NoteList(isEmpty: model.note.products.isEmpty, hint: "Noch nichts eingetragen", count: model.note.products.count) {
                 ForEach($model.note.products) { $p in
@@ -155,7 +171,43 @@ struct DeliveryNoteProductsStep: View {
                 }
             }
         }
+        .task(id: OrderKey(kundnr: model.note.customer.hiwNr, order: model.note.orderNr)) { await model.loadOrders() }
+        .sheet(isPresented: $choosing) { OrderItemsSheet(model: model) }
         .onDisappear { add(NoteProduct.parse(text)) }
+    }
+
+    private struct OrderKey: Hashable {
+        let kundnr: Int?
+        let order: Int?
+    }
+
+    private var orderText: String {
+        if model.orders.isEmpty {
+            if model.ordersLoading { return "Offene Aufträge werden geladen …" }
+            if let error = model.ordersError { return error }
+            return model.note.customer.hiwNr == nil ? "Positionen aus einem HIW-Auftrag übernehmen" : "In HIW ist kein Auftrag für den Kunden offen"
+        }
+        if let o = model.mainOrder { return o.title }
+        return model.orders.count == 1 ? model.orders[0].title : "\(model.orders.count) offene Aufträge in HIW"
+    }
+
+    private var orderRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "shippingbox").font(.system(size: 20, weight: .medium)).foregroundStyle(Color.jkBlue)
+            Text(verbatim: orderText).font(JKFont.medium(16)).foregroundStyle(Color.jkText).frame(maxWidth: .infinity, alignment: .leading)
+            if let o = model.mainOrder {
+                let rest = model.rest(of: o)
+                if !rest.isEmpty { Button("Alles übernehmen") { model.take(rest) }.buttonStyle(.notePrimary).fixedSize() }
+            }
+            Button(model.orders.isEmpty ? "Auftrag suchen" : "Auswählen") {
+                UIApplication.shared.hideKeyboard()
+                choosing = true
+            }
+            .buttonStyle(.noteSecondary).fixedSize()
+        }
+        .padding(.leading, 20).padding(10)
+        .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
     }
 
     /// Gleiches Produkt zählt hoch, statt doppelt in der Liste zu stehen

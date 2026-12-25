@@ -63,14 +63,20 @@ export interface HiwKarteiPage {
   more: boolean;
 }
 
+/** Einheit auf dem Lieferschein */
+export type HiwUnit = "Stk" | "m";
+
 /** Eine offene Position eines Auftrags, Felder wie in der Kartei */
 export interface HiwOrderItem {
+  /** Position im Auftrag (`VERKAUF.NR`), damit ein Lieferschein der App sie wiederfindet */
+  pos: number;
   fabrikat: string | null;
   bezeichnung: string;
   /** noch offene Menge */
   menge: number | null;
   /** ursprünglich bestellte Menge */
   bestellt: number | null;
+  einheit: HiwUnit;
 }
 
 /** Ein offener Auftrag mit seinen noch offenen Positionen */
@@ -84,6 +90,12 @@ export interface HiwOrder {
   positionen: HiwOrderItem[];
 }
 
+export interface HiwArticle {
+  /** mit Fabrikat, z. B. „Sonos Era 100“ */
+  name: string;
+  unit: HiwUnit;
+}
+
 export interface HiwCustomerProvider {
   search(query: string): Promise<HiwCustomer[]>;
   /** Wählbare Unterkategorien (Farben) des HIW-Kalenders */
@@ -94,6 +106,8 @@ export interface HiwCustomerProvider {
   kartei?(kundnr: number, offset: number): Promise<HiwKarteiPage>;
   /** Offene Aufträge, neueste zuerst; mit Kundennummer nur die dieses Kunden */
   openOrders?(kundnr?: number): Promise<HiwOrder[]>;
+  /** Bezeichnungen der meistverkauften Artikel */
+  articles?(): Promise<HiwArticle[]>;
   /** Alle Kunden mit Stufe (wenige hundert) */
   tiers?(): Promise<Map<number, HiwTier>>;
 }
@@ -259,7 +273,7 @@ export function toKarteiItem(row: Record<string, unknown>): HiwKarteiItem {
  */
 export function openOrdersSql(byCustomer: boolean) {
   return `SET LOCK_TIMEOUT 3000;
-SELECT r.RECHNR AS AUFTRAGSNR, RTRIM(r.rechnr2) AS BELEGNR, v.VDATUM AS DATUM,
+SELECT r.RECHNR AS AUFTRAGSNR, RTRIM(r.rechnr2) AS BELEGNR, v.NR AS POS, v.VDATUM AS DATUM,
   RTRIM(v.FABRIKAT) AS FABRIKAT, RTRIM(vi.BEZ) AS BEZ, vb.bmenge AS MENGE, v.MENGE AS BESTELLT,
   k.KUNDNR AS KUNDNR, RTRIM(k.NAME) AS NAME, RTRIM(k.VORNAME) AS VORNAME, RTRIM(k.FIRMA) AS FIRMA,
   RTRIM(k.strasse) AS STRASSE, RTRIM(k.PLZ) AS PLZ, RTRIM(k.ort) AS ORT,
@@ -284,9 +298,35 @@ export function toOrders(rows: Record<string, unknown>[]): HiwOrder[] {
       orders.set(nr, order);
     }
     const { fabrikat, bezeichnung, menge } = toKarteiItem(row);
-    order.positionen.push({ fabrikat, bezeichnung, menge, bestellt: toKarteiItem({ MENGE: row.BESTELLT }).menge });
+    order.positionen.push({ pos: Number(row.POS), fabrikat, bezeichnung, menge, bestellt: toKarteiItem({ MENGE: row.BESTELLT }).menge,
+      einheit: unitOf(bezeichnung) });
   }
   return [...orders.values()];
+}
+
+/** Kabel und Leerrohr verkauft HIW nach Metern, kennzeichnet das aber nicht; bekannte Bezeichnungen reichen als Vorgabe */
+export function unitOf(bezeichnung: string): HiwUnit {
+  return /meterware|\bslip\s*\d|koaxialkabel|leerrohr|installation cable/i.test(bezeichnung) ? "m" : "Stk";
+}
+
+/**
+ * Meistverkaufte Artikel der letzten zwei Jahre als Vorschläge für den Lieferschein, nach Zahl der Rechnungen (einzelne
+ * Großabnahmen sollen nicht vorne stehen). Unter „Jokesch“ führt HIW Arbeitszeit und Pauschalen, ohne Fabrikat
+ * Werkstatttexte, unter „SONSTIGE“ Sammelposten.
+ */
+export const ARTICLES_SQL = `SET LOCK_TIMEOUT 3000;
+SELECT TOP 300 RTRIM(v.FABRIKAT) AS FABRIKAT, RTRIM(vi.BEZ) AS BEZ, COUNT(DISTINCT v.RECHNR) AS BELEGE
+FROM dbo.VERKAUF v WITH (READCOMMITTED)
+JOIN dbo.VERKAUFINFO vi WITH (READCOMMITTED) ON vi.RECHNR = v.RECHNR AND vi.NR = v.NR
+WHERE v.ART = 'R' AND v.MENGE > 0 AND v.VDATUM >= DATEADD(year, -2, GETDATE())
+  AND RTRIM(v.FABRIKAT) NOT IN ('', 'Jokesch', 'SONSTIGE') AND vi.BEZ NOT LIKE '%Pre-Config%'
+GROUP BY RTRIM(v.FABRIKAT), RTRIM(vi.BEZ)
+HAVING COUNT(DISTINCT v.RECHNR) >= 3
+ORDER BY BELEGE DESC, FABRIKAT, BEZ;`;
+
+export function toArticle(row: Record<string, unknown>): HiwArticle | null {
+  const { fabrikat, bezeichnung } = toKarteiItem(row);
+  return fabrikat && bezeichnung ? { name: `${fabrikat} ${bezeichnung}`, unit: unitOf(bezeichnung) } : null;
 }
 
 /** Höchstzahl Aufträge je Suche */
@@ -454,6 +494,12 @@ export class HiwSqlCustomers implements HiwCustomerProvider {
     const params: Record<string, number> = kundnr === undefined ? {} : { nr: kundnr };
     return toOrders(await this.query(openOrdersSql(kundnr !== undefined), params, (row) => row,
       "Die offenen Aufträge sind gerade nicht aus HIW abrufbar."));
+  }
+
+  /** Meistverkaufte Artikel (nur lesen) */
+  async articles(): Promise<HiwArticle[]> {
+    const rows = await this.query(ARTICLES_SQL, {}, toArticle, "Die Artikel sind gerade nicht aus HIW abrufbar.");
+    return rows.filter((a) => a !== null);
   }
 
   /** Kundenstufen (nur lesen) */
@@ -630,5 +676,43 @@ export class HiwTierCache {
       clearTimeout(timer);
     }
     return customers.map((c) => ({ ...c, stufe: this.map.get(c.kundnr) ?? null }));
+  }
+}
+
+/** Hält die meistverkauften Artikel einen halben Tag vor. Ohne HIW kommen die Vorschläge nur aus den Lieferscheinen. */
+export class HiwArticleCache {
+  private articles: HiwArticle[] = [];
+  private until = 0;
+  private loading: Promise<void> | null = null;
+
+  constructor(
+    private provider: HiwCustomerProvider | null,
+    private onError: (message: string) => void = () => {},
+    private ttlMs = 12 * 60 * 60 * 1000,
+    private retryMs = 10 * 60 * 1000,
+    private maxWaitMs = 1500,
+  ) {}
+
+  private refresh() {
+    this.loading ??= this.provider!.articles!()
+      .then((a) => {
+        this.articles = a;
+        this.until = Date.now() + this.ttlMs;
+      }, (e: Error) => {
+        this.until = Date.now() + this.retryMs;
+        this.onError(`Artikel aus HIW nicht lesbar: ${e.message}`);
+      })
+      .finally(() => { this.loading = null; });
+    return this.loading;
+  }
+
+  /** Wartet höchstens kurz auf HIW, sonst gilt der letzte bekannte Stand */
+  async list(): Promise<HiwArticle[]> {
+    if (this.provider?.articles && this.until <= Date.now()) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([this.refresh(), new Promise<void>((r) => { timer = setTimeout(r, this.maxWaitMs); })]);
+      clearTimeout(timer);
+    }
+    return this.articles;
   }
 }

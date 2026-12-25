@@ -6,7 +6,7 @@ struct DeliveryNotesView: View {
     private var store: DeliveryNoteStore { .shared }
 
     private enum Source: String, CaseIterable, Identifiable {
-        case today = "Heute im Kalender", hiw = "Aus HIW suchen", free = "Frei eintragen"
+        case today = "Heute im Kalender", hiw = "Aus HIW suchen", order = "Offener Auftrag", free = "Frei eintragen"
         var id: String { rawValue }
     }
 
@@ -21,6 +21,8 @@ struct DeliveryNotesView: View {
     @State private var editing: DeliveryNoteModel?
     @State private var showing: DeliveryNoteRow?
     @State private var deleting: DeliveryNote?
+    @State private var searchOrder = false
+    @State private var pickedOrder: HiwOrder?
 
     /// Entwürfe von einem anderen iPad, die hier noch nicht liegen
     private var remoteDrafts: [DeliveryNoteRow] { rows.filter { $0.isDraft && store.entries[$0.id] == nil } }
@@ -37,6 +39,7 @@ struct DeliveryNotesView: View {
                     switch source {
                     case .today: today
                     case .hiw: search
+                    case .order: order
                     case .free: free
                     }
                     drafts
@@ -57,6 +60,8 @@ struct DeliveryNotesView: View {
             .fullScreenCover(item: Binding(get: { editing.map(Editing.init) }, set: { editing = $0?.model }), onDismiss: { Task { await load() } }) {
                 DeliveryNoteEditor(model: $0.model)
             }
+            // Erst öffnen, wenn die Auswahl zu ist: Zwei Fenster gleichzeitig zeigt iPadOS nicht
+            .sheet(isPresented: $searchOrder, onDismiss: startFromOrder) { HiwOrderPicker(customer: nil) { pickedOrder = $0 } }
             .sheet(item: $showing) { FinishedNoteSheet(row: $0) }
             .confirmationDialog("Angefangenen Lieferschein löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { n in
@@ -114,6 +119,22 @@ struct DeliveryNotesView: View {
                 }
             }
         }
+    }
+
+    private var order: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Der Kunde kommt aus dem Auftrag, die offenen Positionen kannst du im Schritt Produkte übernehmen.")
+                .font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
+            Button { searchOrder = true } label: { Label("Offenen Auftrag suchen", systemImage: "doc.text.magnifyingglass") }.buttonStyle(.notePrimary)
+        }
+    }
+
+    private func startFromOrder() {
+        guard let o = pickedOrder else { return }
+        pickedOrder = nil
+        var note = DeliveryNote(customer: NoteCustomer(o.kunde))
+        note.orderNr = o.auftragsnr
+        open(note)
     }
 
     private var free: some View {
@@ -255,6 +276,8 @@ struct DeliveryNotesView: View {
         if let nr = note.customer.hiwNr, let detail = try? await api.hiwCustomer(nr) { note.customer = NoteCustomer(detail) }
         note.appointment = ClockSpan.suggestion(start: e.start, end: e.end)
         note.suggestedNames = e.attendees + [e.title]
+        // So schreibt die App einen Auftrag in den Termin (`HiwOrder.noteBlock`)
+        if let m = (e.description ?? "").firstMatch(of: #/(?:^|\n)Auftrag\s+(\d{1,9})\b/#) { note.orderNr = Int(m.1) }
         open(note)
     }
 

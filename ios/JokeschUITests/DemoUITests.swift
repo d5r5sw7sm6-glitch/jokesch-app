@@ -760,6 +760,55 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(draft.waitForNonExistence(timeout: 10), "Entwurf ist noch da")
     }
 
+    /// Start aus einem HIW-Auftrag: Positionen teilweise und ganz übernehmen, dazu Vorschläge antippen
+    func testLieferscheinAuftrag() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Lieferscheine gibt es nur auf dem iPad")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch(["-darstellung", "hell"])
+        openTab("LS")
+        app.segmentedControls.buttons["Offener Auftrag"].tap()
+        app.buttons["Offenen Auftrag suchen"].tap()
+        let order = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Auftrag 71198'")).firstMatch
+        XCTAssertTrue(order.waitForExistence(timeout: 10), "Auftrag fehlt in der Suche")
+        order.tap()
+        expect("Wer war wann da?")
+
+        app.buttons["4. Produkte"].tap()
+        expect("Auftrag 71198 vom 02.12.2026")
+        app.buttons["Auswählen"].tap()
+        let points = app.buttons["Ubiquiti WLAN-Access-Point"]
+        XCTAssertTrue(points.waitForExistence(timeout: 10), "Position fehlt")
+        expect("2 von 6 offen")
+        points.tap()
+        app.buttons["Ubiquiti WLAN-Access-Point weniger"].tap()
+        shot("lieferschein-13-auftrag")
+        app.buttons["1 Position übernehmen"].tap()
+        let amount = app.textFields["Menge Ubiquiti WLAN-Access-Point"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 10))
+        XCTAssertEqual(amount.value as? String, "1")
+        app.buttons["Alles übernehmen"].tap()
+        XCTAssertEqual(amount.value as? String, "2", "Rest nicht dazugezählt")
+        XCTAssertEqual(app.textFields["Menge Samsung Display 85 Zoll Besprechung"].value as? String, "1")
+        XCTAssertFalse(app.buttons["Alles übernehmen"].exists, "Auftrag ließe sich doppelt übernehmen")
+
+        // Vorschläge: Leiste und ganze Liste
+        app.buttons["Koaxialkabel Vollkupfer"].tap()
+        XCTAssertTrue(app.textFields["Menge Koaxialkabel Vollkupfer"].waitForExistence(timeout: 10))
+        app.buttons["Alle Vorschläge"].tap()
+        app.collectionViews.buttons["Sonos Port schwarz"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Sonos Port schwarz, 1"].waitForExistence(timeout: 10), "Liste zeigt nicht, was eingetragen ist")
+        shot("lieferschein-14-vorschlaege")
+        app.buttons["Fertig"].firstMatch.tap()
+        shot("lieferschein-15-produkte-auftrag")
+        app.buttons["3. Arbeiten"].tap()
+        app.buttons["Netzwerkdose gesetzt"].tap()
+        XCTAssertTrue(app.textViews["Arbeit"].exists || app.textFields["Arbeit"].exists, "Vorgeschlagene Arbeit fehlt")
+        app.buttons["Vorschau"].tap()
+        expect("Seite 1 von 1")
+        shot("lieferschein-16-pdf-auftrag")
+        app.buttons["Fertig"].firstMatch.tap()
+    }
+
     private func hideKeyboard() {
         let key = app.keyboards.buttons["Tastatur ausblenden"].firstMatch
         if key.waitForExistence(timeout: 3) { key.tap() }

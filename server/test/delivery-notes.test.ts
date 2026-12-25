@@ -63,6 +63,7 @@ describe.skipIf(!url)("Lieferscheine", () => {
       db, storage: new Storage(root), config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: undefined },
       mailer: { send: async (m) => { if (m.to === refuse) throw new Error("Postfach unbekannt"); mails.push(m); } },
       terms: async () => terms,
+      hiw: { search: async () => [], articles: async () => [{ name: "Sonos Port", unit: "Stk" }, { name: "HDMI-Kabel", unit: "Stk" }] },
     });
     await ensureAdmin(db, "chef", "chef-passwort");
     const login = async (username: string) =>
@@ -90,6 +91,52 @@ describe.skipIf(!url)("Lieferscheine", () => {
     expect((await upload(user, id, query)).statusCode).toBe(200);
     return id;
   };
+
+  /** Abgeschlossener Lieferschein mit diesem Inhalt */
+  const finishedWith = async (user: string, data: object) => {
+    const id = randomUUID();
+    await call(user, "PUT", `/delivery-notes/${id}`, { customerName: "Familie Beispiel", data });
+    const { number } = (await call(user, "POST", `/delivery-notes/${id}/number`)).json();
+    expect((await upload(user, id)).statusCode).toBe(200);
+    return { id, number };
+  };
+
+  it("schlägt Häufiges und Neues vor, Einmaliges nur dem Ersteller", async () => {
+    const first = await finishedWith("max", {
+      products: [{ name: "HDMI-Kabel", unit: "Stk" }, { name: "Koaxkabel", unit: "m" }, { name: "hdmi-kabel" }, { name: " " }],
+      works: [{ text: "TV montiert" }, { text: "Bei Familie Beispiel im Keller" }],
+    });
+    await db.query("UPDATE delivery_notes SET finished_at = now() - interval '100 days' WHERE id = $1", [first.id]);
+    await finishedWith("tom", { products: [{ name: "HDMI-Kabel" }, { name: "Dose" }], works: [{ text: "tv  montiert" }] });
+    await finishedWith("tom", { products: "kaputt" });
+    const draftId = randomUUID();
+    await call("tom", "PUT", `/delivery-notes/${draftId}`, { customerName: "A", data: { products: [{ name: "Nur Entwurf" }] } });
+
+    expect((await call("tom", "GET", "/delivery-notes/suggestions")).json()).toEqual({
+      products: [{ name: "HDMI-Kabel", unit: "Stk" }, { name: "Dose", unit: "Stk" }, { name: "Sonos Port", unit: "Stk" }],
+      works: ["tv montiert"],
+    });
+    const max = (await call("max", "GET", "/delivery-notes/suggestions")).json();
+    expect(max.products.map((p: { name: string }) => p.name)).toEqual(["HDMI-Kabel", "Koaxkabel", "Sonos Port"]);
+    expect(max.products[1].unit).toBe("m");
+    expect(max.works).toEqual(["tv montiert", "Bei Familie Beispiel im Keller"]);
+  });
+
+  it("zeigt, was von einem Auftrag schon auf Lieferscheinen steht", async () => {
+    const order = (auftragsnr: number, pos: number) => ({ auftragsnr, pos });
+    const done = await finishedWith("max", { products: [
+      { name: "Port", amount: 2, order: order(70001, 1) }, { name: "Port", amount: 1.5, order: order(70001, 1) },
+      { name: "Dose", amount: 1, order: order(70002, 4) }, { name: "Ohne Auftrag", amount: 9 },
+    ] });
+    const id = randomUUID();
+    await call("max", "PUT", `/delivery-notes/${id}`, { customerName: "A", data: { products: [{ name: "Port", amount: 1, order: order(70001, 1) }] } });
+
+    const inNote = { auftragsnr: 70001, pos: 1, menge: 3.5, noteId: done.id, number: done.number };
+    expect((await call("tom", "GET", "/delivery-notes/orders?nr=70001")).json()).toEqual([inNote]);
+    expect((await call("max", "GET", "/delivery-notes/orders?nr=70001,1")).json()).toEqual([inNote, { ...inNote, menge: 1, noteId: id, number: null }]);
+    expect((await call("max", "GET", "/delivery-notes/orders?nr=70002,70001")).json()).toHaveLength(3);
+    expect((await call("max", "GET", "/delivery-notes/orders?nr=abc")).statusCode).toBe(400);
+  });
 
   it("sichert Entwürfe nur für den Ersteller", async () => {
     const id = await draft("max");

@@ -837,10 +837,21 @@ struct HiwKarteiItem: Hashable, Codable {
 /// Offener Auftrag aus HIW mit seinen noch offenen Positionen (nur lesen)
 struct HiwOrder: Identifiable, Hashable, Codable {
     struct Item: Hashable, Codable {
+        /// Position im Auftrag, fest in HIW
+        var pos: Int
         var fabrikat: String?
         var bezeichnung: String
         var menge: Double?
         var bestellt: Double?
+        /// „Stk“ oder „m“
+        var einheit: String?
+
+        var name: String {
+            let s = [fabrikat, bezeichnung].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            return s.isEmpty ? "Ohne Bezeichnung" : s
+        }
+        /// Arbeitszeit, Anfahrt und Pauschalen führt HIW unter dem eigenen Namen oder ohne Fabrikat
+        var isService: Bool { fabrikat == nil || fabrikat?.lowercased() == "jokesch" }
     }
 
     let auftragsnr: Int

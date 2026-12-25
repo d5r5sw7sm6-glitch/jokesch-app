@@ -120,7 +120,10 @@ struct DeliveryNotePDF {
         let c = note.customer
         let address = NSMutableAttributedString(attributedString: Self.text(customerName, 10.5, "SemiBold"))
         for part in [c.contact, c.street, c.city] where !part.isEmpty { address.append(Self.text("\n" + part)) }
-        let meta = Self.text("Datum \(date)" + (c.hiwNr.map { "\nKundennummer \($0)" } ?? ""), 10.5, "Regular", Self.black, .right)
+        var details = ["Datum \(date)"]
+        if let nr = c.hiwNr { details.append("Kundennummer \(nr)") }
+        if !note.orderNumbers.isEmpty { details.append("Auftrag " + note.orderNumbers.map(String.init).joined(separator: ", ")) }
+        let meta = Self.text(details.joined(separator: "\n"), 10.5, "Regular", Self.black, .right)
         let h = max(Self.height(address, 320), Self.height(meta, 170))
         l.add(h + 18) { y in { _ in
             Self.draw(address, CGRect(x: Self.left, y: y, width: 320, height: h))

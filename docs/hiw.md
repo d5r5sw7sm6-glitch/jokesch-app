@@ -94,6 +94,11 @@ SQL Server stellt sich ohne festes Zertifikat bei jedem Start ein neues aus. Des
 - Das Lesekonto braucht dafür zusätzlich: `verkaufberechnet` (`rechnr`, `nr`, `btyp`, `bmenge`, `bmengeist0`) und
   `RECHBUCH` (`rechnr2`). Fehlen die Rechte, meldet die App „gerade nicht abrufbar“, alles andere funktioniert weiter.
 
+- Der Lieferschein auf dem iPad übernimmt Positionen aus offenen Aufträgen (docs/lieferscheine.md). `pos` ist die Position
+  in HIW (`VERKAUF.NR`), `einheit` ist „m“ bei bekannter Meterware, HIW selbst kennzeichnet sie nicht.
+- Vorschläge für den Lieferschein: die meistverkauften Artikel der letzten zwei Jahre aus `VERKAUF` und `VERKAUFINFO`, ohne
+  das Fabrikat „Jokesch“ (Arbeitszeit, Pauschalen), „SONSTIGE“ und leeres Fabrikat. Der Server liest sie zweimal am Tag.
+
 ## Kundenstufen Gold, Silber, Bronze
 
 - Grenzen nach Brutto-Umsatz der letzten 10 Jahre (rollierend): Gold ab 100.000 €, Silber ab 30.000 €, Bronze ab
