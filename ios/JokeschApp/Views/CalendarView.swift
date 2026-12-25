@@ -949,7 +949,7 @@ struct EventFormView: View {
                     .listRowBackground(Color.jkSurface)
                 }
                 Section("Notiz") {
-                    TextField("Optional", text: $notes, axis: .vertical).lineLimit(2...6)
+                    TextField("Optional", text: $notes, axis: .vertical).lineLimit(2...12)
                 }
                 .listRowBackground(Color.jkSurface)
                 if event?.hiwNr != nil {

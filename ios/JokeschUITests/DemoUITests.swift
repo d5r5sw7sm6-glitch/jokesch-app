@@ -42,6 +42,18 @@ final class DemoUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed, "„\(text)“ ist noch zu sehen \(note)", line: line)
     }
 
+    /// Wie `expectGone`, zählt aber nur, was wirklich zu sehen ist: Die Seite hinter einem Fenster
+    /// (Sheet) meldet ihre Texte je nach iOS-Version weiter
+    private func expectHidden(_ text: String, _ note: String = "", line: UInt = #line) {
+        let all = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text))
+        let end = Date().addingTimeInterval(10)
+        var visible = true
+        repeat {
+            visible = all.allElementsBoundByIndex.contains { $0.exists && $0.isHittable }
+        } while visible && Date() < end
+        XCTAssertFalse(visible, "„\(text)“ ist noch zu sehen \(note)", line: line)
+    }
+
     private func shot(_ name: String) {
         Thread.sleep(forTimeInterval: 0.8)
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -118,16 +130,28 @@ final class DemoUITests: XCTestCase {
         field.tap()
         field.typeText("beamer")
         expect("Auftrag 71240", "Suche nach dem Gerät")
-        expectGone("Auftrag 71198")
+        expectHidden("Auftrag 71198")
         shot("auftraege-02-suche")
         element("Auftrag 71240").tap()
 
         // Kunde, Adresse und Positionen des Auftrags ersetzen den vorherigen Kunden
         XCTAssertTrue(app.buttons["Auftrag ändern"].waitForExistence(timeout: 10), "Auftrag nicht übernommen")
         expect("Familie Beispiel")
-        XCTAssertFalse(element("Musterbau GmbH").exists, "alter Kunde steht noch da")
+        expectHidden("Musterbau GmbH", "alter Kunde")
         XCTAssertEqual(app.textFields["Ort"].value as? String, "Musterallee 12, 40212 Düsseldorf")
         shot("auftraege-03-termin")
+
+        // Notiz: Kunde und offene Positionen des Auftrags, nichts vom vorherigen Kunden
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'HIW-Kunde'")).firstMatch
+        for _ in 0..<4 where !(note.exists && note.isHittable) { app.swipeUp() }
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "Notiz fehlt")
+        let text = note.value as? String ?? ""
+        for part in ["HIW-Kunde 10234", "71240", "Laser-Beamer 4K", "Deckenleinwand 240 cm", "Montage Heimkino"] {
+            XCTAssertTrue(text.contains(part), "„\(part)“ fehlt in der Notiz: \(text)")
+        }
+        XCTAssertFalse(text.contains("11502") || text.contains("71198"), "Notiz nennt noch den vorherigen Kunden: \(text)")
+        shot("auftraege-04-notiz")
+        for _ in 0..<4 where !app.buttons["Auftrag ändern"].isHittable { app.swipeDown() }
 
         app.buttons["Auftrag ändern"].tap()
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -151,6 +175,9 @@ final class DemoUITests: XCTestCase {
         element("Musterbau GmbH").tap()
         expect("Goldkunde")
         shot("kunden-09-grosse-schrift-seite")
+        app.swipeUp()
+        app.swipeUp()
+        shot("auftraege-05-grosse-schrift")
         app.navigationBars.buttons.firstMatch.tap()
         app.terminate()
         launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
@@ -251,7 +278,7 @@ final class DemoUITests: XCTestCase {
         expect("Beamer kalibrieren", "Suche nach dem Kunden")
         expect("Vergangene Termine")
         expect("Aufmaß Heimkino")
-        XCTAssertFalse(element("Weihnachtsfeier").exists)
+        expectHidden("Weihnachtsfeier")
         shot("suche-01-kunde")
         app.buttons["Suche löschen"].tap()
         field.typeText("verstarker")
