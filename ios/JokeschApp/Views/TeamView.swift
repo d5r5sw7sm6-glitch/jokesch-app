@@ -17,7 +17,7 @@ struct TeamView: View {
         typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
     }
 
-    /// Admins und Werkstattleiter ändert nur ein Admin
+    /// Admins, Werkstattleiter und Buchhaltung ändert nur ein Admin
     private func locked(_ u: AppUser) -> Bool { auth.user?.role != .admin && u.role.isAdminOnly }
 
     var body: some View {
@@ -138,7 +138,7 @@ struct TeamView: View {
     }
 }
 
-/// Neues Konto anlegen. Die Rollen Admin und Werkstattleiter vergibt nur ein Admin.
+/// Neues Konto anlegen. Die Rollen Admin, Werkstattleiter und Buchhaltung vergibt nur ein Admin.
 struct NewUserSheet: View {
     @Environment(APIClient.self) private var api
     @Environment(AuthStore.self) private var auth

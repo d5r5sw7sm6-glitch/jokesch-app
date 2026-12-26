@@ -446,7 +446,7 @@ struct RightsView: View {
                     } header: {
                         Text("Funktionen")
                     } footer: {
-                        Text("Sind alle Funktionen an, darf \(user.displayName) dasselbe wie ein Admin. Nur Konten von Admins und Werkstattleitern ändert weiterhin allein ein Admin.").font(JKFont.light(13))
+                        Text("Sind alle Funktionen an, darf \(user.displayName) dasselbe wie ein Admin. Nur Konten von Admins, Werkstattleitern und Buchhaltung ändert weiterhin allein ein Admin.").font(JKFont.light(13))
                     }
                     .listRowBackground(Color.jkSurface)
                 }

@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { ZodError } from "zod";
 import { AddressGuard } from "./address-guard.js";
-import { authRoutes, createAuth, createLogin } from "./auth.js";
+import { authRoutes, createAuth, createLogin, hideNewRoles } from "./auth.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
@@ -101,6 +101,7 @@ export function buildApp(opts: {
   approvalPages(app, opts.db, login, news, opts.config.PUBLIC_URL);
 
   app.register(async (api) => {
+    api.addHook("preSerialization", hideNewRoles);
     authRoutes(api, login);
     api.register(async (secured) => {
       // vor dem Lesen des Inhalts, damit Unangemeldete dem Server keine großen Datenmengen schicken können

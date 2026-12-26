@@ -6,7 +6,7 @@ import { blockedText, type AddressGuard } from "./address-guard.js";
 import type { LoginThrottle } from "./throttle.js";
 import type { CodeSource, TwoFactor } from "./two-factor.js";
 
-export const roles = ["admin", "werkstattleiter", "projektleiter", "mitarbeiter"] as const;
+export const roles = ["admin", "werkstattleiter", "buchhaltung", "projektleiter", "mitarbeiter"] as const;
 export type Role = (typeof roles)[number];
 
 export interface AppUser {
@@ -210,6 +210,15 @@ export function requireRight(allowed: (u: AppUser) => boolean) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     if (!allowed(req.user)) return reply.code(403).send({ error: "Keine Berechtigung" });
   };
+}
+
+/** App-Versionen bis 0.1.6 kennen die Rolle „Buchhaltung“ nicht und könnten Antworten damit nicht lesen; neuere schicken `X-Rollen`. */
+export async function hideNewRoles(req: FastifyRequest, _reply: FastifyReply, payload: unknown): Promise<unknown> {
+  if (String(req.headers["x-rollen"] ?? "").split(",").includes("buchhaltung")) return payload;
+  const plain = <T>(u: T): T => ((u as { role?: unknown } | null)?.role === "buchhaltung" ? { ...u, role: "mitarbeiter" } : u);
+  if (Array.isArray(payload)) return payload.map(plain);
+  const login = payload as { user?: unknown } | null;
+  return login?.user ? { ...login, user: plain(login.user) } : plain(payload);
 }
 
 export const passwordSchema = z.string().min(MIN_PASSWORD_LENGTH, `Mindestens ${MIN_PASSWORD_LENGTH} Zeichen`).max(200);

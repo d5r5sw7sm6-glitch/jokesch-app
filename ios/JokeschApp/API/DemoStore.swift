@@ -385,7 +385,7 @@ final class DemoStore {
         let user = AppUser(id: UUID().uuidString, username: u.username, displayName: u.displayName, email: u.email,
                            role: u.role, active: true)
         users.append(user)
-        return u.role == .werkstattleiter ? setAllRights(users.count - 1, true) : user
+        return applyRole(users.count - 1, from: .mitarbeiter)
     }
 
     /// Demo: ein Kollege antwortet, damit man die Markierung für neue Nachrichten sieht.
@@ -463,7 +463,7 @@ final class DemoStore {
         if let r = u.role, r != users[i].role {
             let old = users[i].role
             users[i].role = r
-            if r == .werkstattleiter || old == .werkstattleiter { _ = setAllRights(i, r == .werkstattleiter) }
+            _ = applyRole(i, from: old)
         }
         if let a = u.active { users[i].active = a }
         if let e = u.email { users[i].email = e.isEmpty ? nil : e }
@@ -480,17 +480,21 @@ final class DemoStore {
         return users[i]
     }
 
-    /// Wie auf dem Server: Mit der Rolle Werkstattleiter gehen alle Funktionen an, ohne sie wieder aus.
-    private func setAllRights(_ i: Int, _ on: Bool) -> AppUser {
-        for right: WritableKeyPath<AppUser, Bool?> in [
-            \.canSeeAllProjects, \.canManageProjects, \.canEditCalendar, \.canManageUsers,
-            \.canViewOvertime, \.canApproveOvertime, \.canBookTimeOff,
-        ] { users[i][keyPath: right] = on }
-        if !on {
-            users[i].notifyOvertime = false
-            users[i].canApproveLeave = false
-            users[i].canManageLeave = false
+    /// Wie auf dem Server: Mit Werkstattleiter und Buchhaltung gehen die Rechte der Rolle an, beim Verlassen alle aus.
+    private func applyRole(_ i: Int, from old: Role) -> AppUser {
+        if old == .werkstattleiter || old == .buchhaltung {
+            for right: WritableKeyPath<AppUser, Bool?> in [
+                \.canSeeAllProjects, \.canManageProjects, \.canEditCalendar, \.canManageUsers, \.canViewOvertime,
+                \.canApproveOvertime, \.canBookTimeOff, \.canApproveLeave, \.canManageLeave, \.notifyOvertime,
+            ] { users[i][keyPath: right] = false }
         }
+        let rights: [WritableKeyPath<AppUser, Bool?>] = switch users[i].role {
+        case .werkstattleiter: [\.canSeeAllProjects, \.canManageProjects, \.canEditCalendar, \.canManageUsers,
+                                \.canViewOvertime, \.canApproveOvertime, \.canBookTimeOff]
+        case .buchhaltung: [\.canViewOvertime, \.canBookTimeOff, \.canManageLeave]
+        default: []
+        }
+        for right in rights { users[i][keyPath: right] = true }
         return users[i]
     }
 

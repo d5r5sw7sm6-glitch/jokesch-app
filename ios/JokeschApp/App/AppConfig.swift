@@ -16,6 +16,8 @@ enum AppConfig {
         let config = URLSessionConfiguration.default
         config.urlCache = nil
         config.httpCookieStorage = nil
+        // Ohne diese Angabe meldet der Server die Rolle „Buchhaltung“ als Mitarbeiter, weil Versionen bis 0.1.6 sie nicht kennen
+        config.httpAdditionalHeaders = ["X-Rollen": "buchhaltung"]
         return URLSession(configuration: config)
     }()
 

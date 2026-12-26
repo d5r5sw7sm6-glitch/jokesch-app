@@ -54,6 +54,17 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(visible, "„\(text)“ ist noch zu sehen \(note)", line: line)
     }
 
+    /// Wie `expect`, scrollt aber bei Bedarf hin und wieder zurück: Samstags liegen die Termine der Demo tiefer in der Liste
+    private func expectInList(_ text: String, _ note: String = "", line: UInt = #line) {
+        var swipes = 0
+        while swipes < 3, !element(text).waitForExistence(timeout: 3) {
+            app.swipeUp()
+            swipes += 1
+        }
+        expect(text, note, line: line)
+        for _ in 0..<swipes { app.swipeDown() }
+    }
+
     private func shot(_ name: String) {
         Thread.sleep(forTimeInterval: 0.8)
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -201,7 +212,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(mine.waitForExistence(timeout: 10), "Schalter „Nur meine“ fehlt")
         if mine.isSelected { mine.tap() }
         expect("Beratung Showroom")
-        expect("Szenen programmieren", "ohne Filter")
+        expectInList("Szenen programmieren", "ohne Filter")
         shot("kalender-01-liste-alle")
 
         mine.tap()
@@ -248,6 +259,34 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    /// Die Rolle Buchhaltung bringt ihre drei Rechte gleich mit
+    func testRolleBuchhaltung() {
+        launch()
+        openTab("Mehr")
+        element("Mitarbeiter und Rollen").tap()
+        let menu = app.buttons["Weitere Aktionen für Lena Wagner"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        // Rollenwahl in der Zeile von Lena: die erste unterhalb ihres Menüknopfs
+        let pickers = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Mitarbeiter' AND NOT label CONTAINS 'Rollen'"))
+        let role = pickers.allElementsBoundByIndex.first { $0.frame.minY > menu.frame.midY }
+        XCTAssertNotNil(role, "Rollenwahl fehlt")
+        role?.tap()
+        let choice = app.buttons["Buchhaltung"].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 10), "Rolle Buchhaltung fehlt")
+        shot("rolle-01-auswahl")
+        choice.tap()
+        expect("Buchhaltung", "nach der Auswahl")
+        menu.tap()
+        app.buttons["Rechte für Überstunden und Urlaub"].tap()
+        for (name, on) in [("Übersicht sehen", "1"), ("Anträge freigeben", "0"), ("Freizeit buchen", "1"),
+                           ("Urlaub genehmigen", "0"), ("Urlaubskonten pflegen", "1")] {
+            let toggle = app.switches[name].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10), "\(name) fehlt")
+            XCTAssertEqual(toggle.value as? String, on, name)
+        }
+        shot("rolle-02-rechte")
+    }
+
     func testNurMeineOhneFarbe() {
         launch()
         openTab("Mehr")
@@ -262,7 +301,7 @@ final class DemoUITests: XCTestCase {
         openTab("Kalender")
         app.segmentedControls.buttons["Liste"].tap()
         XCTAssertTrue(mine.waitForExistence(timeout: 10))
-        expect("Szenen programmieren", "ohne eigene Farbe bleibt alles sichtbar")
+        expectInList("Szenen programmieren", "ohne eigene Farbe bleibt alles sichtbar")
         mine.tap()
         XCTAssertTrue(app.alerts["Noch keine Farbe hinterlegt"].waitForExistence(timeout: 10), "Hinweis fehlt")
         shot("kalender-07-ohne-farbe")

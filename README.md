@@ -17,7 +17,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 ## Stand
 
 - Eigene Anmeldung mit Benutzername und Passwort (scrypt), Abmeldung erst nach 90 Tagen ohne Nutzung, Bremse gegen Passwort-Raten
-- Admins legen Konten an, vergeben Rollen (Admin, Werkstattleiter, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
+- Admins legen Konten an, vergeben Rollen (Admin, Werkstattleiter, Buchhaltung, Projektleiter, Mitarbeiter), setzen Passwörter zurück und sperren Konten
 - Kunden und Projekte; jedes Projekt bekommt automatisch einen Ordner `Kunde/Projekt` mit Unterordnern (`Fotos`, `Dokumente`, `Pläne`, `Kunde`) auf der Unraid-Freigabe
 - Dateien hochladen, ansehen, herunterladen, löschen (Projektleiter/Admin)
 - Projekte archivieren und wiederherstellen (wer sie angelegt hat, und Admins): Der Ordner wandert nach `Archiv/Kunde/Projekt`, in der App findet sie nur noch die Projektsuche, zum Ansehen
@@ -53,7 +53,13 @@ alle an, ohne sie wieder aus. In der API-Tabelle gilt ein Werkstattleiter übera
 | Mitarbeiter verwalten: Konten, Passwörter, Rechte für Überstunden | `canManageUsers` |
 | Überstunden | siehe [docs/ueberstunden.md](docs/ueberstunden.md) |
 
-Konten von Admins und Werkstattleitern ändert nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten.
+Konten von Admins, Werkstattleitern und Buchhaltung ändert nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten.
+
+### Buchhaltung
+
+Wie ein Mitarbeiter, dazu gehen mit der Rolle `canViewOvertime`, `canBookTimeOff` und `canManageLeave` an (einzeln abschaltbar)
+und ohne sie wieder aus. Nur ein Admin vergibt die Rolle. App-Versionen bis 0.1.6 kennen sie nicht: Ohne den Header
+`X-Rollen: buchhaltung` meldet der Server solche Konten als `mitarbeiter`.
 
 ### API (Pfade unter `/api`, Header `Authorization: Bearer <Token aus /auth/login>`)
 
