@@ -36,6 +36,13 @@ const schema = z.object({
   SMTP_FROM: z.string().trim().optional(),
   /** Datei mit dem Passwort des Postfachs (im Container, z. B. /secrets/smtp_password) */
   SMTP_PASSWORD_FILE: z.string().trim().optional(),
+  /** Pläne von der Architektenseite der Website, siehe docs/website.md. Empfänger; leer = Funktion aus */
+  WEBSITE_MAIL_TO: z.string().trim().optional(),
+  /** Adressen der Website, die Pläne schicken dürfen */
+  WEBSITE_ORIGINS: z
+    .string()
+    .default("https://jokesch.de,https://www.jokesch.de")
+    .transform((s) => s.split(",").map((x) => x.trim().replace(/\/+$/, "")).filter(Boolean)),
   /** Mitteilungen ans iPhone (Apple Push): .p8-Schlüssel aus dem Entwicklerkonto, siehe docs/mitteilungen.md */
   APNS_KEY_FILE: z.string().trim().optional(),
   APNS_KEY_ID: z.string().trim().optional(),
