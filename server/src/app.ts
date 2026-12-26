@@ -30,6 +30,7 @@ import { promapRoutes } from "./routes/promap.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { securityRoutes } from "./routes/security.js";
 import { userRoutes } from "./routes/users.js";
+import { websiteRoutes } from "./routes/website.js";
 import { DATA_FOLDER, StorageError, type Storage } from "./storage.js";
 import { LoginThrottle, TRUSTED_PROXIES } from "./throttle.js";
 import { TwoFactor } from "./two-factor.js";
@@ -37,7 +38,7 @@ import { TwoFactor } from "./two-factor.js";
 export function buildApp(opts: {
   db: Db;
   storage: Storage;
-  config: Pick<Config, "PROJECT_FOLDERS" | "MAX_UPLOAD_MB" | "PUBLIC_URL">;
+  config: Pick<Config, "PROJECT_FOLDERS" | "MAX_UPLOAD_MB" | "PUBLIC_URL"> & Partial<Pick<Config, "WEBSITE_MAIL_TO" | "WEBSITE_ORIGINS">>;
   /** Google-Kalender; null = nicht eingerichtet (Kalender-Routen antworten mit 503) */
   calendar?: CalendarProvider | null;
   /** HIW-Kundensuche; null = nicht eingerichtet (antwortet mit 503) */
@@ -103,6 +104,12 @@ export function buildApp(opts: {
   app.register(async (api) => {
     api.addHook("preSerialization", hideNewRoles);
     authRoutes(api, login);
+    websiteRoutes(api, {
+      storage: opts.storage,
+      mailer: opts.mailer ?? null,
+      mailTo: opts.config.WEBSITE_MAIL_TO,
+      origins: opts.config.WEBSITE_ORIGINS ?? [],
+    });
     api.register(async (secured) => {
       // vor dem Lesen des Inhalts, damit Unangemeldete dem Server keine großen Datenmengen schicken können
       secured.addHook("onRequest", createAuth(opts.db));
