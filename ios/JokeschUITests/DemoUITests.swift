@@ -248,6 +248,34 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    /// Die Rolle Buchhaltung bringt ihre drei Rechte gleich mit
+    func testRolleBuchhaltung() {
+        launch()
+        openTab("Mehr")
+        element("Mitarbeiter und Rollen").tap()
+        let menu = app.buttons["Weitere Aktionen für Lena Wagner"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        // Rollenwahl in der Zeile von Lena: die erste unterhalb ihres Menüknopfs
+        let pickers = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Mitarbeiter' AND NOT label CONTAINS 'Rollen'"))
+        let role = pickers.allElementsBoundByIndex.first { $0.frame.minY > menu.frame.midY }
+        XCTAssertNotNil(role, "Rollenwahl fehlt")
+        role?.tap()
+        let choice = app.buttons["Buchhaltung"].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 10), "Rolle Buchhaltung fehlt")
+        shot("rolle-01-auswahl")
+        choice.tap()
+        expect("Buchhaltung", "nach der Auswahl")
+        menu.tap()
+        app.buttons["Rechte für Überstunden und Urlaub"].tap()
+        for (name, on) in [("Übersicht sehen", "1"), ("Anträge freigeben", "0"), ("Freizeit buchen", "1"),
+                           ("Urlaub genehmigen", "0"), ("Urlaubskonten pflegen", "1")] {
+            let toggle = app.switches[name].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 10), "\(name) fehlt")
+            XCTAssertEqual(toggle.value as? String, on, name)
+        }
+        shot("rolle-02-rechte")
+    }
+
     func testNurMeineOhneFarbe() {
         launch()
         openTab("Mehr")

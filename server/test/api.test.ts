@@ -235,6 +235,53 @@ describe.skipIf(!url)("API", () => {
     });
   });
 
+  describe("Buchhaltung", () => {
+    const rights = (on: boolean) => ({ canViewOvertime: on, canBookTimeOff: on, canManageLeave: on });
+    const none = { canSeeAllProjects: false, canManageProjects: false, canEditCalendar: false, canManageUsers: false, canApproveOvertime: false, canApproveLeave: false };
+    const as = (user: string, method: string, path: string, payload?: object) =>
+      app.inject({
+        method: method as "GET", url: `/api${path}`, payload,
+        headers: { authorization: `Bearer ${tokens[user]}`, "x-rollen": "buchhaltung" },
+      });
+
+    it("startet mit ihren drei Rechten, als neues Konto und beim Rollenwechsel", async () => {
+      const created = await as("chef", "POST", "/users", { username: "bea", displayName: "Bea", role: "buchhaltung", password: "bea-passwort" });
+      expect(created.statusCode).toBe(201);
+      expect(created.json()).toMatchObject({ role: "buchhaltung", ...rights(true), ...none });
+
+      const max = await userId("max");
+      const patch = async (body: object) => (await as("chef", "PATCH", `/users/${max}`, body)).json();
+      expect(await patch({ role: "buchhaltung" })).toMatchObject({ role: "buchhaltung", ...rights(true), ...none });
+      // einzeln abschaltbar, und eine unverändert mitgeschickte Rolle schaltet nichts wieder ein
+      expect(await patch({ canBookTimeOff: false })).toMatchObject({ canBookTimeOff: false });
+      expect(await patch({ role: "buchhaltung" })).toMatchObject({ ...rights(true), canBookTimeOff: false });
+      expect(await patch({ role: "werkstattleiter" })).toMatchObject({ canManageUsers: true, canApproveOvertime: true, canManageLeave: false });
+      expect(await patch({ role: "buchhaltung", notifyOvertime: true })).toMatchObject({ ...rights(true), ...none });
+      expect(await patch({ role: "mitarbeiter" })).toMatchObject({ role: "mitarbeiter", ...rights(false), ...none });
+    });
+
+    it("vergibt und ändert nur ein Admin", async () => {
+      const [eva, max] = [await userId("eva"), await userId("max")];
+      await call("chef", "PATCH", `/users/${eva}`, { role: "werkstattleiter" });
+      expect((await call("eva", "PATCH", `/users/${max}`, { role: "buchhaltung" })).statusCode).toBe(403);
+      expect((await call("eva", "POST", "/users", { username: "yy", displayName: "Y", role: "buchhaltung", password: "12345678" })).statusCode).toBe(403);
+      await call("chef", "PATCH", `/users/${max}`, { role: "buchhaltung" });
+      expect((await call("eva", "PATCH", `/users/${max}`, { role: "mitarbeiter" })).statusCode).toBe(403);
+      expect((await call("max", "PATCH", `/users/${eva}`, { displayName: "Z" })).statusCode).toBe(403);
+    });
+
+    it("erscheint in älteren App-Versionen als Mitarbeiter, damit sie die Antworten lesen können", async () => {
+      const max = await userId("max");
+      expect((await call("chef", "PATCH", `/users/${max}`, { role: "buchhaltung" })).json().role).toBe("mitarbeiter");
+      const role = (r: { json: () => { id: string; role: string }[] }) => r.json().find((u) => u.id === max)?.role;
+      expect(role(await call("chef", "GET", "/users"))).toBe("mitarbeiter");
+      expect(role(await as("chef", "GET", "/users"))).toBe("buchhaltung");
+      expect((await call("max", "GET", "/me")).json()).toMatchObject({ role: "mitarbeiter", ...rights(true) });
+      expect((await as("max", "GET", "/me")).json().role).toBe("buchhaltung");
+      expect((await login("max", "max-passwort")).json().user.role).toBe("mitarbeiter");
+    });
+  });
+
   it("setzt Passwörter: selbst und durch den Admin", async () => {
     expect((await call("max", "POST", "/me/password", { current: "falsch", new: "neues-passwort" })).statusCode).toBe(400);
     expect((await call("max", "POST", "/me/password", { current: "max-passwort", new: "neues-passwort" })).statusCode).toBe(200);

@@ -2,18 +2,25 @@ import Foundation
 import SwiftUI
 
 enum Role: String, Codable, CaseIterable, Identifiable {
-    case admin, werkstattleiter, projektleiter, mitarbeiter
+    case admin, werkstattleiter, buchhaltung, projektleiter, mitarbeiter
+
+    /// Eine Rolle, die diese Version noch nicht kennt, gilt als Mitarbeiter; sonst ließe sich die ganze Liste nicht lesen
+    init(from decoder: Decoder) throws {
+        self = Role(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .mitarbeiter
+    }
+
     var id: String { rawValue }
     var title: String {
         switch self {
         case .admin: "Admin"
         case .werkstattleiter: "Werkstattleiter"
+        case .buchhaltung: "Buchhaltung"
         case .projektleiter: "Projektleiter"
         case .mitarbeiter: "Mitarbeiter"
         }
     }
     /// Konten mit dieser Rolle ändert und vergibt nur ein Admin
-    var isAdminOnly: Bool { self == .admin || self == .werkstattleiter }
+    var isAdminOnly: Bool { self == .admin || self == .werkstattleiter || self == .buchhaltung }
 }
 
 struct AppUser: Codable, Identifiable, Hashable {

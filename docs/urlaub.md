@@ -40,7 +40,7 @@ lässt sich nur unter *Urlaub* ändern. Geleistete Überstunden laufen weiter wi
 | --- | --- | --- |
 | Admin (Chef) | alles, auch eigene Anträge genehmigen, Betriebsferien und Sperrzeiten | |
 | Stellvertreter | Urlaub genehmigen, solange es eingeschaltet ist (*Regeln* oder Rechte der Person) | `canApproveLeave` |
-| Buchhaltung | Konten pflegen und Tage nachtragen | `canManageLeave` |
+| Buchhaltung (mit der Rolle eingeschaltet) | Konten pflegen und Tage nachtragen | `canManageLeave` |
 | Werkstattleiter, Buchhaltung | Überstundenabbau genehmigen, einer reicht | `canApproveOvertime` oder `canBookTimeOff` |
 
 Außer dem Admin entscheidet niemand über eigene Anträge. Kollegen sehen im Kalender nur, wer fehlt, nicht warum.

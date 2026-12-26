@@ -7,12 +7,19 @@ import type { TwoFactor } from "../two-factor.js";
 import { hashPassword, verifyPassword } from "../password.js";
 
 /** Konten mit diesen Rollen ändert und vergibt nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten. */
-const adminOnly = (role?: Role) => role === "admin" || role === "werkstattleiter";
+const adminOnly = (role?: Role) => role === "admin" || role === "werkstattleiter" || role === "buchhaltung";
 
 /** Rechte, die jemand mit Benutzerverwaltung weitergeben darf, wenn er sie selbst hat */
 const ownRights = ["canSeeAllProjects", "canManageProjects", "canEditCalendar", "canManageUsers"] as const;
 /** Rechte an Stunden- und Urlaubskonten vergibt und entzieht nur ein Admin, sonst ließen sich eigene Überstunden über ein Zweitkonto freigeben */
 const overtimeRights = ["canViewOvertime", "canApproveOvertime", "canBookTimeOff", "canApproveLeave", "canManageLeave"] as const;
+
+type Right = (typeof ownRights)[number] | (typeof overtimeRights)[number];
+/** Diese Rechte gehen mit der Rolle an. Urlaub gehört nicht zum Werkstattleiter: Der Chef schaltet die Vertretung ausdrücklich ein. */
+const roleRights: Partial<Record<Role, readonly Right[]>> = {
+  werkstattleiter: [...ownRights, "canViewOvertime", "canApproveOvertime", "canBookTimeOff"],
+  buchhaltung: ["canViewOvertime", "canBookTimeOff", "canManageLeave"],
+};
 
 export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategoryCache, twoFactor: TwoFactor) {
   app.get("/me", async (req) => req.user);
@@ -52,12 +59,12 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
   async function mayChange(actor: AppUser, id: string, newRole?: Role): Promise<AppUser | { status: number; error: string }> {
     const user = (await db.query<AppUser>(`SELECT ${userColumns} FROM users WHERE id = $1`, [id])).rows[0];
     if (!user) return { status: 404, error: "Mitarbeiter nicht gefunden" };
-    if (actor.role !== "admin" && adminOnly(user.role)) return { status: 403, error: "Admins und Werkstattleiter kann nur ein Admin ändern" };
+    if (actor.role !== "admin" && adminOnly(user.role)) return { status: 403, error: "Admins, Werkstattleiter und Buchhaltung kann nur ein Admin ändern" };
     if (actor.role !== "admin" && adminOnly(newRole)) return { status: 403, error: "Diese Rolle kann nur ein Admin vergeben" };
     return user;
   }
 
-  /** Neues Konto anlegen. Ein Werkstattleiter startet mit allen Funktionen. */
+  /** Neues Konto anlegen. Werkstattleiter und Buchhaltung starten mit den Rechten ihrer Rolle. */
   app.post("/users", { preHandler: requireRight(managesUsers) }, async (req, reply) => {
     const b = createBody.parse(req.body);
     if (req.user.role !== "admin" && adminOnly(b.role)) return reply.code(403).send({ error: "Diese Rolle kann nur ein Admin vergeben" });
@@ -65,9 +72,11 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     if (exists.rowCount) return reply.code(409).send({ error: "Benutzername ist schon vergeben" });
     const r = await db.query(
       `INSERT INTO users (username, display_name, email, role, password_hash, can_see_all_projects, can_manage_projects,
-         can_edit_calendar, can_manage_users, can_view_overtime, can_approve_overtime, can_book_time_off)
-       VALUES ($1, $2, $3, $4, $5, $6, $6, $6, $6, $6, $6, $6) RETURNING ${userColumns}`,
-      [b.username, b.displayName, b.email || null, b.role, await hashPassword(b.password), b.role === "werkstattleiter"],
+         can_edit_calendar, can_manage_users, can_view_overtime, can_approve_overtime, can_book_time_off, can_manage_leave)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING ${userColumns}`,
+      [b.username, b.displayName, b.email || null, b.role, await hashPassword(b.password),
+        ...(["canSeeAllProjects", "canManageProjects", "canEditCalendar", "canManageUsers", "canViewOvertime", "canApproveOvertime",
+          "canBookTimeOff", "canManageLeave"] as const).map((k) => roleRights[b.role]?.includes(k) ?? false)],
     );
     return reply.code(201).send(r.rows[0]);
   });
@@ -113,10 +122,11 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
     if (body.canEditProMap !== undefined && body.canEditProMap !== allowed.canEditProMap && !editsProMap(req.user)) {
       return reply.code(403).send({ error: "Das Recht für ProMap kann nur vergeben, wer es selbst hat" });
     }
-    // Neuer Werkstattleiter: erst einmal alles an. Wer die Rolle verliert, verliert auch die damit bekommenen Rechte.
+    // Neue Rolle: ihre Rechte gehen an. Wer Werkstattleiter oder Buchhaltung verlässt, verliert seine bisherigen Rechte. null = unverändert
     const newRole = body.role ?? allowed.role;
-    const right = newRole === allowed.role ? null : newRole === "werkstattleiter" ? true : allowed.role === "werkstattleiter" ? false : null;
-    const notify = right === false && newRole !== "admin" ? false : null;
+    const right = (k: Right) =>
+      newRole === allowed.role ? null : roleRights[newRole]?.includes(k) ? true : roleRights[allowed.role] ? false : null;
+    const notify = right("canApproveOvertime") === false && newRole !== "admin" ? false : null;
     let cat: HiwCategory | null = null;
     if (body.hiwKategorie) {
       cat = await categories.find(body.hiwKategorie);
@@ -142,12 +152,11 @@ export function userRoutes(app: FastifyInstance, db: Db, categories: HiwCategory
          can_manage_leave = COALESCE($21, can_manage_leave)
        WHERE id = $1 RETURNING ${userColumns}`,
       [req.params.id, body.role ?? null, body.active ?? null, body.displayName ?? null,
-        body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? right,
-        body.canViewOvertime ?? right, body.canBookTimeOff ?? right, body.notifyOvertime ?? notify,
+        body.email !== undefined, body.email ?? null, body.canApproveOvertime ?? right("canApproveOvertime"),
+        body.canViewOvertime ?? right("canViewOvertime"), body.canBookTimeOff ?? right("canBookTimeOff"), body.notifyOvertime ?? notify,
         body.hiwKategorie !== undefined, cat?.nr ?? null, cat?.name ?? null, cat?.color ?? null,
-        body.canSeeAllProjects ?? right, body.canManageProjects ?? right, body.canEditCalendar ?? right, body.canManageUsers ?? right,
-        // Urlaub gehört nicht zur Rolle: Der Chef schaltet die Vertretung ausdrücklich ein. Mit der Rolle endet sie.
-        body.canEditProMap ?? null, body.canApproveLeave ?? (right ? null : right), body.canManageLeave ?? (right ? null : right)],
+        body.canSeeAllProjects ?? right("canSeeAllProjects"), body.canManageProjects ?? right("canManageProjects"), body.canEditCalendar ?? right("canEditCalendar"), body.canManageUsers ?? right("canManageUsers"),
+        body.canEditProMap ?? null, body.canApproveLeave ?? right("canApproveLeave"), body.canManageLeave ?? right("canManageLeave")],
     );
     if (!r.rowCount) return reply.code(404).send({ error: "Mitarbeiter nicht gefunden" });
     // Der eigene Eintrag gehört zur Admin-Rolle; wer sie später wieder bekommt, richtet ihn neu ein
