@@ -403,6 +403,30 @@ final class DemoUITests: XCTestCase {
         shot("chat-neu-geoeffnet")
     }
 
+    /// Alle Reaktionen stehen im Menü einer Nachricht in einer Reihe
+    func testChatReaktionen() {
+        launch()
+        openTab("Chat")
+        element("Heimkino Untergeschoss").tap()
+        let message = app.staticTexts["Kalibrierung mache ich übermorgen."]
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        message.press(forDuration: 1.2)
+        let first = app.buttons["👍"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "Menü fehlt")
+        shot("chat-reaktionen")
+        var right = first.frame.minX - 1
+        for emoji in ["👍", "❤️", "😂", "🎉", "🙏"] {
+            let button = app.buttons[emoji]
+            XCTAssertTrue(button.exists && button.isHittable, "\(emoji) ist nicht zu sehen")
+            XCTAssertEqual(button.frame.midY, first.frame.midY, accuracy: 2, "\(emoji) steht nicht in der Reihe")
+            XCTAssertGreaterThan(button.frame.minX, right, "\(emoji) steht nicht neben dem vorigen")
+            right = button.frame.minX
+        }
+        app.buttons["🙏"].tap()
+        expect("🙏 von")
+        shot("chat-reaktion-gesetzt")
+    }
+
     // MARK: Sicherheit
 
     func testSicherheit() {
