@@ -2,6 +2,7 @@ import Foundation
 
 /// Alles, was die App außer der Anmeldung selbst auf dem Gerät ablegt. Es gehört zum angemeldeten Benutzer
 /// und verschwindet mit ihm: beim Abmelden, und wenn die App lange keinen Kontakt zum Server hatte.
+/// Ausnahme: Lieferscheine, die noch nicht auf dem Server liegen, siehe `DeliveryNoteStore.clear`.
 @MainActor
 enum DeviceData {
     /// Merker der letzten Verbindung zum Server
@@ -18,7 +19,7 @@ enum DeviceData {
         return Date().timeIntervalSince(last) > Double(offlineDays) * 86_400
     }
 
-    /// Kunden, angefangene Lieferscheine, Vorschauen, geöffnete Dateien und Offline-Stand löschen
+    /// Kunden, übertragene Lieferscheine, Vorschauen, geöffnete Dateien und Offline-Stand löschen
     static func wipe() async {
         RecentCustomers.clear()
         DeliveryNoteStore.shared.clear()

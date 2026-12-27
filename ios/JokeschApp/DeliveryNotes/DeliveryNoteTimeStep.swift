@@ -9,6 +9,7 @@ struct DeliveryNoteTimeStep: View {
     @State private var extra: [String] = []
     @State private var pickPeople = false
     @State private var pickDate = false
+    @State private var question: JKQuestion?
 
     struct Selection: Equatable {
         var person: String
@@ -53,6 +54,7 @@ struct DeliveryNoteTimeStep: View {
             }
             summary(groups)
         }
+        .jkQuestion($question)
         .sheet(isPresented: $pickPeople) {
             PeopleSheet(people: model.others(than: crew)) { p in
                 extra.append(p.id)
@@ -102,10 +104,10 @@ struct DeliveryNoteTimeStep: View {
                     .buttonStyle(.plain)
                     if model.note.days.count > 1 {
                         Button("Diesen Tag löschen") {
-                            let i = day
-                            selected = nil
-                            day = max(0, i - 1)
-                            model.note.days.remove(at: i)
+                            if current.entries.isEmpty { return removeDay(current.id) }
+                            let id = current.id
+                            question = JKQuestion(title: "\(current.shortText) löschen?", message: "Die eingetragenen Zeiten dieses Tages gehen verloren.",
+                                                  button: "Tag löschen") { removeDay(id) }
                         }
                         .font(JKFont.medium(15)).foregroundStyle(.red)
                         .padding(.horizontal, 12).frame(height: 46)
@@ -204,6 +206,7 @@ struct DeliveryNoteTimeStep: View {
         .buttonStyle(.plain)
         .accessibilityLabel(p.name)
         .accessibilityValue(spans.isEmpty ? "nicht dabei" : "\(Hours.text(minutes(p))) Stunden")
+        .accessibilityHint(spans.isEmpty ? "Trägt die Zeit ein" : "Zeigt Zeiten und Pause")
     }
 
     private func bars(_ p: NotePerson, _ groups: [TimeGroup]) -> some View {
@@ -237,9 +240,26 @@ struct DeliveryNoteTimeStep: View {
         if current.spans(of: p.id).isEmpty {
             add(p)
         } else {
-            model.note.days[day].set([], for: p.id)
-            if selected?.person == p.id { selected = nil }
+            // Nur auswählen: Zum Herausnehmen gibt es „entfernen“, sonst wären die Zeiten mit einem Tipp weg
+            selected = selected?.person == p.id ? nil : Selection(person: p.id, index: 0)
         }
+    }
+
+    private func removeDay(_ id: String) {
+        guard model.note.days.count > 1, let i = model.note.days.firstIndex(where: { $0.id == id }) else { return }
+        selected = nil
+        day = max(0, i - 1)
+        model.note.days.remove(at: i)
+    }
+
+    private func removeButton(_ p: NotePerson) -> some View {
+        Button("\(p.shortName) entfernen") {
+            selected = nil
+            model.note.days[day].set([], for: p.id)
+        }
+        .font(JKFont.medium(15)).foregroundStyle(.red).fixedSize()
+        .padding(.horizontal, 6).frame(minHeight: 46)
+        .buttonStyle(.plain)
     }
 
     // MARK: Feineinstellung
@@ -255,6 +275,7 @@ struct DeliveryNoteTimeStep: View {
                 pausePicker(span, s).frame(width: 290)
                 spanButtons(p, s)
                 helperToggle(p).fixedSize()
+                removeButton(p)
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
         }
@@ -274,6 +295,7 @@ struct DeliveryNoteTimeStep: View {
                 HStack(spacing: 10) { spanButtons(p, s) }
                 VStack(alignment: .leading, spacing: 10) { spanButtons(p, s) }
             }
+            removeButton(p)
         }
         .padding(.bottom, 6)
     }

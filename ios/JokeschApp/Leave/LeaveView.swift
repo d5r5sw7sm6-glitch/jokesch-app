@@ -274,7 +274,7 @@ struct LeaveMineView: View {
                 .jkReadableWidth()
                 .background(.bar)
         }
-        .sheet(isPresented: $creating) { LeaveFormView { await load() } }
+        .sheet(isPresented: $creating, onDismiss: { Task { await load() } }) { LeaveFormView { await load() } }
         .sheet(item: $opened) { ref in LeaveDetailView(id: ref.id) { await load() } }
         .task(id: year) { await load() }
         .refreshable { await load() }
@@ -309,6 +309,7 @@ struct LeaveFormView: View {
     @State private var note = ""
     @State private var check: LeaveCheck?
     @State private var checked: LeaveInput?
+    @State private var requestId = UUID().uuidString
     @State private var error: String?
     @State private var saving = false
 
@@ -388,10 +389,10 @@ struct LeaveFormView: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .keyboardDismissable()
+            .jkDiscardGuard([kind, from, to, portion, minutes, firstHalf, lastHalf, note])
             .navigationTitle(userId == nil ? "Neuer Antrag" : "Eintragen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(userId == nil ? "Senden" : "Sichern") { Task { await save() } }.disabled(!maySend)
                 }
@@ -475,7 +476,9 @@ struct LeaveFormView: View {
         saving = true
         defer { saving = false }
         do {
-            try await api.requestLeave(input)
+            var sent = input
+            sent.id = requestId
+            try await api.requestLeave(sent)
             await onSaved()
             dismiss()
         } catch { self.error = error.localizedDescription }
@@ -495,6 +498,7 @@ struct LeaveDetailView: View {
     /// Diese Entscheidung braucht noch einen Grund
     @State private var asking: LeaveStatus?
     @State private var reason = ""
+    @State private var question: JKQuestion?
 
     private var cleanReason: String { reason.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -518,6 +522,7 @@ struct LeaveDetailView: View {
             .navigationTitle("Antrag")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } } }
+            .jkQuestion($question)
             .task { await load() }
         }
     }
@@ -557,7 +562,10 @@ struct LeaveDetailView: View {
                 Section {
                     Button("Stornieren") {
                         // Den eigenen Urlaub storniert der Chef ohne Begründung
-                        if d.own { decide(.storniert) } else { asking = .storniert }
+                        if d.own {
+                            question = JKQuestion(title: "Freie Tage stornieren?", message: "\(LeaveText.period(r.from, r.to)) stehen dir dann nicht mehr als frei im Kalender.",
+                                                  button: "Stornieren") { decide(.storniert) }
+                        } else { asking = .storniert }
                     }
                     .foregroundStyle(LeaveStatus.abgelehnt.color).disabled(busy)
                 }
@@ -567,7 +575,12 @@ struct LeaveDetailView: View {
         if d.mayWithdraw || d.mayRequestCancel {
             Section {
                 if d.mayWithdraw {
-                    Button(r.cancelRequested ? "Stornierung zurückziehen" : "Antrag zurückziehen") { act { try await api.withdrawLeave(id) } }
+                    Button(r.cancelRequested ? "Stornierung zurückziehen" : "Antrag zurückziehen") {
+                        // Die Stornierung zurückzuziehen lässt die Tage nur, wie sie sind
+                        if r.cancelRequested { return withdraw() }
+                        question = JKQuestion(title: "Antrag zurückziehen?", message: "Brauchst du die Tage doch, musst du sie neu beantragen.",
+                                              button: "Zurückziehen", action: withdraw)
+                    }
                 } else {
                     Button("Stornierung beantragen") { act { try await api.cancelLeave(id) } }
                 }
@@ -648,6 +661,8 @@ struct LeaveDetailView: View {
         }
         .accessibilityElement(children: .combine)
     }
+
+    private func withdraw() { act { try await api.withdrawLeave(id) } }
 
     private func decide(_ status: LeaveStatus, reason: String? = nil) {
         guard let version = detail?.request.version else { return }

@@ -245,6 +245,8 @@ struct Project: Codable, Identifiable, Hashable {
 }
 
 struct NewProject: Encodable {
+    /// Feste Kennung je Formular, siehe `NewChatMessage`
+    var id: String
     var customerId: String
     var name: String
     var description: String?
@@ -254,6 +256,8 @@ struct NewProject: Encodable {
 }
 
 struct NewCustomer: Encodable {
+    /// Feste Kennung je Formular, siehe `NewChatMessage`
+    var id = UUID().uuidString
     var name: String
     var address: String?
     var zip: String?
@@ -586,7 +590,9 @@ struct ChatMessage: Identifiable, Hashable, Decodable {
 }
 
 /// Nachricht an den Server: Text, vorher hochgeladene Anhänge, Standort.
+/// `id`: Kennung aus der App. Kommt dieselbe Nachricht nach einem Verbindungsabbruch noch einmal, legt der Server sie nicht doppelt an.
 struct NewChatMessage: Encodable {
+    let id: String
     let body: String
     let attachmentIds: [String]
     let location: ChatLocation?
@@ -677,6 +683,8 @@ struct CalendarEvent: Identifiable, Hashable, Decodable {
 
 /// Termin anlegen oder ändern. Ganztägig: Datum als „yyyy-MM-dd“, Ende exklusiv (Tag danach).
 struct EventInput: Encodable {
+    /// Nur bei neuen Terminen: feste Kennung je Formular, siehe `NewChatMessage`
+    var id: String?
     var title: String
     var start: String
     var end: String
@@ -703,11 +711,12 @@ struct EventInput: Encodable {
         }
     }
 
-    private enum Keys: String, CodingKey { case title, start, end, allDay, location, description, hiwKategorie }
+    private enum Keys: String, CodingKey { case id, title, start, end, allDay, location, description, hiwKategorie }
 
     /// Leere Felder als null schicken, damit ein gelöschter Ort oder eine gelöschte Notiz auch in Google verschwindet.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
+        try c.encodeIfPresent(id, forKey: .id)
         try c.encode(title, forKey: .title)
         try c.encode(start, forKey: .start)
         try c.encode(end, forKey: .end)

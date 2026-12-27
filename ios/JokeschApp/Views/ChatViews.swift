@@ -186,7 +186,11 @@ struct ChatView: View {
     @State private var messages: [ChatMessage] = []
     @State private var draft = ""
     @State private var pending: [ChatAttachment] = []
+    /// Senden oder Anhängen gescheitert; bleibt stehen, auch wenn neue Nachrichten kommen
     @State private var error: String?
+    @State private var loadError: String?
+    /// Nachricht, die beim Senden gescheitert ist: Der nächste Versuch behält die Kennung, damit sie nicht doppelt ankommt
+    @State private var unsent: (content: [String], id: String)?
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showPhotoPicker = false
     @State private var showFileImporter = false
@@ -215,7 +219,8 @@ struct ChatView: View {
                 }
                 .background(Color.jkBackground.ignoresSafeArea())
                 .jkFileDrop { files in
-                    for f in files { attach(f.name, f.data) }
+                    for f in files { if let data = f.data { attach(f.name, data) } }
+                    reportUnreadable(files.filter { $0.data == nil }.map { "„\($0.name)“" })
                 }
             } else {
                 messageList.safeAreaInset(edge: .bottom) { composer }
@@ -236,7 +241,9 @@ struct ChatView: View {
         .quickLookPreview($preview)
         .sheet(isPresented: $showLocation) {
             LocationShareSheet { location in
-                messages.append(try await api.sendMessage("", location: location, to: chat.id))
+                let place = ["\(location.latitude)", "\(location.longitude)", location.address ?? ""]
+                show(try await api.sendMessage("", location: location, to: chat.id, id: messageId(for: place)))
+                unsent = nil
             }
         }
         .onAppear { AppRouter.shared.visibleChatId = chat.id }
@@ -251,19 +258,19 @@ struct ChatView: View {
             }
         }
         .task {
-            do { messages = try await api.messages(in: chat.id) } catch { self.error = error.localizedDescription }
+            do { messages = try await api.messages(in: chat.id) } catch { loadError = error.localizedDescription }
             await api.markRead(chat.id)
             // Echter Server: solange der Chat offen ist, alle paar Sekunden neue Nachrichten und Reaktionen holen
             guard !api.isDemo else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled, let fresh = try? await api.messages(in: chat.id) else { continue }
+                loadError = nil
                 let updated = merged(fresh)
                 guard updated != messages else { continue }
                 let known = Set(messages.map(\.id))
                 let newFromOthers = updated.contains { !known.contains($0.id) && $0.userId != auth.user?.id }
                 messages = updated
-                error = nil
                 if newFromOthers { await api.markRead(chat.id) }
             }
         }
@@ -323,7 +330,7 @@ struct ChatView: View {
 
     private var macComposer: some View {
         VStack(alignment: .leading, spacing: JKMac.pt(6)) {
-            if let error { Text(error).font(JKMac.regular(12)).foregroundStyle(.red) }
+            if let error = error ?? loadError { Text(error).font(JKMac.regular(12)).foregroundStyle(.red) }
             pendingAttachments
             HStack(alignment: .bottom, spacing: JKMac.pt(8)) {
                 Menu { attachMenu } label: {
@@ -398,7 +405,7 @@ struct ChatView: View {
 
     private var composer: some View {
         VStack(spacing: 6) {
-            if let error { Text(error).font(JKFont.light(12)).foregroundStyle(.red) }
+            if let error = error ?? loadError { Text(error).font(JKFont.light(12)).foregroundStyle(.red) }
             pendingAttachments
             if showEmojis {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -465,12 +472,20 @@ struct ChatView: View {
     }
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {
+        var unreadable = 0
         for item in items {
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+            guard let data = try? await item.loadTransferable(type: Data.self) else { unreadable += 1; continue }
             let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.8) ?? data
             pending.append(ChatAttachment(id: UUID().uuidString, kind: .image,
                                           fileName: "Foto-\(pending.count + 1).jpg", data: jpeg))
         }
+        reportUnreadable(unreadable == 0 ? [] : [unreadable == 1 ? "1 Foto" : "\(unreadable) Fotos"])
+    }
+
+    /// Nennt, was sich nicht lesen ließ und deshalb nicht angehängt ist
+    private func reportUnreadable(_ names: [String]) {
+        guard !names.isEmpty else { return }
+        error = "Nicht lesbar und nicht angehängt: \(names.joined(separator: ", "))"
     }
 
     private func addFiles(_ result: Result<[URL], Error>) {
@@ -478,12 +493,14 @@ struct ChatView: View {
         case .failure(let e):
             error = e.localizedDescription
         case .success(let urls):
+            var unreadable: [String] = []
             for url in urls {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url) else { continue }
+                guard let data = try? Data(contentsOf: url) else { unreadable.append("„\(url.lastPathComponent)“"); continue }
                 attach(url.lastPathComponent, data)
             }
+            reportUnreadable(unreadable)
         }
     }
 
@@ -518,6 +535,19 @@ struct ChatView: View {
         }
     }
 
+    /// Kennung der Nachricht; derselbe Inhalt behält sie, bis er angekommen ist
+    private func messageId(for content: [String]) -> String {
+        if let unsent, unsent.content == content { return unsent.id }
+        let id = UUID().uuidString
+        unsent = (content, id)
+        return id
+    }
+
+    /// Nach einem Verbindungsabbruch kann die Nachricht schon über die Abfrage gekommen sein
+    private func show(_ m: ChatMessage) {
+        if !messages.contains(where: { $0.id == m.id }) { messages.append(m) }
+    }
+
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend, !sending else { return }
@@ -525,15 +555,17 @@ struct ChatView: View {
         sending = true
         defer { sending = false }
         // Feld gleich leeren: Was während des Sendens getippt wird, gehört zur nächsten Nachricht
-        let typed = draft
+        let typed = draft, attachments = pending
         draft = ""
         do {
-            messages.append(try await api.sendMessage(text, attachments: pending, to: chat.id))
-            pending = []
+            show(try await api.sendMessage(text, attachments: attachments, to: chat.id, id: messageId(for: [text] + attachments.map(\.id))))
+            unsent = nil
+            // Während des Sendens Angehängtes gehört zur nächsten Nachricht
+            pending.removeAll { a in attachments.contains { $0.id == a.id } }
             showEmojis = false
             error = nil
         } catch {
-            if draft.isEmpty { draft = typed }
+            draft = draft.isEmpty ? typed : typed + "\n" + draft
             self.error = error.localizedDescription
         }
     }

@@ -58,10 +58,10 @@ struct ContactEditorSheet: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .keyboardDismissable()
+            .jkDiscardGuard([contact])
             .navigationTitle(contact.role.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Übernehmen") { onSave(contact); dismiss() }
                         .disabled(contact.name.trimmingCharacters(in: .whitespaces).isEmpty)

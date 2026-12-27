@@ -118,6 +118,7 @@ struct OvertimeAccountView: View {
     @State private var error: String?
     @State private var booking = false
     @State private var settingStart = false
+    @State private var question: JKQuestion?
 
     var body: some View {
         List {
@@ -138,7 +139,11 @@ struct OvertimeAccountView: View {
                         OvertimeRow(entry: e)
                             .swipeActions {
                                 if api.overtimePending.canBook, e.isBooking, e.kind == .freizeit, e.leaveRequestId == nil {
-                                    Button("Löschen") { delete(e) }.tint(.red)
+                                    Button("Löschen") {
+                                        question = JKQuestion(title: "Buchung löschen?", message: e.deleteText + ". Die Stunden gehen zurück auf das Konto von \(name).",
+                                                              button: "Löschen") { delete(e) }
+                                    }
+                                    .tint(.red)
                                 }
                             }
                     }
@@ -153,7 +158,8 @@ struct OvertimeAccountView: View {
         .jkScreen()
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $booking) {
+        .jkQuestion($question)
+        .sheet(isPresented: $booking, onDismiss: { Task { await load() } }) {
             TimeOffBookingView(userId: userId, name: name, balance: overview?.account.balance ?? 0) { await load() }
         }
         .sheet(isPresented: $settingStart) {
@@ -191,6 +197,7 @@ private struct TimeOffBookingView: View {
     @State private var date = Date()
     @State private var minutes = 60
     @State private var note = ""
+    @State private var requestId = UUID().uuidString
     @State private var saving = false
     @State private var error: String?
 
@@ -209,10 +216,10 @@ private struct TimeOffBookingView: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
+            .jkDiscardGuard([date, minutes, note])
             .navigationTitle("Freizeit buchen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Buchen") { Task { await save() } }.disabled(minutes == 0 || saving)
                 }
@@ -224,7 +231,7 @@ private struct TimeOffBookingView: View {
         saving = true
         defer { saving = false }
         do {
-            try await api.bookTimeOff(TimeOffBooking(userId: userId, date: ISODate.day(date), minutes: minutes, note: note))
+            try await api.bookTimeOff(TimeOffBooking(id: requestId, userId: userId, date: ISODate.day(date), minutes: minutes, note: note))
             await onSaved()
             dismiss()
         } catch { self.error = error.localizedDescription }

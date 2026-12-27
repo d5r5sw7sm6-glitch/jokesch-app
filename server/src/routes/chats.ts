@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppUser } from "../auth.js";
 import { tx, type Db } from "../db.js";
 import type { News } from "../news.js";
+import { refuseChanged, rememberSaved, requestId, takenId } from "../repeats.js";
 import { contentType, disposition, isImage, safeName, StorageError } from "../storage.js";
 import { onlyRawBody } from "../upload.js";
 import { visibleWhere } from "./projects.js";
@@ -101,6 +102,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
   });
 
   const messageBody = z.object({
+    id: requestId,
     body: z.string().max(10_000).default(""),
     attachmentIds: z.array(z.string().uuid()).max(20).default([]),
     location: z.object({
@@ -119,12 +121,16 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
     if (!body && !b.attachmentIds.length && !b.location) {
       return reply.code(400).send({ error: "Die Nachricht ist leer" });
     }
+    // Ohne die Anhänge: Beim zweiten Versuch lädt die App sie neu hoch, sie haben dann andere Kennungen
+    const content = { body, location: b.location };
+    refuseChanged(b.id, content);
     const id = await tx(db, async (c) => {
       const m = await c.query(
-        `INSERT INTO messages (chat_id, user_id, body, latitude, longitude, address)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [chat.id, req.user.id, body, b.location?.latitude ?? null, b.location?.longitude ?? null, b.location?.address ?? null],
+        `INSERT INTO messages (id, chat_id, user_id, body, latitude, longitude, address)
+         VALUES (COALESCE($7, gen_random_uuid()), $1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [chat.id, req.user.id, body, b.location?.latitude ?? null, b.location?.longitude ?? null, b.location?.address ?? null, b.id ?? null],
       );
+      if (!m.rowCount) return null;
       const messageId: string = m.rows[0].id;
       if (b.attachmentIds.length) {
         // nur eigene, noch nicht verwendete Anhänge dieses Chats
@@ -137,6 +143,13 @@ export function chatRoutes(app: FastifyInstance, db: Db, opts: ChatRouteOptions)
       }
       return messageId;
     });
+    if (!id) {
+      // Beim ersten Versuch schon gespeichert, nur die Antwort kam nicht an
+      const saved = await loadMessage(chat.id, b.id!);
+      if (saved?.userId !== req.user.id) throw takenId();
+      return reply.code(201).send(saved);
+    }
+    rememberSaved(b.id, content);
     // Erst nach der Transaktion: Sonst belegt jede Nachricht zwei Verbindungen, und viele gleichzeitig blockieren sich.
     // Die eigene Nachricht gilt als gelesen.
     await markRead(chat.id, req.user.id);

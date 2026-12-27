@@ -158,7 +158,7 @@ struct CalendarView: View {
             .sheet(isPresented: $searching) {
                 EventSearchView(onEdit: { e in after { editing = e } }, onDelete: { e in after { deleting = e } })
             }
-            .sheet(item: $draft) { d in
+            .sheet(item: $draft, onDismiss: { Task { await load() } }) { d in
                 EventFormView(event: nil, defaultStart: d.start) { input in
                     try await api.addEvent(input)
                     await load()
@@ -788,6 +788,7 @@ struct EventFormView: View {
     @State private var nearby: [CalendarEvent] = []
     @State private var nearbyFrom: Date?
     @State private var confirmDouble = false
+    @State private var requestId = UUID().uuidString
 
     /// Farbe wählbar bei neuen Terminen und bei Terminen, die nicht aus HIW kommen
     private var canChooseColor: Bool { event == nil || event?.originLabel != "HIW" }
@@ -960,6 +961,8 @@ struct EventFormView: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
+            // Eine nur vorgewählte Farbe zählt nicht als Eingabe
+            .jkDiscardGuard([title, location, notes, allDay, start, end, customer?.kundnr, order?.auftragsnr, hiwCatTouched])
             .navigationTitle(event == nil ? "Neuer Termin" : "Bearbeiten")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $pickingCustomer) {
@@ -974,7 +977,6 @@ struct EventFormView: View {
                 end = end.addingTimeInterval(new.timeIntervalSince(old))
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") {
                         if !conflicts.isEmpty { confirmDouble = true } else { save() }
@@ -1002,6 +1004,7 @@ struct EventFormView: View {
                                allDay: allDay,
                                location: trimmedLocation.isEmpty ? nil : trimmedLocation,
                                description: trimmedNotes.isEmpty ? nil : trimmedNotes)
+        if event == nil { input.id = requestId }
         if canChooseColor {
             // Neu und nicht geändert: weglassen, dann nimmt der Server die aktuelle Farbe des Benutzers.
             // Ändern: mitschicken, damit „[Name]“ vor dem Titel erhalten bleibt.

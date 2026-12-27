@@ -42,6 +42,8 @@ final class DeliveryNoteModel {
     @ObservationIgnored private let store = DeliveryNoteStore.shared
     @ObservationIgnored private var pushTask: Task<Void, Never>?
     @ObservationIgnored private var lastSaved: DeliveryNote
+    /// Wer ihn ausfüllt, auch wenn die Anmeldung währenddessen abläuft
+    @ObservationIgnored private let owner = DeliveryNoteStore.shared.owner
 
     init(_ note: DeliveryNote, api: APIClient) {
         self.note = note
@@ -81,17 +83,18 @@ final class DeliveryNoteModel {
         guard finished == nil, note.content != lastSaved.content, !note.customer.isEmpty else { return }
         note.updatedAt = Date()
         lastSaved = note
-        store.save(note)
+        store.save(note, owner: owner)
         pushTask?.cancel()
         pushTask = Task {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            // Ohne Netz bleibt der Stand auf dem Gerät und geht beim nächsten Öffnen mit
+            // Ohne Netz bleibt der Stand auf dem Gerät und geht später mit (`DeliveryNoteStore.sync`)
             try? await push()
         }
     }
 
     private func push() async throws {
+        guard store.owner == owner else { throw APIError.notSignedIn }
         let current = note
         store.markSynced(current, version: try await api.saveDeliveryNote(current))
     }

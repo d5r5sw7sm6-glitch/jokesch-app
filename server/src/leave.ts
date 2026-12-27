@@ -6,6 +6,7 @@ import {
   type LeaveAccount, type LeaveBlock, type LeaveKind, type LeavePeriod, type LeavePerson, type LeaveStatus,
 } from "./leave-days.js";
 import { accountOf as overtimeOf, berlinDay, dateText, durationText } from "./overtime.js";
+import { takenId } from "./repeats.js";
 
 export class LeaveError extends Error {
   constructor(public status: number, message: string) {
@@ -256,7 +257,8 @@ export interface AccountInput {
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const num = (n: number | null) => (n === null ? "automatisch" : String(n).replace(".", ","));
 
-export function saveAccount(db: Db, actor: AppUser, account: string, b: AccountInput) {
+/** `correctionId`: Kennung der Korrektur aus der App, damit wiederholtes Senden sie nicht doppelt bucht */
+export function saveAccount(db: Db, actor: AppUser, account: string, b: AccountInput, correctionId?: string) {
   if (b.correction && !b.reason) throw new LeaveError(400, "Eine Korrektur braucht einen Grund.");
   if (b.entryDate && b.exitDate && b.exitDate < b.entryDate) throw new LeaveError(400, "Der Austritt liegt vor dem Eintritt.");
   return tx(db, async (c) => {
@@ -289,9 +291,12 @@ export function saveAccount(db: Db, actor: AppUser, account: string, b: AccountI
     if (p.exitDate !== b.exitDate) changes.push(`Austritt: ${date(b.exitDate)}`);
     await c.query("UPDATE users SET entry_date = $2, exit_date = $3 WHERE id = $1", [userId, b.entryDate, b.exitDate]);
     if (b.correction) {
-      await c.query("INSERT INTO leave_corrections (user_id, year, days, reason, created_by) VALUES ($1, $2, $3, $4, $5)",
-        [userId, b.year, b.correction, b.reason, actor.id]);
-      changes.push(`Korrektur ${b.year}: ${b.correction > 0 ? "+" : ""}${daysText(b.correction)}, ${b.reason}`);
+      const added = await c.query(
+        `INSERT INTO leave_corrections (id, user_id, year, days, reason, created_by) VALUES (COALESCE($6, gen_random_uuid()), $1, $2, $3, $4, $5)
+         ON CONFLICT (id) DO NOTHING`,
+        [userId, b.year, b.correction, b.reason, actor.id, correctionId ?? null]);
+      // Beim ersten Versuch schon gebucht, nur die Antwort kam nicht an: nicht noch einmal
+      if (added.rowCount) changes.push(`Korrektur ${b.year}: ${b.correction > 0 ? "+" : ""}${daysText(b.correction)}, ${b.reason}`);
     }
     for (const text of changes) await log(c, { userId, actorId: actor.id, text });
   });
@@ -366,26 +371,34 @@ async function colleagues(db: Conn, userId: string, b: Pick<LeavePeriod, "from" 
 
 /**
  * Antrag speichern. `forUser`: Die Buchhaltung trägt für jemand anderen ein; vergangene Tage sind dann schon genommen
- * und zählen sofort, alles andere geht den normalen Weg.
+ * und zählen sofort, alles andere geht den normalen Weg. `id`: Kennung aus der App, siehe `repeats.ts`;
+ * `repeated`: war schon gespeichert, nichts Neues entstanden.
  */
-export function createRequest(db: Db, actor: AppUser, b: LeaveInput, forUser?: string): Promise<LeaveRow> {
+export function createRequest(
+  db: Db, actor: AppUser, b: LeaveInput, forUser?: string, id?: string,
+): Promise<{ request: LeaveRow; repeated: boolean }> {
   const backdate = managesLeave(actor);
   if (forUser && !backdate) throw new LeaveError(403, "Keine Berechtigung");
   return tx(db, async (c) => {
     const { userId } = (await personOf(c, forUser ?? actor.id)).person;
     await lock(c, userId);
+    if (id && (await c.query("SELECT 1 FROM leave_requests WHERE id = $1", [id])).rowCount) {
+      const request = await findRequest(c, id);
+      if (request.createdById !== actor.id) throw takenId();
+      return { request, repeated: true };
+    }
     const check = await checkRequest(c, userId, b, backdate);
     if (check.stops.length) throw new LeaveError(409, check.stops[0]!);
     const r = await c.query<{ id: string }>(
-      `INSERT INTO leave_requests (user_id, kind, from_date, to_date, portion, minutes, first_half, last_half, note, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-      [userId, b.kind, b.from, b.to, b.portion, b.minutes, b.firstHalf, b.lastHalf, b.note, actor.id]);
-    const id = r.rows[0]!.id;
+      `INSERT INTO leave_requests (id, user_id, kind, from_date, to_date, portion, minutes, first_half, last_half, note, created_by)
+       VALUES (COALESCE($11, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [userId, b.kind, b.from, b.to, b.portion, b.minutes, b.firstHalf, b.lastHalf, b.note, actor.id, id ?? null]);
+    const requestId = r.rows[0]!.id;
     const foreign = userId !== actor.id;
-    await log(c, { userId, requestId: id, actorId: actor.id, text: `${kindText[b.kind]} ${periodText(b)} ${foreign ? "eingetragen" : "beantragt"}` });
-    const row = await findRequest(c, id);
+    await log(c, { userId, requestId, actorId: actor.id, text: `${kindText[b.kind]} ${periodText(b)} ${foreign ? "eingetragen" : "beantragt"}` });
+    const row = await findRequest(c, requestId);
     if (foreign && b.to < today()) await approve(c, actor, row, "nachgetragen");
-    return findRequest(c, id);
+    return { request: await findRequest(c, requestId), repeated: false };
   });
 }
 
@@ -557,10 +570,13 @@ export async function absences(db: Db, user: AppUser, from: string, to: string):
 
 const blockText = { ferien: "Betriebsferien", sperre: "Sperrzeit" };
 
-export function addBlock(db: Db, actor: AppUser, b: Omit<LeaveBlock, "id">) {
+export function addBlock(db: Db, actor: AppUser, b: Omit<LeaveBlock, "id">, id?: string) {
   return tx(db, async (c) => {
-    await c.query("INSERT INTO leave_blocks (kind, name, from_date, to_date, created_by) VALUES ($1, $2, $3, $4, $5)",
-      [b.kind, b.name, b.from, b.to, actor.id]);
+    const r = await c.query(
+      `INSERT INTO leave_blocks (id, kind, name, from_date, to_date, created_by) VALUES (COALESCE($6, gen_random_uuid()), $1, $2, $3, $4, $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [b.kind, b.name, b.from, b.to, actor.id, id ?? null]);
+    if (!r.rowCount) return; // beim ersten Versuch schon gespeichert
     await log(c, { actorId: actor.id, text: `${blockText[b.kind]} „${b.name}“ ${periodText(b)} eingetragen` });
   });
 }

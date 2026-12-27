@@ -52,7 +52,8 @@ export interface EventInput {
 export interface CalendarProvider {
   list(timeMin: Date, timeMax: Date): Promise<CalendarEvent[]>;
   get(id: string): Promise<CalendarEvent | null>;
-  create(input: EventInput, by: { id: string; name: string }): Promise<CalendarEvent>;
+  /** `id`: Termin-ID aus `googleEventId`; gibt es sie schon, scheitert es mit `CalendarError` 409 */
+  create(input: EventInput, by: { id: string; name: string }, id?: string): Promise<CalendarEvent>;
   update(id: string, input: Partial<EventInput>): Promise<CalendarEvent>;
   remove(id: string): Promise<void>;
 }
@@ -62,6 +63,9 @@ export class CalendarError extends Error {
     super(message);
   }
 }
+
+/** Kennung aus der App als Google-Termin-ID, in derselben Form wie Googles eigene (26 Zeichen aus 0–9 und a–v) */
+export const googleEventId = (uuid: string) => BigInt(`0x${uuid.replaceAll("-", "")}`).toString(32).padStart(26, "0");
 
 interface ServiceAccount {
   client_email: string;
@@ -215,6 +219,7 @@ export class GoogleCalendar implements CalendarProvider {
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
     if (res.status === 404 || res.status === 410) throw new CalendarError(404, "Termin nicht gefunden");
+    if (res.status === 409) throw new CalendarError(409, "Diesen Termin gibt es schon.");
     if (res.status === 403) {
       throw new CalendarError(502, "Google verweigert den Zugriff. Ist der Kalender für das Dienstkonto freigegeben?");
     }
@@ -253,11 +258,12 @@ export class GoogleCalendar implements CalendarProvider {
     }
   }
 
-  async create(input: EventInput, by: { id: string; name: string }) {
+  async create(input: EventInput, by: { id: string; name: string }, id?: string) {
     const cat = input.hiwKategorie ?? null;
     const extra = categoryFields(cat);
     const g = await this.call<GEvent>("POST", "/events", {
       body: {
+        ...(id ? { id } : {}),
         summary: input.hiwKategorie === undefined ? input.title : titleWithCategory(input.title, cat),
         location: input.location || undefined,
         description: input.description || undefined,

@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { AppUser } from "./auth.js";
 import { tx, type Db } from "./db.js";
+import { takenId } from "./repeats.js";
 
 export type OvertimeKind = "ueberstunden" | "freizeit" | "anfangsstand";
 
@@ -148,17 +149,34 @@ function checkDate(b: EntryInput) {
   if (b.kind === "ueberstunden" && b.date > berlinDay(new Date())) throw new OvertimeError(400, "Das Datum liegt in der Zukunft");
 }
 
-export function createEntry(db: Db, user: AppUser, b: EntryInput) {
+/** Ergebnis des Anlegens; `repeated`: war schon gespeichert, nichts Neues entstanden */
+export interface Created {
+  entry: OvertimeRow;
+  repeated: boolean;
+}
+
+/** Schon gespeicherter Eintrag mit dieser Kennung. Erst nach der Sperre des Kontos fragen. */
+async function savedBefore(c: PoolClient, id: string | undefined, user: AppUser): Promise<Created | null> {
+  const entry = id && (await c.query<OvertimeRow>(`${select} WHERE o.id = $1`, [id])).rows[0];
+  if (!entry) return null;
+  if (entry.createdById !== user.id) throw takenId();
+  return { entry, repeated: true };
+}
+
+/** `id`: Kennung aus der App, siehe `repeats.ts` */
+export function createEntry(db: Db, user: AppUser, b: EntryInput, id?: string): Promise<Created> {
   checkDate(b);
   return tx(db, async (c) => {
     await lockAccount(c, user.id);
+    const old = await savedBefore(c, id, user);
+    if (old) return old;
     if (b.kind === "freizeit") await requireBalance(c, user.id, b.minutes);
     const customer = b.kind === "ueberstunden" ? b.customerName : null;
     const r = await c.query(
-      `INSERT INTO overtime (user_id, created_by, kind, work_date, minutes, customer_name, hiw_kundnr, note)
-       VALUES ($1, $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [user.id, b.kind, b.date, b.minutes, customer, customer ? b.hiwKundnr ?? null : null, b.note]);
-    return findEntry(c, r.rows[0].id);
+      `INSERT INTO overtime (id, user_id, created_by, kind, work_date, minutes, customer_name, hiw_kundnr, note)
+       VALUES (COALESCE($8, gen_random_uuid()), $1, $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [user.id, b.kind, b.date, b.minutes, customer, customer ? b.hiwKundnr ?? null : null, b.note, id ?? null]);
+    return { entry: await findEntry(c, r.rows[0].id), repeated: false };
   });
 }
 
@@ -229,18 +247,20 @@ export function decide(db: Db, user: AppUser, id: string, b: Decision) {
 }
 
 /** Das Büro bucht Freizeit direkt; sie zählt sofort. */
-export function bookTimeOff(db: Db, user: AppUser, b: { userId: string; date: string; minutes: number; note: string | null }) {
+export function bookTimeOff(db: Db, user: AppUser, b: { userId: string; date: string; minutes: number; note: string | null }, id?: string): Promise<Created> {
   return tx(db, async (c) => {
     // Kennung aus der Datenbank vergleichen: Postgres nimmt sie auch in anderer Schreibweise an
     const { userId } = await accountOf(c, b.userId);
     if (userId === user.id && user.role !== "admin") throw new OvertimeError(403, "Eigene Freizeit bitte beantragen.");
     await lockAccount(c, userId);
+    const old = await savedBefore(c, id, user);
+    if (old) return old;
     await requireBalance(c, userId, b.minutes);
     const r = await c.query(
-      `INSERT INTO overtime (user_id, created_by, kind, work_date, minutes, note, status, decided_by, decided_at)
-       VALUES ($1, $2, 'freizeit', $3, $4, $5, 'freigegeben', $2, now()) RETURNING id`,
-      [userId, user.id, b.date, b.minutes, b.note]);
-    return findEntry(c, r.rows[0].id);
+      `INSERT INTO overtime (id, user_id, created_by, kind, work_date, minutes, note, status, decided_by, decided_at)
+       VALUES (COALESCE($6, gen_random_uuid()), $1, $2, 'freizeit', $3, $4, $5, 'freigegeben', $2, now()) RETURNING id`,
+      [userId, user.id, b.date, b.minutes, b.note, id ?? null]);
+    return { entry: await findEntry(c, r.rows[0].id), repeated: false };
   });
 }
 

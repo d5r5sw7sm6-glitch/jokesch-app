@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { managesProjects, requireRight, seesAllProjects } from "../auth.js";
 import type { Db } from "../db.js";
+import { refuseChanged, rememberSaved, requestId } from "../repeats.js";
 
 const cols = (t = "") => `${t}id, ${t}name, ${t}contact_name AS "contactName", ${t}email, ${t}phone,
   ${t}address, ${t}zip, ${t}city, ${t}notes, ${t}hiw_id AS "hiwId", ${t}created_at AS "createdAt"`;
@@ -37,13 +38,17 @@ export function customerRoutes(app: FastifyInstance, db: Db) {
   const manage = { preHandler: requireRight(managesProjects) };
 
   app.post("/customers", manage, async (req, reply) => {
-    const b = body.parse(req.body);
+    const { id, ...b } = body.extend({ id: requestId }).parse(req.body);
+    refuseChanged(id, b);
     const r = await db.query(
-      `INSERT INTO customers (name, contact_name, email, phone, address, zip, city, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${columns}`,
+      `INSERT INTO customers (id, name, contact_name, email, phone, address, zip, city, notes)
+       VALUES (COALESCE($9, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING RETURNING ${columns}`,
       [b.name, b.contactName ?? null, b.email || null, b.phone || null, b.address || null, b.zip || null,
-       b.city || null, b.notes ?? null],
+       b.city || null, b.notes ?? null, id ?? null],
     );
+    // Beim ersten Versuch schon gespeichert, nur die Antwort kam nicht an
+    if (!r.rowCount) return reply.code(201).send((await db.query(`SELECT ${columns} FROM customers WHERE id = $1`, [id])).rows[0]);
+    rememberSaved(id, b);
     return reply.code(201).send(r.rows[0]);
   });
 

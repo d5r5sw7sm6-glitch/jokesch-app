@@ -10,6 +10,7 @@ import {
 } from "../overtime.js";
 import { overtimeWorkbook } from "../overtime-excel.js";
 import { recipients, requestMail } from "../overtime-mail.js";
+import { refuseChanged, rememberSaved, requestId } from "../repeats.js";
 
 export const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Ungültiges Datum")
   .refine((s) => {
@@ -66,9 +67,14 @@ export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mai
   }));
 
   app.post("/overtime", async (req, reply) => {
-    const e = await createEntry(db, req.user, entryBody.parse(req.body));
-    notify(e);
-    return reply.code(201).send(e);
+    const { id, ...b } = entryBody.extend({ id: requestId }).parse(req.body);
+    refuseChanged(id, b);
+    const { entry, repeated } = await createEntry(db, req.user, b, id);
+    if (!repeated) {
+      rememberSaved(id, b);
+      notify(entry);
+    }
+    return reply.code(201).send(entry);
   });
 
   app.put<{ Params: { id: string } }>("/overtime/:id", async (req) => {
@@ -111,10 +117,14 @@ export function overtimeRoutes(app: FastifyInstance, db: Db, opts: { mailer: Mai
 
   // Buchungen des Büros
   app.post("/overtime/bookings", { preHandler: need(canBook) }, async (req, reply) => {
-    const b = z.object({ userId: z.string().uuid(), date: day, minutes, note: text(1000) }).parse(req.body);
-    const e = await bookTimeOff(db, req.user, b);
-    opts.news.overtimeDecided(e, req.user.id);
-    return reply.code(201).send(e);
+    const { id, ...b } = z.object({ id: requestId, userId: z.string().uuid(), date: day, minutes, note: text(1000) }).parse(req.body);
+    refuseChanged(id, b);
+    const { entry, repeated } = await bookTimeOff(db, req.user, b, id);
+    if (!repeated) {
+      rememberSaved(id, b);
+      opts.news.overtimeDecided(entry, req.user.id);
+    }
+    return reply.code(201).send(entry);
   });
   app.delete<{ Params: { id: string } }>("/overtime/bookings/:id", { preHandler: need(canBook) }, async (req) => {
     await deleteBooking(db, req.user, req.params.id);

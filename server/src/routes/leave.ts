@@ -12,6 +12,7 @@ import { daysOf, type LeaveCalendar } from "../leave-calendar.js";
 import { addDays, holidays, yearOf } from "../leave-days.js";
 import { isOwnEvent, type News } from "../news.js";
 import { berlinDay } from "../overtime.js";
+import { refuseChanged, rememberSaved, requestId } from "../repeats.js";
 import { day, text } from "./overtime.js";
 
 const DAY = 86_400_000;
@@ -24,6 +25,7 @@ const thisYear = () => yearOf(berlinDay(new Date()));
 const yearQuery = (q: unknown) => z.object({ year: year.optional() }).parse(q).year ?? thisYear();
 
 const requestBody = z.object({
+  id: requestId,
   kind: z.enum(["urlaub", "ueberstunden", "sonderurlaub", "unbezahlt"]),
   from: day,
   to: day,
@@ -47,6 +49,8 @@ const requestBody = z.object({
   });
 
 const accountBody = z.object({
+  /** Kennung der Korrektur */
+  id: requestId,
   year,
   claim: halfDays(0, 100),
   // Die App lässt leere Angaben weg
@@ -60,6 +64,7 @@ const accountBody = z.object({
 });
 
 const blockBody = z.object({
+  id: requestId,
   kind: z.enum(["ferien", "sperre"]),
   name: z.string().trim().min(1, "Bitte einen Namen eintragen").max(100),
   from: day,
@@ -85,15 +90,19 @@ export function leaveRoutes(app: FastifyInstance, db: Db, opts: { news: News; ca
 
   /** Was würde der Antrag kosten, und was spricht dagegen? */
   app.post("/leave/check", async (req) => {
-    const { userId, ...b } = requestBody.parse(req.body);
+    const { id: _, userId, ...b } = requestBody.parse(req.body);
     const manages = managesLeave(req.user);
     if (userId && !manages) throw new LeaveError(403, "Keine Berechtigung");
     return checkRequest(db, userId ?? req.user.id, b, manages);
   });
 
   app.post("/leave", async (req, reply) => {
-    const { userId, ...b } = requestBody.parse(req.body);
-    const r = await createRequest(db, req.user, b, userId ?? undefined);
+    const { id, ...sent } = requestBody.parse(req.body);
+    const { userId, ...b } = sent;
+    refuseChanged(id, sent);
+    const { request: r, repeated } = await createRequest(db, req.user, b, userId ?? undefined, id);
+    if (repeated) return reply.code(201).send(r);
+    rememberSaved(id, sent);
     if (r.status === "offen") news.leaveRequest(r, req.user.id);
     else {
       news.leaveDecided(r, "Freie Tage nachgetragen", req.user.id);
@@ -155,8 +164,11 @@ export function leaveRoutes(app: FastifyInstance, db: Db, opts: { news: News; ca
   app.get<{ Params: { userId: string } }>("/leave/accounts/:userId", { preHandler: need(managesLeave) }, async (req) =>
     accountDetail(db, req.params.userId, yearQuery(req.query)));
   app.put<{ Params: { userId: string } }>("/leave/accounts/:userId", { preHandler: need(managesLeave) }, async (req) => {
-    const b = accountBody.parse(req.body);
-    await saveAccount(db, req.user, req.params.userId, b);
+    const { id, ...b } = accountBody.parse(req.body);
+    const correction = { year: b.year, days: b.correction, reason: b.reason };
+    refuseChanged(id, correction);
+    await saveAccount(db, req.user, req.params.userId, b, id);
+    if (b.correction) rememberSaved(id, correction);
     return accountDetail(db, req.params.userId, b.year);
   });
 
@@ -182,7 +194,10 @@ export function leaveRoutes(app: FastifyInstance, db: Db, opts: { news: News; ca
   });
   app.get("/leave/rules", { preHandler: chef }, async (req) => rules(yearQuery(req.query)));
   app.post("/leave/blocks", { preHandler: chef }, async (req, reply) => {
-    await addBlock(db, req.user, blockBody.parse(req.body));
+    const { id, ...b } = blockBody.parse(req.body);
+    refuseChanged(id, b);
+    await addBlock(db, req.user, b, id);
+    rememberSaved(id, b);
     return reply.code(201).send(await rules(thisYear()));
   });
   app.delete<{ Params: { id: string } }>("/leave/blocks/:id", { preHandler: chef }, async (req) => {

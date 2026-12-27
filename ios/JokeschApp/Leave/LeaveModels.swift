@@ -122,6 +122,8 @@ struct LeavePending: Codable, Equatable {
 }
 
 struct LeaveInput: Encodable, Equatable {
+    /// Beim Absenden: feste Kennung je Formular, siehe `NewChatMessage`
+    var id: String?
     var kind: LeaveKind
     var from: String
     var to: String
@@ -213,6 +215,8 @@ struct LeaveAccountDetail: Codable {
 }
 
 struct LeaveAccountInput: Encodable {
+    /// Kennung der Korrektur, damit sie nicht doppelt gebucht wird, siehe `NewChatMessage`
+    var id: String
     var year: Int
     var claim: Double
     var carry: Double?
@@ -234,6 +238,8 @@ struct LeaveBlock: Codable, Identifiable, Hashable {
 }
 
 struct LeaveBlockInput: Encodable {
+    /// Feste Kennung bis zum Speichern, siehe `NewChatMessage`
+    var id: String
     var kind: LeaveBlock.Kind
     var name: String
     var from: String
