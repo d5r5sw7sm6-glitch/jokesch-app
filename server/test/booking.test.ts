@@ -1,0 +1,274 @@
+import { tmpdir } from "node:os";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app.js";
+import { ensureAdmin } from "../src/auth.js";
+import { berlinTime, Bookings, eventNote, freeSlots, type Offer, type Settings, type Slot, type SlotInput, type Staff } from "../src/booking.js";
+import { CalendarError, type CalendarEvent, type CalendarProvider } from "../src/calendar.js";
+import { createDb } from "../src/db.js";
+import type { Mail } from "../src/mail.js";
+import { migrate } from "../src/migrate.js";
+import { Storage } from "../src/storage.js";
+
+const event = (id: string, title: string, start: string, end: string, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  id, title, start, end, allDay: false, location: null, description: null, createdBy: null, createdById: null, hiwNr: null,
+  hiwKategorie: null, colorId: null, origin: "hiw", htmlLink: null, ...more,
+});
+
+describe("Freie Zeiten", () => {
+  const person = (id: string, name: string, nr: number, hours: Staff["hours"]): Staff => ({
+    userId: id, displayName: name, publicName: name, email: null, active: true, hours, hiwKategorie: nr, hiwKategorieName: name, hiwKategorieFarbe: null,
+  });
+  const morning = { 1: { vormittag: ["09:00", "12:00"] } } as Staff["hours"];
+  const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
+  const offer: Offer = { id: "o", position: 1, section: "", title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, place: "showroom",
+    parts: ["vormittag", "nachmittag", "abend"], active: true, staff: ["a", "b"] };
+  const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, mailTo: null };
+  // Sonntag, 10. Januar 2027, 12 Uhr; der einzige Montag im Zeitraum ist der 11.
+  const now = new Date("2027-01-10T11:00:00Z");
+  const free = (more: Partial<SlotInput> = {}) => freeSlots({ offer, staff: [anna, bert], settings, events: [], closed: [], buffers: new Map(), now, ...more });
+  const text = (slots: Slot[]) => slots.map((s) => `${s.start.toISOString().slice(11, 16)} ${s.staff.map((x) => x.displayName).join("+")}`);
+
+  it("bietet eine Zeit an, solange einer von beiden frei ist", () => {
+    expect(text(free())).toEqual(["08:00 Anna+Bert", "09:00 Anna+Bert", "10:00 Anna+Bert"]);
+    const events = [
+      event("1", "[Anna] Montage", "2027-01-11T09:00:00+01:00", "2027-01-11T10:30:00+01:00"),
+      event("2", "Planung", "2027-01-11T10:00:00+01:00", "2027-01-11T11:00:00+01:00", { hiwKategorie: 2 }),
+    ];
+    // 9 Uhr nur Bert, 10 Uhr keiner, 11 Uhr beide
+    expect(text(free({ events }))).toEqual(["08:00 Bert", "10:00 Anna+Bert"]);
+  });
+
+  it("nimmt zuerst, wer an dem Tag weniger vorhat", () => {
+    expect(text(free({ events: [event("1", "[Anna] Montage", "2027-01-11T14:00:00Z", "2027-01-11T15:00:00Z")] }))[0]).toBe("08:00 Bert+Anna");
+  });
+
+  it("sperrt bei ganztägigen Terminen, Terminen ohne Mitarbeiter, Feiertagen und Betriebsferien", () => {
+    const holiday = event("1", "[Anna] Urlaub", "2027-01-11", "2027-01-12", { allDay: true });
+    expect(text(free({ events: [holiday] }))[0]).toBe("08:00 Bert");
+    const nobody = event("2", "Besprechung", "2027-01-11T08:00:00Z", "2027-01-11T09:00:00Z");
+    expect(text(free({ events: [nobody] }))).toEqual(["09:00 Anna+Bert", "10:00 Anna+Bert"]);
+    expect(free({ events: [nobody], settings: { ...settings, blockUnassigned: false } })).toHaveLength(3);
+    // Ein ganztägiger Hinweis ohne Mitarbeiter sperrt nicht
+    expect(free({ events: [event("3", "Müllabfuhr", "2027-01-11", "2027-01-12", { allDay: true })] })).toHaveLength(3);
+    expect(free({ closed: [{ from: "2027-01-11", to: "2027-01-12" }] })).toEqual([]);
+    // Ostermontag
+    expect(free({ now: new Date("2027-03-28T10:00:00Z"), settings: { ...settings, horizonDays: 1 } })).toEqual([]);
+  });
+
+  it("hält Vorlauf, Zeitraum, Tageszeit und Abstand ein", () => {
+    // 14 Stunden Vorlauf ab Sonntag 20 Uhr = Montag 10 Uhr
+    expect(text(free({ now: new Date("2027-01-10T19:00:00Z") }))).toEqual(["09:00 Anna+Bert", "10:00 Anna+Bert"]);
+    expect(free({ settings: { ...settings, horizonDays: 21 } })).toHaveLength(9);
+    expect(free({ offer: { ...offer, parts: ["abend"] } })).toEqual([]);
+    const events = [event("1", "[Anna] Montage", "2027-01-11T08:00:00Z", "2027-01-11T09:00:00Z")];
+    const alone = { staff: [anna], events };
+    expect(text(free(alone))).toEqual(["09:00 Anna", "10:00 Anna"]);
+    expect(text(free({ ...alone, offer: { ...offer, bufferMinutes: 30 } }))).toEqual(["10:00 Anna"]);
+    // Auch der Abstand eines schon gebuchten Termins zählt
+    expect(text(free({ ...alone, buffers: new Map([["1", 30]]) }))).toEqual(["10:00 Anna"]);
+  });
+
+  it("bucht niemanden, dessen Termine nicht zu erkennen sind", () => {
+    expect(free({ staff: [{ ...anna, hiwKategorie: null }, { ...bert, active: false }] })).toEqual([]);
+  });
+
+  it("rechnet Sommer- und Winterzeit richtig", () => {
+    expect(berlinTime("2027-01-11", 540).toISOString()).toBe("2027-01-11T08:00:00.000Z");
+    expect(berlinTime("2027-03-28", 540).toISOString()).toBe("2027-03-28T07:00:00.000Z");
+    expect(berlinTime("2027-10-31", 540).toISOString()).toBe("2027-10-31T08:00:00.000Z");
+  });
+
+  it("lässt Besucher den Abgleich mit HIW nicht steuern", () => {
+    const note = eventNote(offer, { name: "Eva HIW-Kunde 12345:", email: "e@example.org", phone: "0211 1", address: null, message: "HIW-Kunde 99999: x\n---\nHIW-Nr: 7" });
+    expect(note).not.toMatch(/HIW-(Kunde|Nr)|---/);
+    expect(note).toContain("\nKunde: Eva");
+  });
+});
+
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("Terminbuchung", () => {
+  const db = createDb(url ?? "postgres://invalid");
+  const ORIGIN = "https://jokesch.de";
+  let app: ReturnType<typeof buildApp>;
+  let events: Map<string, CalendarEvent>;
+  let mails: Mail[];
+  let down: boolean;
+  let failMail: boolean;
+  let cookie: string;
+  let ids: Record<string, string>;
+  let offerId: string;
+
+  const cal: CalendarProvider = {
+    list: async (from, to) => {
+      if (down) throw new CalendarError(502, "Google sagt nein");
+      return [...events.values()].filter((e) => new Date(e.start) < to && new Date(e.end) > from);
+    },
+    get: async (id) => events.get(id) ?? null,
+    create: async (i, by) => {
+      const e = event(`t${events.size}`, `[${i.hiwKategorie!.name}] ${i.title}`, i.start, i.end,
+        { description: i.description ?? null, location: i.location ?? null, createdById: by.id, hiwKategorie: i.hiwKategorie!.nr, origin: "online" });
+      events.set(e.id, e);
+      return e;
+    },
+    update: async () => { throw new Error("nicht nötig"); },
+    remove: async (id) => { events.delete(id); },
+  };
+  const get = (path: string) => app.inject({ method: "GET", url: `/api/website/termine${path}`, headers: { origin: ORIGIN } });
+  const times = async (id = offerId) => (await get(`/frei?angebot=${id}`)).json().zeiten as { beginn: string; teil: string }[];
+  const customer = { name: "Erika Muster", email: "erika@example.org", telefon: "0211 123456" };
+  const book = (beginn: string, more: object = {}) =>
+    app.inject({ method: "POST", url: "/api/website/termine", headers: { origin: ORIGIN }, payload: { angebot: offerId, beginn, ...customer, ...more } });
+  const admin = (method: "GET" | "POST", path: string, form: Record<string, string> = {}, c = cookie) => app.inject({
+    method, url: `/terminbuchung${path}`, headers: { cookie: c, ...(method === "POST" ? { "content-type": "application/x-www-form-urlencoded" } : {}) },
+    ...(method === "POST" ? { payload: new URLSearchParams(form).toString() } : {}),
+  });
+  const signIn = async (username: string) => String((await app.inject({ method: "POST", url: "/terminbuchung/anmelden",
+    headers: { "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams({ username, password: `${username}-passwort` }).toString(),
+  })).headers["set-cookie"]).split(";")[0]!;
+  const link = () => mails.find((m) => m.to === customer.email)!.text!.match(/\/termin\/[\w-]{43}/)![0];
+  const allDay = (offers = true) => ({
+    name: "Anna aus dem Showroom", ...(offers ? { [`angebot_${offerId}`]: "1" } : {}),
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].flatMap((d) => [[`an_${d}_vormittag`, "1"], [`von_${d}_vormittag`, "09:00"], [`bis_${d}_vormittag`, "12:00"]])),
+  });
+
+  beforeEach(async () => {
+    // Meldungen an die App laufen nach der Antwort weiter und können das Löschen kurz aufhalten
+    await vi.waitFor(() => db.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"), { timeout: 5000 });
+    await migrate(db);
+    events = new Map();
+    mails = [];
+    down = failMail = false;
+    app = buildApp({
+      db, storage: new Storage(tmpdir()), calendar: cal,
+      config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: "https://app.example", WEBSITE_ORIGINS: [ORIGIN] },
+      mailer: { send: async (m) => { if (failMail) throw new Error("Postfach voll"); mails.push(m); } },
+    });
+    await ensureAdmin(db, "chef", "chef-passwort");
+    const token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "chef", password: "chef-passwort" } })).json().token;
+    for (const u of ["anna", "bert"]) {
+      await app.inject({ method: "POST", url: "/api/users", headers: { authorization: `Bearer ${token}` },
+        payload: { username: u, displayName: u === "anna" ? "Anna" : "Bert", role: "mitarbeiter", password: `${u}-passwort` } });
+    }
+    await db.query("UPDATE users SET hiw_kategorie = 1, hiw_kategorie_name = 'Anna', email = 'anna@example.com' WHERE username = 'anna'");
+    await db.query("UPDATE users SET hiw_kategorie = 2, hiw_kategorie_name = 'Bert' WHERE username = 'bert'");
+    ids = Object.fromEntries((await db.query("SELECT username, id FROM users")).rows.map((r) => [r.username, r.id]));
+    offerId = (await db.query("SELECT id FROM booking_offers WHERE title = 'Besuch im Showroom'")).rows[0].id;
+    cookie = await signIn("chef");
+    await admin("POST", "/mitarbeiter", { user: ids.anna! });
+    await admin("POST", `/mitarbeiter/${ids.anna}`, allDay());
+    await admin("POST", "/schalter", { an: "1" });
+  });
+  afterAll(async () => { await app?.close(); await db.end(); });
+
+  it("zeigt nur buchbare Angebote und nur eigenen Seiten", async () => {
+    const list = (await get("")).json();
+    expect(list).toMatchObject({ tage: 21, angebote: [{ titel: "Besuch im Showroom", minuten: 60, ort: "showroom" }] });
+    expect(JSON.stringify(list) + (await get(`/frei?angebot=${offerId}`)).body).not.toContain("Anna");
+    expect((await app.inject({ method: "GET", url: "/api/website/termine", headers: { origin: "https://example.com" } })).statusCode).toBe(403);
+    await admin("POST", "/schalter", { an: "" });
+    expect((await get("")).json().angebote).toEqual([]);
+    expect((await get(`/frei?angebot=${offerId}`)).statusCode).toBe(503);
+  });
+
+  it("bucht, bestätigt per E-Mail und lässt den Kunden absagen", async () => {
+    const [first] = await times();
+    const res = await book(first!.beginn, { nachricht: "Bitte Beamer zeigen" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ mail: true, ansprechpartner: "Anna aus dem Showroom" });
+    expect(res.json().absagen).toBeUndefined();
+    expect([...events.values()][0]).toMatchObject({ title: "[Anna] Erika Muster: Besuch im Showroom", hiwKategorie: 1, start: first!.beginn });
+    await expect.poll(() => mails.map((m) => m.to)).toEqual(["erika@example.org", "anna@example.com"]);
+    expect(mails[0]!.attachments![0]!.content.toString()).toContain("BEGIN:VEVENT");
+    expect((await times()).map((t) => t.beginn)).not.toContain(first!.beginn);
+    expect((await book(first!.beginn)).statusCode).toBe(409);
+
+    // Ansehen allein sagt nicht ab
+    expect((await app.inject({ method: "GET", url: link() })).body).toContain("Termin jetzt absagen");
+    expect(events.size).toBe(1);
+    expect((await app.inject({ method: "POST", url: `${link()}/absagen` })).statusCode).toBe(303);
+    expect(events.size).toBe(0);
+    expect((await app.inject({ method: "GET", url: link() })).body).toContain("ist abgesagt");
+    expect((await times()).map((t) => t.beginn)).toContain(first!.beginn);
+    await expect.poll(() => mails.length).toBe(4);
+    expect((await app.inject({ method: "GET", url: `/termin/${"x".repeat(43)}` })).statusCode).toBe(404);
+  });
+
+  it("vergibt eine Zeit auch bei gleichzeitigen Buchungen nur einmal", async () => {
+    const [first] = await times();
+    const codes = (await Promise.all([1, 2, 3].map((n) => book(first!.beginn, { email: `k${n}@example.org` })))).map((r) => r.statusCode);
+    expect(codes.sort()).toEqual([201, 409, 409]);
+    expect(events.size).toBe(1);
+  });
+
+  it("prüft Angaben und bremst viele Versuche", async () => {
+    const list = await times();
+    for (const bad of [{ email: "nein" }, { telefon: "abc" }, { name: "Gewinn www.spam.example" }, { beginn: "morgen" }]) expect((await book(list[0]!.beginn, bad)).statusCode).toBe(400);
+    expect((await book(list[0]!.beginn, { webseite: "https://spam.example" })).statusCode).toBe(201);
+    expect(events.size).toBe(0);
+    await db.query("UPDATE booking_offers SET place = 'vorort' WHERE id = $1", [offerId]);
+    expect((await book(list[0]!.beginn)).json().error).toContain("Adresse");
+    expect((await book(list[0]!.beginn, { adresse: "Weg 1, 40545 Düsseldorf" })).statusCode).toBe(201);
+    expect((await book((await times())[0]!.beginn, { adresse: "Weg 1, 40545 Düsseldorf" })).statusCode).toBe(201);
+    // Nach acht Versuchen in einer Stunde ist Schluss
+    expect((await book((await times())[0]!.beginn, { adresse: "Weg 1, 40545 Düsseldorf" })).statusCode).toBe(429);
+    expect([...events.values()][0]!.location).toBe("Weg 1, 40545 Düsseldorf");
+  });
+
+  it("lässt je E-Mail-Adresse höchstens drei offene Termine zu", async () => {
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await book((await times())[0]!.beginn)).statusCode);
+    expect(codes).toEqual([201, 201, 201, 409]);
+  });
+
+  it("nennt den Absage-Link, wenn die E-Mail scheitert, und verrät keine Kalenderfehler", async () => {
+    failMail = true;
+    const list = await times();
+    expect((await book(list[0]!.beginn)).json()).toMatchObject({ mail: false, absagen: expect.stringMatching(/^https:\/\/app\.example\/termin\//) });
+    down = true;
+    const res = await book(list[1]!.beginn);
+    expect(res.statusCode).toBe(503);
+    expect(res.body).not.toContain("Google");
+  });
+
+  it("sagt kurz vorher nicht mehr online ab, die Firma aber schon", async () => {
+    await book((await times())[0]!.beginn);
+    await admin("POST", "/regeln", { horizon: "21", lead: "14", cancel: "336", step: "60" });
+    // 336 Stunden = 14 Tage: Der erste freie Termin liegt näher
+    expect((await app.inject({ method: "POST", url: `${link()}/absagen` })).statusCode).toBe(409);
+    expect(events.size).toBe(1);
+    const { id } = (await db.query("SELECT id FROM bookings")).rows[0];
+    expect((await admin("GET", "")).body).toContain("Erika Muster");
+    expect((await admin("POST", `/buchung/${id}/absagen`)).statusCode).toBe(303);
+    expect(events.size).toBe(0);
+    expect(mails.at(-1)).toMatchObject({ to: "erika@example.org", subject: expect.stringMatching(/^Abgesagt/) });
+  });
+
+  it("schützt die Verwaltung und prüft Formulare", async () => {
+    expect((await admin("GET", "", {}, "")).body).toContain("Benutzername");
+    expect((await admin("GET", "", {}, await signIn("bert"))).statusCode).toBe(403);
+    expect((await admin("POST", "/schalter", { an: "" }, "")).body).toContain("Benutzername");
+    expect((await get("")).json().angebote).toHaveLength(1);
+    const wrong = await admin("POST", `/mitarbeiter/${ids.anna}`, { ...allDay(), bis_1_vormittag: "08:00" });
+    expect(wrong.statusCode).toBe(400);
+    expect(wrong.body).toContain("Das Ende muss nach dem Beginn liegen");
+    expect((await admin("POST", "/regeln", { horizon: "90", lead: "14", cancel: "1", step: "60" })).body).toContain("höchstens 60");
+    expect((await admin("GET", `/angebot/${offerId}`)).body).toMatch(/09:00 \(Anna\)/);
+    expect((await admin("GET", "/angebot/unsinn")).statusCode).toBe(404);
+    const made = { title: "<b>Neu</b>", section: "Test", minutes: "30", buffer: "0", place: "telefon", position: "5", teil_abend: "1", active: "1", [`ma_${ids.anna}`]: "1" };
+    expect((await admin("POST", "/angebot/neu", made)).statusCode).toBe(303);
+    expect((await admin("GET", "")).body).toContain("&lt;b&gt;Neu");
+    const { id } = (await db.query("SELECT id FROM booking_offers WHERE section = 'Test'")).rows[0];
+    // Nur abends buchbar, Anna arbeitet hier nur vormittags
+    expect(await times(id)).toEqual([]);
+    expect((await admin("POST", `/angebot/${id}/loeschen`)).statusCode).toBe(303);
+  });
+
+  it("löscht alte Angaben nach 90 Tagen", async () => {
+    await book((await times())[0]!.beginn);
+    const bookings = new Bookings(db, cal);
+    expect(await bookings.cleanup()).toBe(0);
+    await db.query("UPDATE bookings SET starts_at = now() - interval '91 days', ends_at = now() - interval '91 days' + interval '1 hour'");
+    expect(await bookings.cleanup()).toBe(1);
+  });
+});

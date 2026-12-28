@@ -1,0 +1,370 @@
+import { stripPrefix, TIME_ZONE, type CalendarEvent, type CalendarProvider } from "./calendar.js";
+import { HIW_PREFIX } from "./calendar-watch.js";
+import { COMPANY } from "./company.js";
+import type { Db } from "./db.js";
+import { addDays, eachDay, holidayName } from "./leave-days.js";
+import { isOwnEvent } from "./news.js";
+import { berlinDay } from "./overtime.js";
+import { newToken, sha256 } from "./password.js";
+
+/** Online-Terminbuchung: freie Zeiten aus dem Firmenkalender, buchen und absagen. Siehe docs/terminbuchung.md. */
+
+export const PARTS = ["vormittag", "nachmittag", "abend"] as const;
+export type Part = (typeof PARTS)[number];
+export const PLACES = ["showroom", "vorort", "telefon"] as const;
+export type Place = (typeof PLACES)[number];
+/** Wochentag (1 = Montag … 7 = Sonntag) → Tageszeit → [von, bis] als „HH:MM“ */
+export type Hours = Record<string, Partial<Record<Part, [string, string]>>>;
+
+/** So lange nach dem Termin werden die Angaben des Kunden gelöscht */
+export const KEEP_DAYS = 90;
+/** Mehr offene Termine kann eine E-Mail-Adresse nicht belegen */
+const MAX_OPEN = 3;
+/** So lange gilt die geladene Terminliste beim Ansehen; beim Buchen wird immer frisch geladen */
+const CACHE_MS = 60_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+export class BookingError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface Settings {
+  enabled: boolean;
+  horizonDays: number;
+  leadHours: number;
+  cancelHours: number;
+  stepMinutes: number;
+  blockUnassigned: boolean;
+  mailTo: string | null;
+}
+
+export interface Staff {
+  userId: string;
+  displayName: string;
+  publicName: string;
+  email: string | null;
+  active: boolean;
+  hours: Hours;
+  hiwKategorie: number | null;
+  hiwKategorieName: string | null;
+  hiwKategorieFarbe: string | null;
+}
+
+export interface Offer {
+  id: string;
+  position: number;
+  section: string;
+  title: string;
+  description: string;
+  minutes: number;
+  bufferMinutes: number;
+  place: Place;
+  parts: Part[];
+  active: boolean;
+  staff: string[];
+}
+
+export interface Booking {
+  id: string;
+  offerTitle: string;
+  place: Place;
+  userId: string;
+  staffName: string;
+  staffEmail: string | null;
+  startsAt: Date;
+  endsAt: Date;
+  name: string;
+  email: string;
+  phone: string;
+  address: string | null;
+  message: string | null;
+  eventId: string;
+  cancelledAt: Date | null;
+}
+
+export interface Customer {
+  name: string;
+  email: string;
+  phone: string;
+  address: string | null;
+  message: string | null;
+}
+
+export interface Slot {
+  start: Date;
+  end: Date;
+  part: Part;
+  /** Mitarbeiter, die dann frei sind; wer an dem Tag am wenigsten vorhat, zuerst */
+  staff: Staff[];
+}
+
+export const getSettings = async (db: Db): Promise<Settings> => (await db.query(
+  `SELECT enabled, horizon_days AS "horizonDays", lead_hours AS "leadHours", cancel_hours AS "cancelHours",
+     step_minutes AS "stepMinutes", block_unassigned AS "blockUnassigned", mail_to AS "mailTo" FROM booking_settings`)).rows[0];
+
+export const getStaff = async (db: Db): Promise<Staff[]> => (await db.query(
+  `SELECT s.user_id AS "userId", u.display_name AS "displayName", s.public_name AS "publicName", u.email, u.active, s.hours,
+     u.hiw_kategorie AS "hiwKategorie", u.hiw_kategorie_name AS "hiwKategorieName", u.hiw_kategorie_farbe AS "hiwKategorieFarbe"
+   FROM booking_staff s JOIN users u ON u.id = s.user_id ORDER BY u.display_name`)).rows;
+
+export const getOffers = async (db: Db): Promise<Offer[]> => (await db.query(
+  `SELECT o.id, o.position, o.section, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.place, o.parts, o.active,
+     coalesce(array_agg(s.user_id::text) FILTER (WHERE s.user_id IS NOT NULL), '{}') AS staff
+   FROM booking_offers o LEFT JOIN booking_offer_staff s ON s.offer_id = o.id GROUP BY o.id ORDER BY o.position, o.title`)).rows;
+
+const bookingColumns = `b.id, b.offer_title AS "offerTitle", b.place, b.user_id AS "userId", b.staff_name AS "staffName", u.email AS "staffEmail",
+  b.starts_at AS "startsAt", b.ends_at AS "endsAt", b.name, b.email, b.phone, b.address, b.message,
+  b.calendar_event_id AS "eventId", b.cancelled_at AS "cancelledAt"`;
+const fromBookings = `SELECT ${bookingColumns} FROM bookings b JOIN users u ON u.id = b.user_id`;
+
+export const upcomingBookings = async (db: Db): Promise<Booking[]> =>
+  (await db.query(`${fromBookings} WHERE b.ends_at > now() AND b.cancelled_at IS NULL ORDER BY b.starts_at`)).rows;
+export const bookingById = async (db: Db, id: string): Promise<Booking | undefined> =>
+  (await db.query(`${fromBookings} WHERE b.id = $1`, [id])).rows[0];
+export const bookingByToken = async (db: Db, token: string): Promise<Booking | undefined> =>
+  (await db.query(`${fromBookings} WHERE b.token_hash = $1`, [sha256(token)])).rows[0];
+
+/** Ohne HIW-Farbe lassen sich die Termine eines Mitarbeiters nicht erkennen: Dann darf ihn niemand buchen. */
+export const bookable = (s: Staff) => s.active && s.hiwKategorie !== null && !!s.hiwKategorieName;
+
+// ---------- Rechnen mit Zeiten ----------
+
+const localStamp = new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE, dateStyle: "short", timeStyle: "medium" });
+/** Abstand der deutschen Zeit zu UTC in Millisekunden */
+const offset = (ms: number) => Date.parse(`${localStamp.format(ms).replace(" ", "T")}Z`) - Math.floor(ms / 1000) * 1000;
+
+/** Uhrzeit in Deutschland („2027-01-05“, 540 = 9 Uhr) als Zeitpunkt, auch bei Sommerzeit */
+export function berlinTime(day: string, minutes: number): Date {
+  const wall = Date.parse(`${day}T00:00:00Z`) + minutes * MINUTE;
+  return new Date(wall - offset(wall - offset(wall)));
+}
+
+export const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const weekday = (day: string) => String(new Date(`${day}T00:00:00Z`).getUTCDay() || 7);
+
+/** Zeitraum eines Termins; ganztägige gelten den ganzen Tag in deutscher Zeit */
+function span(e: CalendarEvent): [number, number] {
+  if (!e.allDay) return [Date.parse(e.start), Date.parse(e.end)];
+  return [berlinTime(e.start.slice(0, 10), 0).getTime(), berlinTime(e.end.slice(0, 10), 0).getTime()];
+}
+
+/** Termin ohne erkennbaren Mitarbeiter: keine HIW-Farbe, kein „[Name]“ und nicht aus der App */
+export const isUnassigned = (e: CalendarEvent) => e.hiwKategorie === null && !HIW_PREFIX.test(e.title) && !e.createdById;
+
+/** Alles, was zum Rechnen nötig ist; ohne Datenbank, damit es sich gut testen lässt */
+export interface SlotInput {
+  offer: Offer;
+  staff: Staff[];
+  settings: Settings;
+  events: CalendarEvent[];
+  /** Betriebsferien */
+  closed: { from: string; to: string }[];
+  /** Abstand, den schon gebuchte Online-Termine brauchen (Termin-ID → Minuten) */
+  buffers: Map<string, number>;
+  now: Date;
+}
+
+export function freeSlots(i: SlotInput): Slot[] {
+  const { offer, settings } = i;
+  const today = berlinDay(i.now);
+  const earliest = i.now.getTime() + settings.leadHours * HOUR;
+  const people = i.staff.filter((s) => bookable(s) && offer.staff.includes(s.userId)).map((s) => ({
+    staff: s,
+    busy: i.events.filter((e) => isOwnEvent(e, { id: s.userId, hiwKategorie: s.hiwKategorie, hiwKategorieName: s.hiwKategorieName })
+      || (settings.blockUnassigned && !e.allDay && isUnassigned(e))).map((e) => {
+      const [from, to] = span(e);
+      const buffer = (i.buffers.get(e.id) ?? 0) * MINUTE;
+      return [from - buffer, to + buffer] as const;
+    }),
+  }));
+  const slots: Slot[] = [];
+  for (const day of eachDay(today, addDays(today, settings.horizonDays))) {
+    if (holidayName(day) || i.closed.some((c) => c.from <= day && day <= c.to)) continue;
+    const found = new Map<number, Slot & { load: Map<string, number> }>();
+    const dayStart = berlinTime(day, 0).getTime(), dayEnd = berlinTime(addDays(day, 1), 0).getTime();
+    for (const { staff, busy } of people) {
+      const load = busy.filter(([from, to]) => from < dayEnd && to > dayStart).length;
+      for (const part of PARTS) {
+        const window = staff.hours[weekday(day)]?.[part];
+        if (!window || !offer.parts.includes(part)) continue;
+        const end = toMinutes(window[1]);
+        for (let m = toMinutes(window[0]); m + offer.minutes <= end; m += settings.stepMinutes) {
+          const from = berlinTime(day, m).getTime();
+          const to = from + offer.minutes * MINUTE;
+          const buffer = offer.bufferMinutes * MINUTE;
+          if (from < earliest || busy.some(([a, b]) => a < to + buffer && b > from - buffer)) continue;
+          const slot = found.get(from) ?? { start: new Date(from), end: new Date(to), part, staff: [] as Staff[], load: new Map<string, number>() };
+          if (!slot.load.has(staff.userId)) slot.staff.push(staff);
+          slot.load.set(staff.userId, load);
+          found.set(from, slot);
+        }
+      }
+    }
+    for (const { load, ...slot } of [...found.values()].sort((a, b) => a.start.getTime() - b.start.getTime())) {
+      slot.staff.sort((a, b) => load.get(a.userId)! - load.get(b.userId)!);
+      slots.push(slot);
+    }
+  }
+  return slots;
+}
+
+// ---------- Texte ----------
+
+export const placeText: Record<Place, string> = { showroom: "Im Showroom", vorort: "Bei Ihnen vor Ort", telefon: "Telefonisch" };
+
+export const whereText = (b: Pick<Booking, "place" | "address" | "phone">) =>
+  b.place === "showroom" ? `${COMPANY.name}, ${COMPANY.street}, ${COMPANY.city}`
+    : b.place === "vorort" ? b.address ?? "" : `Wir rufen Sie an: ${b.phone}`;
+
+/** „Dienstag, 5. Januar 2027, 10:00 bis 11:00 Uhr“ */
+export function whenText(b: Pick<Booking, "startsAt" | "endsAt">) {
+  const day = new Intl.DateTimeFormat("de-DE", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const time = new Intl.DateTimeFormat("de-DE", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
+  return `${day.format(b.startsAt)}, ${time.format(b.startsAt)} bis ${time.format(b.endsAt)} Uhr`;
+}
+
+/**
+ * Der Abgleich mit HIW liest „HIW-Kunde 12345:“ und Zeilen mit „---“ aus der Notiz. Was ein Besucher der Website
+ * eintippt, darf dort nichts auslösen (z. B. einen fremden Kunden verknüpfen).
+ */
+const harmless = (s: string) => s.replace(/HIW[^\p{L}\p{N}]*(?=Kunde|Nr)/giu, "").replace(/-{3,}/g, "–");
+
+/** Notiz im Kalender. Die Zeile „Kunde: …“ hat die Form, die der Lieferschein der App versteht; sie darf nicht am Anfang stehen. */
+export const eventNote = (offer: Pick<Offer, "title" | "place">, c: Customer) => [
+  "Online gebucht über die Website",
+  `${offer.title} (${placeText[offer.place]})`,
+  harmless(`Kunde: ${[c.name, c.address, `Tel. ${c.phone}`].filter(Boolean).join(", ")}`),
+  `E-Mail: ${c.email}`,
+  ...(c.message ? [harmless(`Nachricht: ${c.message}`)] : []),
+].join("\n");
+
+// ---------- Buchen und absagen ----------
+
+export class Bookings {
+  private cache: { until: number; key: string; events: Promise<CalendarEvent[]> } | null = null;
+
+  constructor(private db: Db, private calendar: CalendarProvider | null) {}
+
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** Nacheinander, sonst könnten zwei Besucher gleichzeitig dieselbe Zeit bekommen (es läuft nur ein App-Server) */
+  private oneByOne<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(work);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  private cal() {
+    if (!this.calendar) throw new BookingError(503, "Die Online-Buchung ist gerade nicht möglich. Bitte rufen Sie uns an.");
+    return this.calendar;
+  }
+
+  /** Mit Rand davor und danach, damit auch Termine zählen, die nur mit ihrem Abstand hineinragen */
+  private events(from: Date, to: Date, fresh: boolean) {
+    const load = () => this.cal().list(new Date(from.getTime() - 24 * HOUR), new Date(to.getTime() + 24 * HOUR));
+    if (fresh) return load();
+    const key = berlinDay(from) + berlinDay(to);
+    if (this.cache?.key === key && this.cache.until > Date.now()) return this.cache.events;
+    const entry = { key, until: Date.now() + CACHE_MS, events: load() };
+    this.cache = entry;
+    entry.events.catch(() => { if (this.cache === entry) this.cache = null; });
+    return entry.events;
+  }
+
+  async slots(offerId: string, o: { fresh?: boolean; preview?: boolean; now?: Date } = {}): Promise<{ offer: Offer; slots: Slot[] }> {
+    const now = o.now ?? new Date();
+    const [settings, staff, offers] = await Promise.all([getSettings(this.db), getStaff(this.db), getOffers(this.db)]);
+    const offer = offers.find((x) => x.id === offerId && (x.active || o.preview));
+    if (!settings.enabled && !o.preview) throw new BookingError(503, "Die Online-Buchung ist zurzeit ausgeschaltet. Bitte rufen Sie uns an.");
+    if (!offer) throw new BookingError(404, "Dieses Angebot gibt es nicht mehr.");
+    const last = addDays(berlinDay(now), settings.horizonDays);
+    const [events, closed, buffers] = await Promise.all([
+      this.events(now, berlinTime(addDays(last, 1), 0), !!o.fresh),
+      this.db.query(`SELECT to_char(from_date, 'YYYY-MM-DD') AS "from", to_char(to_date, 'YYYY-MM-DD') AS "to" FROM leave_blocks WHERE kind = 'ferien'`),
+      this.db.query("SELECT calendar_event_id AS id, buffer_minutes AS minutes FROM bookings WHERE cancelled_at IS NULL AND ends_at > now() - interval '1 day'"),
+    ]);
+    return {
+      offer,
+      slots: freeSlots({ offer, staff, settings, events, closed: closed.rows, now, buffers: new Map(buffers.rows.map((r) => [r.id, r.minutes])) }),
+    };
+  }
+
+  /** Bucht verbindlich. Der Kalender wird dabei frisch geladen; immer nur eine Buchung auf einmal. */
+  async book(offerId: string, start: Date, c: Customer): Promise<{ booking: Booking; token: string; event: CalendarEvent }> {
+    const calendar = this.cal();
+    return this.oneByOne(async () => {
+      const q = this.db;
+      const { offer, slots } = await this.slots(offerId, { fresh: true });
+      if (offer.place === "vorort" && !c.address) throw new BookingError(400, "Bitte geben Sie die Adresse an, zu der wir kommen sollen.");
+      const slot = slots.find((s) => s.start.getTime() === start.getTime());
+      if (!slot) throw new BookingError(409, "Diese Zeit ist leider gerade vergeben worden. Bitte wählen Sie eine andere.");
+      const open = await q.query("SELECT count(*)::int AS n FROM bookings WHERE lower(email) = lower($1) AND cancelled_at IS NULL AND ends_at > now()", [c.email]);
+      if (open.rows[0].n >= MAX_OPEN) throw new BookingError(409, `Mit dieser E-Mail-Adresse sind schon ${MAX_OPEN} Termine gebucht. Bitte rufen Sie uns an.`);
+
+      const staff = slot.staff[0]!;
+      const event = await calendar.create({
+        // HIW zeigt höchstens 40 Zeichen, deshalb steht der Kunde vorn
+        title: stripPrefix(`${c.name}: ${offer.title}`) || offer.title,
+        start: slot.start.toISOString(),
+        end: slot.end.toISOString(),
+        location: offer.place === "telefon" ? null : whereText({ place: offer.place, address: c.address, phone: c.phone }),
+        description: eventNote(offer, c),
+        hiwKategorie: { nr: staff.hiwKategorie!, name: staff.hiwKategorieName!, color: staff.hiwKategorieFarbe },
+      }, { id: staff.userId, name: staff.displayName });
+      this.cache = null;
+      try {
+        const token = newToken();
+        const r = await q.query(
+          `INSERT INTO bookings (token_hash, offer_id, offer_title, place, buffer_minutes, user_id, staff_name, starts_at, ends_at,
+             name, email, phone, address, message, calendar_event_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+          [sha256(token), offer.id, offer.title, offer.place, offer.bufferMinutes, staff.userId, staff.publicName, slot.start, slot.end,
+            c.name, c.email, c.phone, c.address, c.message, event.id]);
+        return { booking: (await bookingById(q, r.rows[0].id))!, token, event };
+      } catch (e) {
+        // Ohne Buchung darf auch kein Termin im Kalender stehen bleiben
+        await calendar.remove(event.id).catch(() => {});
+        throw e;
+      }
+    });
+  }
+
+  /**
+   * Beginn und Ende, wie sie jetzt im Firmenkalender stehen: Das Büro kann den Termin dort verschoben haben.
+   * Ohne Kalender gilt die gebuchte Zeit.
+   */
+  async current(b: Booking): Promise<Booking> {
+    const e = b.cancelledAt ? null : await this.calendar?.get(b.eventId).catch(() => null);
+    return e && !e.allDay ? { ...b, startsAt: new Date(e.start), endsAt: new Date(e.end) } : b;
+  }
+
+  /** Sagt ab und gibt die Zeit im Kalender wieder frei; undefined = war schon abgesagt */
+  async cancel(id: string, by: "kunde" | "firma"): Promise<{ booking: Booking; event: CalendarEvent | null } | undefined> {
+    const calendar = this.cal();
+    return this.oneByOne(async () => {
+      const q = this.db;
+      const saved = await bookingById(q, id);
+      if (!saved || saved.cancelledAt) return undefined;
+      const event = await calendar.get(saved.eventId);
+      const booking = event && !event.allDay ? { ...saved, startsAt: new Date(event.start), endsAt: new Date(event.end) } : saved;
+      if (by === "kunde") {
+        const { cancelHours } = await getSettings(q);
+        if (!cancellable(booking, cancelHours)) throw new BookingError(409, "Online lässt sich dieser Termin nicht mehr absagen. Bitte rufen Sie uns an.");
+      }
+      if (event) await calendar.remove(event.id);
+      this.cache = null;
+      await q.query("UPDATE bookings SET cancelled_at = now(), cancelled_by = $2 WHERE id = $1", [id, by]);
+      return { booking, event };
+    });
+  }
+
+  /** Angaben von Kunden löschen, deren Termin lange vorbei ist */
+  async cleanup() {
+    return (await this.db.query("DELETE FROM bookings WHERE ends_at < now() - make_interval(days => $1)", [KEEP_DAYS])).rowCount ?? 0;
+  }
+}
+
+export const cancellable = (b: Pick<Booking, "startsAt">, cancelHours: number) => b.startsAt.getTime() - Date.now() >= cancelHours * HOUR;
