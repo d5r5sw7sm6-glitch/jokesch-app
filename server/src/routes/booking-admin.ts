@@ -45,7 +45,7 @@ const settingsForm = z.object({
 });
 const offerForm = z.object({
   title: text(120, "Bitte einen Titel angeben"), description: z.string().trim().max(600),
-  minutes: number(5, 480, "Dauer"), buffer: number(0, 240, "Abstand"), place: z.enum(PLACES), position: number(0, 9999, "Reihenfolge"),
+  minutes: number(5, 480, "Dauer"), buffer: number(0, 240, "Abstand"), position: number(0, 9999, "Reihenfolge"),
 });
 
 const date = z.string().refine((s) => /^20\d\d-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)), "Bitte ein Datum angeben");
@@ -129,7 +129,7 @@ ${asked ? `<h2>Offene Anfragen für den Abend</h2>${asked}` : ""}
 <h2>Mitarbeiter und Zeitfenster</h2><div class="card">${staff.map((x) => `<a class="row" href="${BASE}/mitarbeiter/${x.userId}"><span>${esc(x.displayName)}</span><span class="${ready.has(x.userId) ? "muted" : "err"}">${
       !bookable(x) ? "keine HIW-Farbe" : ready.has(x.userId) ? `${offers.filter((f) => f.staff.includes(x.userId)).length} Angebote` : "keine Zeitfenster"}</span></a>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}</div>
 ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarbeiter"><label for="user">Mitarbeiter hinzufügen</label><select id="user" name="user">${users.rows.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><button class="plain">Hinzufügen</button></form>` : ""}
-<h2>Beratungsangebote</h2><div class="card">${offers.map((x) => `<a class="row" href="${BASE}/angebot/${x.id}"><span>${esc(x.title)}<br><span class="muted">${placeText[x.place]}</span></span><span class="muted">${x.active ? `${x.minutes} Min.` : "ausgeblendet"}</span></a>`).join("")}</div>
+<h2>Beratungsangebote</h2><div class="card">${offers.map((x) => `<a class="row" href="${BASE}/angebot/${x.id}"><span>${esc(x.title)}<br><span class="muted">${x.places.map((p) => placeText[p]).join(", ")}</span></span><span class="muted">${x.active ? `${x.minutes} Min.` : "ausgeblendet"}</span></a>`).join("")}</div>
 <p><a href="${BASE}/angebot/neu">Neues Angebot</a></p>
 <h2>Regeln</h2><form method="post" action="${BASE}/regeln"><div class="two">
 <div><label for="horizon">Höchstens so viele Tage im Voraus</label><input id="horizon" name="horizon" type="number" min="1" max="60" value="${s.horizonDays}"></div>
@@ -287,7 +287,7 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 
   // ---------- Angebote ----------
 
-  const blank: Offer = { id: "neu", position: 0, title: "", description: "", minutes: 30, bufferMinutes: 0, place: "showroom", parts: [...PARTS], active: true, staff: [] };
+  const blank: Offer = { id: "neu", position: 0, title: "", description: "", minutes: 30, bufferMinutes: 0, places: ["showroom"], parts: [...PARTS], active: true, staff: [] };
 
   async function offerPage(reply: FastifyReply, id: string, error = "") {
     const [offers, staff] = await Promise.all([getOffers(db), getStaff(db)]);
@@ -300,8 +300,8 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 <label for="description">Beschreibung</label><textarea id="description" name="description" rows="3" maxlength="600">${esc(x.description)}</textarea>
 <div class="two"><div><label for="minutes">Dauer in Minuten</label><input id="minutes" name="minutes" type="number" min="5" max="480" value="${x.minutes}"></div>
 <div><label for="buffer">Freier Abstand davor und danach (Minuten)</label><input id="buffer" name="buffer" type="number" min="0" max="240" value="${x.bufferMinutes}"></div>
-<div><label for="place">Wo</label><select id="place" name="place">${PLACES.map((p) => `<option value="${p}"${p === x.place ? " selected" : ""}>${{ showroom: "Im Showroom", vorort: "Beim Kunden", telefon: "Telefon" }[p]}</option>`).join("")}</select></div>
 <div><label for="position">Reihenfolge</label><input id="position" name="position" type="number" min="0" max="9999" value="${x.position}"></div></div>
+<h2>Wo</h2><p class="muted">Bei mehreren Orten wählt der Kunde.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${x.places.includes(p) ? " checked" : ""}> ${{ showroom: "Im Showroom", vorort: "Beim Kunden", telefon: "Am Telefon" }[p]}</label>`).join("")}
 <h2>Buchbar</h2>${PARTS.map((p) => `<label class="box"><input type="checkbox" name="teil_${p}" value="1"${x.parts.includes(p) ? " checked" : ""}> ${partText[p]}</label>`).join("")}
 <h2>Mitarbeiter</h2><p class="muted">Ist einer von ihnen frei, wird die Zeit angeboten.</p>${staff.map((s) => `<label class="box"><input type="checkbox" name="ma_${s.userId}" value="1"${x.staff.includes(s.userId) ? " checked" : ""}> ${esc(s.displayName)}</label>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}
 <label class="box" style="margin-top:20px"><input type="checkbox" name="active" value="1"${x.active ? " checked" : ""}> Auf der Website zeigen</label>
@@ -335,12 +335,14 @@ ${id === "neu" ? "" : `<details><summary>Angebot löschen</summary><form method=
   route("POST", "/angebot/:id", async ({ reply, id, form }) => {
     const f = offerForm.parse({ description: "", ...form });
     const parts = PARTS.filter((p) => form[`teil_${p}`]);
-    const values = [f.title, f.description, f.minutes, f.buffer, f.place, f.position, parts, !!form.active];
+    const places = PLACES.filter((p) => form[`ort_${p}`]);
+    if (!places.length) throw new BookingError(400, "Bitte mindestens einen Ort ankreuzen.");
+    const values = [f.title, f.description, f.minutes, f.buffer, places, f.position, parts, !!form.active];
     await tx(db, async (c) => {
       const r = id === "neu"
-        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, place, position, parts, active)
+        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, places, position, parts, active)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, values)
-        : await c.query(`UPDATE booking_offers SET title = $1, description = $2, minutes = $3, buffer_minutes = $4, place = $5,
+        : await c.query(`UPDATE booking_offers SET title = $1, description = $2, minutes = $3, buffer_minutes = $4, places = $5,
             position = $6, parts = $7, active = $8 WHERE id = $9 RETURNING id`, [...values, id]);
       const saved = r.rows[0]?.id;
       if (!saved) throw new BookingError(404, "Dieses Angebot gibt es nicht mehr.");
