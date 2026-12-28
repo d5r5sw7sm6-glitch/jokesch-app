@@ -28,6 +28,7 @@ Beim Buchen lädt der Server den Kalender noch einmal frisch, und Buchungen lauf
 
 - **Ein- und Ausschalten.** Ausgeschaltet zeigt die Website ihr Anfrageformular.
 - **Mitarbeiter:** Name für Kunden (steht dort als „Ihr Fachplaner“, also Vor- und Nachname), je Wochentag vormittags, nachmittags und abends mit Uhrzeit, dazu die Angebote.
+- **Angebote:** Titel, Dauer, Mitarbeiter und die Orte (Showroom, beim Kunden, Telefon). Bei mehreren Orten wählt der Kunde.
 - **Angebote:** Text, Dauer, Ort (Showroom, beim Kunden, Telefon; danach wählt der Kunde zuerst), Abstand davor und danach (z. B. Anfahrt), Tageszeiten. Unten stehen die freien Zeiten im
   Moment samt Mitarbeiter. Damit lässt sich vor dem Einschalten prüfen, ob die Belegung stimmt.
 - **Regeln:** Tage im Voraus (21), Vorlauf (14 Stunden), Absagefrist (1 Stunde), Abstand der Zeiten (60 Minuten), Empfänger

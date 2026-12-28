@@ -31,6 +31,9 @@ struct DeliveryNoteEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if model.step != .check {
                 if !cramped { footer } else if NoteLayout.isPhone { keyboardBar }
+            } else if model.isLocked && cramped && NoteLayout.isPhone && !flat {
+                // Quer bliebe damit kein Platz für das E-Mail-Feld, dort schließt die Eingabetaste
+                keyboardBar
             }
         }
         .background(Color.jkBackground.ignoresSafeArea())

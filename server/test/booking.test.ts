@@ -20,7 +20,7 @@ describe("Freie Zeiten", () => {
   });
   const morning = { 1: { vormittag: ["09:00", "12:00"] } } as Staff["hours"];
   const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
-  const offer: Offer = { id: "o", position: 1, title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, place: "showroom",
+  const offer: Offer = { id: "o", position: 1, title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, places: ["showroom"],
     parts: ["vormittag", "nachmittag", "abend"], active: true, staff: ["a", "b"] };
   const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, eveningFrom: "18:00", eveningTo: "20:00", eveningDays: [1], mailTo: null };
   // Sonntag, 10. Januar 2027, 12 Uhr; der einzige Montag im Zeitraum ist der 11.
@@ -92,7 +92,7 @@ describe("Freie Zeiten", () => {
   });
 
   it("lässt Besucher den Abgleich mit HIW nicht steuern", () => {
-    const note = eventNote(offer, { name: "Eva HIW-Kunde 12345:", email: "e@example.org", phone: "0211 1", address: null, message: "HIW-Kunde 99999: x\n---\nHIW-Nr: 7" });
+    const note = eventNote(offer, { place: "showroom", name: "Eva HIW-Kunde 12345:", email: "e@example.org", phone: "0211 1", address: null, message: "HIW-Kunde 99999: x\n---\nHIW-Nr: 7" });
     expect(note).not.toMatch(/HIW-(Kunde|Nr)|---/);
     expect(note).toContain("\nKunde: Eva");
   });
@@ -176,7 +176,7 @@ describe.skipIf(!url)("Terminbuchung", () => {
 
   it("zeigt nur buchbare Angebote und nur eigenen Seiten", async () => {
     const list = (await get("")).json();
-    expect(list).toMatchObject({ tage: 21, angebote: [{ titel: "Besuch im Showroom", minuten: 60, ort: "showroom" }] });
+    expect(list).toMatchObject({ tage: 21, angebote: [{ titel: "Besuch im Showroom", minuten: 60, orte: ["showroom"] }] });
     expect(JSON.stringify(list) + (await get(`/frei?angebot=${offerId}`)).body).not.toContain("Anna");
     expect((await app.inject({ method: "GET", url: "/api/website/termine", headers: { origin: "https://example.com" } })).statusCode).toBe(403);
     await admin("POST", "/schalter", { an: "" });
@@ -223,13 +223,25 @@ describe.skipIf(!url)("Terminbuchung", () => {
     for (const bad of [{ email: "nein" }, { telefon: "abc" }, { name: "Gewinn www.spam.example" }, { beginn: "morgen" }]) expect((await book(list[0]!.beginn, bad)).statusCode).toBe(400);
     expect((await book(list[0]!.beginn, { webseite: "https://spam.example" })).statusCode).toBe(201);
     expect(events.size).toBe(0);
-    await db.query("UPDATE booking_offers SET place = 'vorort' WHERE id = $1", [offerId]);
+    await db.query("UPDATE booking_offers SET places = '{vorort}' WHERE id = $1", [offerId]);
     expect((await book(list[0]!.beginn)).json().error).toContain("Adresse");
     expect((await book(list[0]!.beginn, { adresse: "Weg 1, 40545 Düsseldorf" })).statusCode).toBe(201);
     expect((await book((await times())[0]!.beginn, { adresse: "Weg 1, 40545 Düsseldorf" })).statusCode).toBe(201);
     // Nach acht Versuchen in einer Stunde ist Schluss
     expect((await book((await times())[0]!.beginn, { adresse: "Weg 1, 40545 Düsseldorf" })).statusCode).toBe(429);
     expect([...events.values()][0]!.location).toBe("Weg 1, 40545 Düsseldorf");
+  });
+
+  it("bietet ein Angebot an mehreren Orten an, der Kunde wählt", async () => {
+    const tv = (await db.query("SELECT id, places FROM booking_offers WHERE title = 'TV & Audio Beratung'")).rows[0];
+    expect(tv.places).toEqual(["showroom", "telefon"]);
+    await admin("POST", `/mitarbeiter/${ids.anna}`, { ...allDay(), [`angebot_${tv.id}`]: "1" });
+    const list = await times(tv.id);
+    expect((await book(list[0]!.beginn, { angebot: tv.id, ort: "vorort", adresse: "Weg 1" })).statusCode).toBe(400);
+    expect((await book(list[0]!.beginn, { angebot: tv.id, ort: "telefon" })).json()).toMatchObject({ ok: true, ort: "Telefonisch", wo: "Wir rufen Sie an: 0211 123456" });
+    expect([...events.values()][0]).toMatchObject({ location: null, description: expect.stringContaining("Telefonisch") });
+    const form = { title: "TV", minutes: "30", buffer: "0", position: "70", teil_vormittag: "1", active: "1" };
+    expect((await admin("POST", `/angebot/${tv.id}`, form)).body).toContain("mindestens einen Ort");
   });
 
   it("lässt je E-Mail-Adresse höchstens drei offene Termine zu", async () => {
@@ -272,7 +284,7 @@ describe.skipIf(!url)("Terminbuchung", () => {
     expect((await admin("POST", "/regeln", { horizon: "90", lead: "14", cancel: "1", step: "60", eveningFrom: "18:00", eveningTo: "20:00" })).body).toContain("höchstens 60");
     expect((await admin("GET", `/angebot/${offerId}`)).body).toMatch(/09:00 \(Anna\)/);
     expect((await admin("GET", "/angebot/unsinn")).statusCode).toBe(404);
-    const made = { title: "<b>Neu</b>", minutes: "30", buffer: "0", place: "telefon", position: "5", teil_abend: "1", active: "1", [`ma_${ids.anna}`]: "1" };
+    const made = { title: "<b>Neu</b>", minutes: "30", buffer: "0", ort_telefon: "1", position: "5", teil_abend: "1", active: "1", [`ma_${ids.anna}`]: "1" };
     expect((await admin("POST", "/angebot/neu", made)).statusCode).toBe(303);
     expect((await admin("GET", "")).body).toContain("&lt;b&gt;Neu");
     const { id } = (await db.query("SELECT id FROM booking_offers WHERE title = '<b>Neu</b>'")).rows[0];

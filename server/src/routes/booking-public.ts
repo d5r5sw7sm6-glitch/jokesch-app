@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, placeText, type Slot, whenText, whereText,
+  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, PLACES, placeText, type Slot, whenText, whereText,
 } from "../booking.js";
 import { BRAND, FONTS, LOGO } from "../brand.js";
 import { cancelledMail, confirmationMail, requestedMail, staffMail, wishMail } from "../booking-mail.js";
@@ -32,6 +32,8 @@ const name = line(80).pipe(z.string().min(2, "Bitte geben Sie Ihren Namen an.").
 const input = z.object({
   angebot: z.uuid("Bitte wählen Sie ein Angebot."),
   beginn: z.iso.datetime("Bitte wählen Sie eine Uhrzeit."),
+  /** Fehlt er, gilt der erste Ort des Angebots */
+  ort: z.enum(PLACES).optional(),
   name,
   email: line(200).pipe(z.email("Bitte prüfen Sie Ihre E-Mail-Adresse.")),
   telefon: line(40).pipe(z.string().regex(/^[+0-9][0-9 ()/.-]{4,}$/, "Bitte geben Sie eine Telefonnummer an.")),
@@ -118,7 +120,7 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     return {
       tage: settings.horizonDays,
       angebote: !settings.enabled ? [] : offers.filter((x) => x.active && x.staff.some((id) => ready.has(id))).map((x) => ({
-        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, ort: x.place,
+        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, orte: x.places,
       })),
     };
   });
@@ -136,7 +138,8 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     if (d.webseite) return reply.code(201).send({ ok: true });
     // Ohne Adresse des Servers gäbe es keinen Link zum Absagen
     if (!o.publicUrl) throw new BookingError(503, "Die Online-Buchung ist gerade nicht möglich. Bitte rufen Sie uns an.");
-    const customer = { name: d.name, email: d.email, phone: d.telefon, address: d.adresse || null, message: d.nachricht || null };
+    const place = d.ort ?? (await getOffers(o.db)).find((x) => x.id === d.angebot)?.places[0] ?? "showroom";
+    const customer = { place, name: d.name, email: d.email, phone: d.telefon, address: d.adresse || null, message: d.nachricht || null };
     if (d.anfrage) {
       const { wish, staff } = await o.bookings.request(d.angebot, new Date(d.beginn), customer);
       const mailed = await deliver(o, req.log, requestedMail(wish));

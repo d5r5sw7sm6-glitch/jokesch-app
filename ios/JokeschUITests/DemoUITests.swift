@@ -403,6 +403,31 @@ final class DemoUITests: XCTestCase {
         shot("chat-neu-geoeffnet")
     }
 
+    /// Alle Reaktionen stehen im Menü einer Nachricht in einer Reihe
+    func testChatReaktionen() {
+        launch()
+        openTab("Chat")
+        element("Heimkino Untergeschoss").tap()
+        let message = app.staticTexts["Kalibrierung mache ich übermorgen."]
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        message.press(forDuration: 1.2)
+        let first = app.buttons["👍"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "Menü fehlt")
+        shot("chat-reaktionen")
+        var right = first.frame.minX - 1
+        for emoji in ["👍", "❤️", "😂", "🎉", "🙏"] {
+            let button = app.buttons[emoji]
+            XCTAssertTrue(button.exists && button.isHittable, "\(emoji) ist nicht zu sehen")
+            XCTAssertEqual(button.frame.midY, first.frame.midY, accuracy: 2, "\(emoji) steht nicht in der Reihe")
+            XCTAssertGreaterThan(button.frame.minX, right, "\(emoji) steht nicht neben dem vorigen")
+            right = button.frame.minX
+        }
+        app.buttons["🙏"].tap()
+        expect("🙏 von")
+        XCTAssertTrue(app.buttons["Text kopieren"].waitForNonExistence(timeout: 5), "Menü bleibt nach dem Antippen offen")
+        shot("chat-reaktion-gesetzt")
+    }
+
     // MARK: Sicherheit
 
     func testSicherheit() {
@@ -930,6 +955,12 @@ final class DemoUITests: XCTestCase {
         mail.tap()
         mail.typeText("kunde@example.com")
         XCTAssertTrue(app.switches["AGB mitschicken"].exists)
+        if isPhone {
+            // Die Eingabetaste schließt die Tastatur auch, quer ist sie der einzige Weg
+            mail.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Eingabetaste schließt die Tastatur nicht")
+            mail.tap()
+        }
         hideKeyboard()
         shot("lieferschein-07-versand")
         app.buttons["Senden und speichern"].tap()
@@ -1061,10 +1092,11 @@ final class DemoUITests: XCTestCase {
     }
 
     private func hideKeyboard() {
-        // iPhone: eigener Knopf über der Tastatur; beim E-Mail-Feld schließt die Eingabetaste
+        // iPhone: eigener Knopf über der Tastatur
         if isPhone {
             let done = app.buttons["Tastatur schließen"].firstMatch
-            done.waitForExistence(timeout: 3) ? done.tap() : app.typeText("\n")
+            XCTAssertTrue(done.waitForExistence(timeout: 5), "Knopf zum Schließen der Tastatur fehlt")
+            done.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Tastatur lässt sich nicht schließen")
             return
         }
