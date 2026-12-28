@@ -7,6 +7,10 @@ CREATE TABLE booking_settings (
   cancel_hours     integer NOT NULL DEFAULT 1 CHECK (cancel_hours BETWEEN 0 AND 336),    -- Absage bis so viele Stunden vorher
   step_minutes     integer NOT NULL DEFAULT 60 CHECK (step_minutes IN (15, 30, 60)),     -- Abstand der angebotenen Zeiten
   block_unassigned boolean NOT NULL DEFAULT true,   -- Termine mit Uhrzeit, die niemandem zugeordnet sind, sperren alle
+  -- abends auf Anfrage: Kunden wünschen sich eine Zeit, ein Mitarbeiter sagt zu oder ab; leere Tage = aus
+  evening_from     text NOT NULL DEFAULT '18:00',
+  evening_to       text NOT NULL DEFAULT '20:00',
+  evening_days     integer[] NOT NULL DEFAULT '{1,2,3,4,5}' CHECK (evening_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]),
   mail_to          text                             -- zusätzlicher Empfänger für Buchungen und Absagen
 );
 INSERT INTO booking_settings DEFAULT VALUES;
@@ -74,6 +78,25 @@ CREATE TABLE bookings (
 );
 CREATE INDEX bookings_start_idx ON bookings(starts_at);
 CREATE INDEX bookings_event_idx ON bookings(calendar_event_id);
+
+-- Anfragen für den Abend; 90 Tage nach dem Wunschtermin löscht der Server sie
+CREATE TABLE booking_requests (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  offer_id     uuid REFERENCES booking_offers(id) ON DELETE SET NULL,
+  offer_title  text NOT NULL,
+  place        text NOT NULL,
+  starts_at    timestamptz NOT NULL,
+  ends_at      timestamptz NOT NULL,
+  name         text NOT NULL,
+  email        text NOT NULL,
+  phone        text NOT NULL,
+  address      text,
+  message      text,
+  status       text NOT NULL DEFAULT 'offen' CHECK (status IN ('offen', 'zugesagt', 'abgelehnt')),
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  CHECK (ends_at > starts_at)
+);
+CREATE INDEX booking_requests_open_idx ON booking_requests(starts_at) WHERE status = 'offen';
 
 INSERT INTO booking_offers (position, title, description, minutes, buffer_minutes, place) VALUES
   (10, 'Termin vor Ort', 'Wir kommen zu Ihnen nach Hause oder auf Ihre Baustelle, im Umkreis von 100 km um Düsseldorf. Für andere Orte rufen Sie uns bitte an.', 60, 30, 'vorort'),

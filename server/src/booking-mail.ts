@@ -1,5 +1,5 @@
 import { BRAND, LOGO } from "./brand.js";
-import { type Booking, customerFacts, placeText, whenText, whereText } from "./booking.js";
+import { type Booking, customerFacts, placeText, type Wish, whenText, whereText } from "./booking.js";
 import { COMPANY, OFFICE_EMAIL } from "./company.js";
 import { esc } from "./html.js";
 import type { Mail } from "./mail.js";
@@ -88,6 +88,49 @@ export function cancelledMail(b: Booking, by: "kunde" | "firma"): Mail {
         : `Guten Tag ${b.name}, leider müssen wir diesen Termin absagen. Bitte entschuldigen Sie die Umstände.`,
       facts: customerFacts(b).slice(0, 2),
       outro: `${by === "kunde" ? "Einen neuen Termin können Sie jederzeit auf unserer Website buchen." : `Für einen neuen Termin rufen Sie uns gern an: ${COMPANY.phone}`}`,
+    }),
+  };
+}
+
+const wishFacts = (w: Wish): [string, string][] => [
+  ["Termin", w.offerTitle],
+  ["Ihr Wunsch", whenText(w)],
+  ["Wo", `${placeText[w.place]}\n${whereText(w)}`],
+];
+
+export function requestedMail(w: Wish): Mail {
+  return {
+    to: w.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Ihre Anfrage für ${whenText(w)}`,
+    ...body({
+      title: "Ihre Anfrage ist da",
+      intro: `Guten Tag ${w.name}, vielen Dank für Ihre Anfrage. Der Termin steht noch nicht fest. Wir prüfen ihn und melden uns per E-Mail.`,
+      facts: wishFacts(w),
+    }),
+  };
+}
+
+export function declinedMail(w: Wish, message: string): Mail {
+  return {
+    to: w.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Ihre Anfrage für ${whenText(w)}`,
+    ...body({
+      title: "Zu dieser Zeit klappt es leider nicht",
+      intro: message || `Guten Tag ${w.name}, leider können wir Ihren Wunschtermin nicht möglich machen.`,
+      facts: wishFacts(w).slice(0, 2),
+      outro: `Freie Zeiten am Tag finden Sie auf unserer Website. Oder rufen Sie uns an, dann finden wir gemeinsam einen Abend: ${COMPANY.phone}`,
+    }),
+  };
+}
+
+/** An alle, die zusagen könnten */
+export function wishMail(w: Wish, to: string, url: string): Mail {
+  return {
+    to, fromName: "Jokesch Website", replyTo: w.email, subject: `Anfrage für den Abend: ${w.name}, ${whenText(w)}`,
+    ...body({
+      title: "Anfrage für einen Abendtermin",
+      intro: "Bitte zusagen oder ablehnen. Der Kunde bekommt die Antwort automatisch per E-Mail.",
+      facts: [["Angebot", `${w.offerTitle} (${placeText[w.place]})`], ["Wunsch", whenText(w)], ["Kunde", w.name], ["Telefon", w.phone], ["E-Mail", w.email],
+        ...(w.address ? [["Adresse", w.address] as [string, string]] : []), ...(w.message ? [["Nachricht", w.message] as [string, string]] : [])],
+      button: { text: "Anfrage beantworten", url },
     }),
   };
 }

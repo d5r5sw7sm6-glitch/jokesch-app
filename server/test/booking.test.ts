@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { ensureAdmin } from "../src/auth.js";
-import { berlinTime, Bookings, eventNote, freeSlots, type Offer, type Settings, type Slot, type SlotInput, type Staff } from "../src/booking.js";
+import { asEvening, berlinTime, Bookings, eventNote, freeSlots, type Offer, type Settings, type Slot, type SlotInput, type Staff } from "../src/booking.js";
 import { CalendarError, type CalendarEvent, type CalendarProvider } from "../src/calendar.js";
 import { createDb } from "../src/db.js";
 import type { Mail } from "../src/mail.js";
@@ -22,7 +22,7 @@ describe("Freie Zeiten", () => {
   const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
   const offer: Offer = { id: "o", position: 1, title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, place: "showroom",
     parts: ["vormittag", "nachmittag", "abend"], active: true, staff: ["a", "b"] };
-  const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, mailTo: null };
+  const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, eveningFrom: "18:00", eveningTo: "20:00", eveningDays: [1], mailTo: null };
   // Sonntag, 10. Januar 2027, 12 Uhr; der einzige Montag im Zeitraum ist der 11.
   const now = new Date("2027-01-10T11:00:00Z");
   const free = (more: Partial<SlotInput> = {}) => freeSlots({ offer, staff: [anna, bert], settings, events: [], absences: [], closed: [], buffers: new Map(), now, ...more });
@@ -77,6 +77,12 @@ describe("Freie Zeiten", () => {
 
   it("bucht niemanden, dessen Termine nicht zu erkennen sind", () => {
     expect(free({ staff: [{ ...anna, hiwKategorie: null }, { ...bert, active: false }] })).toEqual([]);
+  });
+
+  it("bietet abends Zeiten zum Anfragen an, wenn dann jemand frei ist", () => {
+    const evening = (events: CalendarEvent[]) => text(freeSlots(asEvening({ offer, staff: [anna, bert], settings, events, absences: [], closed: [], buffers: new Map(), now })));
+    expect(evening([])).toEqual(["17:00 Anna+Bert", "18:00 Anna+Bert"]);
+    expect(evening([event("1", "[Anna] Kino", "2027-01-11T17:00:00Z", "2027-01-11T19:00:00Z")])).toEqual(["17:00 Bert", "18:00 Bert"]);
   });
 
   it("rechnet Sommer- und Winterzeit richtig", () => {
@@ -244,7 +250,7 @@ describe.skipIf(!url)("Terminbuchung", () => {
 
   it("sagt kurz vorher nicht mehr online ab, die Firma aber schon", async () => {
     await book((await times())[0]!.beginn);
-    await admin("POST", "/regeln", { horizon: "21", lead: "14", cancel: "336", step: "60" });
+    await admin("POST", "/regeln", { horizon: "21", lead: "14", cancel: "336", step: "60", eveningFrom: "18:00", eveningTo: "20:00" });
     // 336 Stunden = 14 Tage: Der erste freie Termin liegt näher
     expect((await app.inject({ method: "POST", url: `${link()}/absagen` })).statusCode).toBe(409);
     expect(events.size).toBe(1);
@@ -263,7 +269,7 @@ describe.skipIf(!url)("Terminbuchung", () => {
     const wrong = await admin("POST", `/mitarbeiter/${ids.anna}`, { ...allDay(), bis_1_vormittag: "08:00" });
     expect(wrong.statusCode).toBe(400);
     expect(wrong.body).toContain("Das Ende muss nach dem Beginn liegen");
-    expect((await admin("POST", "/regeln", { horizon: "90", lead: "14", cancel: "1", step: "60" })).body).toContain("höchstens 60");
+    expect((await admin("POST", "/regeln", { horizon: "90", lead: "14", cancel: "1", step: "60", eveningFrom: "18:00", eveningTo: "20:00" })).body).toContain("höchstens 60");
     expect((await admin("GET", `/angebot/${offerId}`)).body).toMatch(/09:00 \(Anna\)/);
     expect((await admin("GET", "/angebot/unsinn")).statusCode).toBe(404);
     const made = { title: "<b>Neu</b>", minutes: "30", buffer: "0", place: "telefon", position: "5", teil_abend: "1", active: "1", [`ma_${ids.anna}`]: "1" };
@@ -273,6 +279,34 @@ describe.skipIf(!url)("Terminbuchung", () => {
     // Nur abends buchbar, Anna arbeitet hier nur vormittags
     expect(await times(id)).toEqual([]);
     expect((await admin("POST", `/angebot/${id}/loeschen`)).statusCode).toBe(303);
+  });
+
+  it("nimmt Anfragen für den Abend an und macht nach der Zusage einen Termin daraus", async () => {
+    const wishes = async () => (await get(`/frei?angebot=${offerId}`)).json().anfragen as { beginn: string }[];
+    const [first] = await wishes();
+    expect((await book(first!.beginn)).statusCode).toBe(409);
+    expect((await book(first!.beginn, { anfrage: true })).json()).toMatchObject({ ok: true, anfrage: true, mail: true });
+    expect(events.size).toBe(0);
+    await expect.poll(() => mails.map((m) => m.to)).toEqual(["erika@example.org", "anna@example.com"]);
+    expect(mails[0]!.text).toContain("steht noch nicht fest");
+    expect((await admin("GET", "")).body).toContain("Zusagen: Anna");
+    const { id } = (await db.query("SELECT id FROM booking_requests")).rows[0];
+    expect((await admin("POST", `/anfrage/${id}/zusagen`, { user: ids.bert! })).statusCode).toBe(400);
+    expect((await admin("POST", `/anfrage/${id}/zusagen`, { user: ids.anna! })).statusCode).toBe(303);
+    expect([...events.values()][0]).toMatchObject({ start: first!.beginn, hiwKategorie: 1 });
+    expect(mails.filter((m) => m.to === "erika@example.org").at(-1)!.text).toMatch(/Ihr Termin ist gebucht[^]*\/termin\//);
+    expect((await wishes()).map((w) => w.beginn)).not.toContain(first!.beginn);
+    // Ein zweiter Klick ändert nichts
+    expect((await admin("POST", `/anfrage/${id}/zusagen`, { user: ids.anna! })).statusCode).toBe(303);
+    expect(events.size).toBe(1);
+
+    await book((await wishes())[0]!.beginn, { anfrage: true });
+    const other = (await db.query("SELECT id FROM booking_requests WHERE status = 'offen'")).rows[0].id;
+    await admin("POST", `/anfrage/${other}/ablehnen`, { message: "Donnerstag ginge es." });
+    expect(mails.at(-1)!.text).toContain("Donnerstag ginge es.");
+    expect(events.size).toBe(1);
+    await admin("POST", "/regeln", { horizon: "21", lead: "14", cancel: "1", step: "60", eveningFrom: "18:00", eveningTo: "20:00" });
+    expect(await wishes()).toEqual([]);
   });
 
   it("sperrt eingetragene Abwesenheiten und genehmigten Urlaub", async () => {

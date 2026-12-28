@@ -32,6 +32,8 @@ Beim Buchen lädt der Server den Kalender noch einmal frisch, und Buchungen lauf
   Moment samt Mitarbeiter. Damit lässt sich vor dem Einschalten prüfen, ob die Belegung stimmt.
 - **Regeln:** Tage im Voraus (21), Vorlauf (14 Stunden), Absagefrist (1 Stunde), Abstand der Zeiten (60 Minuten), Empfänger
   für Meldungen.
+- **Abends auf Anfrage:** Tage und Uhrzeiten (Mo bis Fr, 18 bis 20 Uhr), zu denen Kunden einen Termin nur anfragen können.
+  Offene Anfragen stehen oben. „Zusagen“ legt den Termin an und schickt die Bestätigung, „Ablehnen“ schickt eine Absage.
 - **Gebuchte Termine:** ansehen und absagen, der Kunde bekommt eine E-Mail.
 
 Verschiebt oder löscht das Büro einen Termin im Kalender, erfährt der Kunde das nicht von selbst. Der Absage-Link zeigt
@@ -51,8 +53,8 @@ Ohne Anmeldung, nur für Seiten aus `WEBSITE_ORIGINS`.
 | Methode | Pfad | |
 |---|---|---|
 | GET | `/api/website/termine` | buchbare Angebote; leere Liste = Anfrageformular zeigen |
-| GET | `/api/website/termine/frei?angebot=<ID>` | freie Zeiten, ohne Namen |
-| POST | `/api/website/termine` | bucht: `angebot`, `beginn`, `name`, `email`, `telefon`, `adresse` (Pflicht vor Ort), `nachricht` |
+| GET | `/api/website/termine/frei?angebot=<ID>` | freie Zeiten (`zeiten`) und Abendzeiten zum Anfragen (`anfragen`), ohne Namen |
+| POST | `/api/website/termine` | bucht: `angebot`, `beginn`, `name`, `email`, `telefon`, `adresse` (Pflicht vor Ort), `nachricht`; mit `anfrage: true` nur angefragt |
 | GET, POST | `/termin/<Token>`, `/termin/<Token>/absagen` | Seite für den Kunden; erst der Knopf sagt ab |
 
 ## Schutz und Datenschutz

@@ -2,10 +2,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { editsCalendar, type AppUser, type Login } from "../auth.js";
 import {
-  bookable, bookingById, BookingError, getAbsences, getOffers, getSettings, getStaff, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
+  bookable, bookingById, BookingError, getAbsences, getOffers, getSettings, getStaff, openWishes, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
   type Absence, type Hours, type Offer, type Part, type Slot, type Staff,
 } from "../booking.js";
-import { cancelledMail } from "../booking-mail.js";
+import { cancelledMail, confirmationMail, declinedMail } from "../booking-mail.js";
 import { CalendarError, TIME_ZONE } from "../calendar.js";
 import { tx } from "../db.js";
 import { esc } from "../html.js";
@@ -25,7 +25,7 @@ select,input,textarea{width:100%;padding:12px;border-radius:14px;border:1px soli
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-items:end}label.box{display:flex;gap:10px;align-items:center;color:inherit;margin:10px 0}
 label.box input{width:20px;height:20px;flex:none;margin:0;accent-color:#1c74b3}.day{display:grid;grid-template-columns:150px 1fr auto 1fr;gap:10px;align-items:center;margin:6px 0}.day label.box{margin:0}
 .day input[type=time]{padding:9px 10px;min-width:0}.warn{border-left:4px solid var(--no);padding:4px 0 4px 14px;margin:14px 0}.ok{color:var(--ok)}
-.away{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.away:first-child{border:0}.away button{margin:0!important}
+.days{display:flex;flex-wrap:wrap;gap:0 20px}.away{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.away:first-child{border:0}.away button{margin:0!important}
 form.inline button{min-height:42px;font-size:15px;margin-top:8px;width:auto;padding:0 20px}p.back{margin:0 0 16px}ul{padding-left:20px;margin:8px 0}
 @media(max-width:560px){.two{grid-template-columns:1fr}.day{grid-template-columns:1fr auto 1fr}.day label.box{grid-column:1/-1}}`;
 
@@ -36,9 +36,11 @@ type Form = Record<string, string | undefined>;
 const text = (max: number, message: string) => z.string().trim().min(1, message).max(max);
 const number = (min: number, max: number, what: string) =>
   z.coerce.number(`${what}: bitte eine Zahl angeben`).int().min(min, `${what}: mindestens ${min}`).max(max, `${what}: höchstens ${max}`);
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Bitte eine Uhrzeit angeben");
 const settingsForm = z.object({
   horizon: number(1, 60, "Tage im Voraus"), lead: number(0, 336, "Vorlauf"), cancel: number(0, 336, "Absagefrist"),
   step: z.coerce.number().refine((n) => [15, 30, 60].includes(n), "Abstand der Zeiten: 15, 30 oder 60 Minuten"),
+  eveningFrom: clock, eveningTo: clock,
   mail: z.string().trim().refine((s) => !s || z.email().safeParse(s).success, "Die E-Mail-Adresse stimmt nicht"),
 });
 const offerForm = z.object({
@@ -47,8 +49,7 @@ const offerForm = z.object({
 });
 
 const date = z.string().refine((s) => /^20\d\d-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)), "Bitte ein Datum angeben");
-const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Bitte eine Uhrzeit angeben").or(z.literal("")).default("");
-const absenceForm = z.object({ from: date, to: date.or(z.literal("")).default(""), fromTime: clock, toTime: clock, note: z.string().trim().max(120) });
+const absenceForm = z.object({ from: date, to: date.or(z.literal("")).default(""), fromTime: clock.or(z.literal("")).default(""), toTime: clock.or(z.literal("")).default(""), note: z.string().trim().max(120) });
 
 /** Uhrzeiten aus dem Formular; nur angekreuzte Tageszeiten zählen */
 function hoursFrom(f: Form): Hours {
@@ -99,7 +100,7 @@ export function bookingAdmin(app: FastifyInstance, login: Login, o: BookingConte
   // ---------- Übersicht ----------
 
   async function overview(reply: FastifyReply, _id = "", error = "") {
-    const [s, staff, offers, bookings, users] = await Promise.all([getSettings(db), getStaff(db), getOffers(db), upcomingBookings(db),
+    const [s, staff, offers, bookings, wishes, users] = await Promise.all([getSettings(db), getStaff(db), getOffers(db), upcomingBookings(db), openWishes(db),
       db.query(`SELECT id, display_name AS name FROM users WHERE active AND id NOT IN (SELECT user_id FROM booking_staff) ORDER BY display_name`)]);
     const ready = new Set(staff.filter((x) => bookable(x) && Object.keys(x.hours).length).map((x) => x.userId));
     const problems = [
@@ -107,10 +108,19 @@ export function bookingAdmin(app: FastifyInstance, login: Login, o: BookingConte
       ...(!o.mailer ? ["Es ist kein Postfach eingerichtet, Kunden bekommen keine Bestätigung."] : []),
       ...(!offers.some((x) => x.active && x.staff.some((id) => ready.has(id))) ? ["Noch ist nichts buchbar: Es fehlt ein Mitarbeiter mit Zeitfenstern und Angeboten."] : []),
     ];
+    const asked = (await Promise.all(wishes.map(async (w) => {
+      const free = await o.bookings.freeFor(w).then((r) => r?.staff ?? [], () => null);
+      return `<div class="card"><h3>${esc(w.name)}</h3><p>${esc(whenText(w))}<br>${esc(w.offerTitle)} (${placeText[w.place]})</p>
+<p class="muted"><a href="tel:${esc(w.phone.replace(/[^+\d]/g, ""))}">${esc(w.phone)}</a>, <a href="mailto:${esc(w.email)}">${esc(w.email)}</a>${w.address ? `<br>${esc(w.address)}` : ""}${w.message ? `<br>${esc(w.message)}` : ""}</p>
+${free === null ? `<p class="err">Der Kalender antwortet gerade nicht, zusagen geht deshalb nicht.</p>` : !free.length ? `<p class="err">Zu dieser Zeit hat inzwischen niemand mehr frei.</p>`
+    : `<form class="inline" method="post" action="${BASE}/anfrage/${w.id}/zusagen">${free.map((x) => `<button name="user" value="${x.userId}">Zusagen: ${esc(x.displayName)}</button> `).join("")}</form>`}
+<details><summary>Ablehnen</summary><form class="inline" method="post" action="${BASE}/anfrage/${w.id}/ablehnen"><label for="n${w.id}">Nachricht an den Kunden (leer = Standardtext)</label><textarea id="n${w.id}" name="message" rows="3" maxlength="1000"></textarea><button class="plain">Ablehnen und Kunden informieren</button></form></details></div>`;
+    }))).join("");
     return send(reply, "Terminbuchung", `<h1>Terminbuchung</h1>${alert(error)}
 <p>Auf der Website ist die Buchung <b class="${s.enabled ? "ok" : "err"}">${s.enabled ? "eingeschaltet" : "ausgeschaltet"}</b>.</p>
 ${problems.map((p) => `<p class="warn">${esc(p)}</p>`).join("")}
 <form class="inline" method="post" action="${BASE}/schalter"><button${s.enabled ? ' class="plain"' : ""} name="an" value="${s.enabled ? "" : "1"}">${s.enabled ? "Ausschalten" : "Einschalten"}</button></form>
+${asked ? `<h2>Offene Anfragen für den Abend</h2>${asked}` : ""}
 <h2>Gebuchte Termine</h2>${bookings.length ? bookings.map((b) => `<div class="card"><h3>${esc(b.name)}</h3><p>${esc(whenText(b))}<br>${esc(b.offerTitle)} (${placeText[b.place]}), ${esc(b.staffName)}</p>
 <p class="muted"><a href="tel:${esc(b.phone.replace(/[^+\d]/g, ""))}">${esc(b.phone)}</a>, <a href="mailto:${esc(b.email)}">${esc(b.email)}</a>${b.address ? `<br>${esc(b.address)}` : ""}${b.message ? `<br>${esc(b.message)}` : ""}</p>
 <details><summary>Termin absagen</summary><p>Der Termin verschwindet aus dem Firmenkalender und ${esc(b.name)} bekommt eine Absage per E-Mail.</p><form class="inline" method="post" action="${BASE}/buchung/${b.id}/absagen"><button class="plain">Absagen und Kunden informieren</button></form></details></div>`).join("")
@@ -128,6 +138,10 @@ ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarb
 <div><label for="step">Abstand der angebotenen Zeiten</label><select id="step" name="step">${[15, 30, 60].map((n) => `<option value="${n}"${n === s.stepMinutes ? " selected" : ""}>${n} Minuten</option>`).join("")}</select></div></div>
 <label for="mail">Buchungen zusätzlich melden an (E-Mail, freiwillig)</label><input id="mail" name="mail" type="email" value="${esc(s.mailTo ?? "")}">
 <label class="box"><input type="checkbox" name="unassigned" value="1"${s.blockUnassigned ? " checked" : ""}> Termine mit Uhrzeit, bei denen kein Mitarbeiter steht, sperren die Zeit für alle</label>
+<h3 style="margin-top:22px">Abends auf Anfrage</h3><p class="muted">Kunden wünschen sich eine Zeit, ihr sagt hier zu oder ab. Kein Tag angekreuzt = aus.</p><div class="two">
+<div><label for="eveningFrom">Von</label><input id="eveningFrom" name="eveningFrom" type="time" required value="${s.eveningFrom}"></div>
+<div><label for="eveningTo">Bis</label><input id="eveningTo" name="eveningTo" type="time" required value="${s.eveningTo}"></div></div>
+<div class="days">${DAYS.map((d, i) => `<label class="box"><input type="checkbox" name="abend_${i + 1}" value="1"${s.eveningDays.includes(i + 1) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <button>Regeln speichern</button></form>
 <p class="muted" style="margin-top:18px">Feiertage in NRW und die Betriebsferien aus der App sind automatisch gesperrt.</p>${logout}`, reply.statusCode);
   }
@@ -141,8 +155,9 @@ ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarb
 
   route("POST", "/regeln", async ({ reply, form }) => {
     const f = settingsForm.parse({ mail: "", ...form });
-    await db.query("UPDATE booking_settings SET horizon_days = $1, lead_hours = $2, cancel_hours = $3, step_minutes = $4, mail_to = $5, block_unassigned = $6",
-      [f.horizon, f.lead, f.cancel, f.step, f.mail || null, !!form.unassigned]);
+    if (toMinutes(f.eveningTo) <= toMinutes(f.eveningFrom)) throw new BookingError(400, "Abends auf Anfrage: Das Ende muss nach dem Beginn liegen.");
+    await db.query("UPDATE booking_settings SET horizon_days = $1, lead_hours = $2, cancel_hours = $3, step_minutes = $4, mail_to = $5, block_unassigned = $6, evening_from = $7, evening_to = $8, evening_days = $9",
+      [f.horizon, f.lead, f.cancel, f.step, f.mail || null, !!form.unassigned, f.eveningFrom, f.eveningTo, DAYS.map((_, i) => i + 1).filter((d) => form[`abend_${d}`])]);
     return reply.redirect(BASE, 303);
   }, overview);
 
@@ -154,6 +169,26 @@ ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarb
       if (!(await deliver(o, req.log, cancelledMail(done.booking, "firma")))) {
         return overview(reply, "", `Der Termin ist abgesagt, aber die E-Mail an ${done.booking.name} ging nicht raus. Bitte anrufen: ${done.booking.phone}`);
       }
+    }
+    return reply.redirect(BASE, 303);
+  });
+
+  route("POST", "/anfrage/:id/zusagen", async ({ req, reply, id, form }) => {
+    if (!o.publicUrl) throw new BookingError(503, "PUBLIC_URL fehlt auf dem Server, ohne sie gibt es keinen Link zum Absagen.");
+    const booked = await o.bookings.accept(id, form.user ?? "");
+    if (booked) {
+      const link = `${o.publicUrl}/termin/${booked.token}`;
+      const mailed = await deliver(o, req.log, confirmationMail(booked.booking, link));
+      await announce(o, req.log, booked.booking, booked.event, "gebucht");
+      if (!mailed) return overview(reply, "", `Der Termin steht, aber die E-Mail an ${booked.booking.name} ging nicht raus. Bitte anrufen: ${booked.booking.phone}`);
+    }
+    return reply.redirect(BASE, 303);
+  }, overview);
+
+  route("POST", "/anfrage/:id/ablehnen", async ({ req, reply, id, form }) => {
+    const wish = await o.bookings.decline(id);
+    if (wish && !(await deliver(o, req.log, declinedMail(wish, (form.message ?? "").trim().slice(0, 1000))))) {
+      return overview(reply, "", `Abgelehnt, aber die E-Mail an ${wish.name} ging nicht raus. Bitte anrufen: ${wish.phone}`);
     }
     return reply.redirect(BASE, 303);
   });

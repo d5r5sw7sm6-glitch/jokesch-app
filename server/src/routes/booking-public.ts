@@ -1,13 +1,13 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, placeText, whenText, whereText,
+  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, placeText, type Slot, whenText, whereText,
 } from "../booking.js";
 import { BRAND, FONTS, LOGO } from "../brand.js";
-import { cancelledMail, confirmationMail, staffMail } from "../booking-mail.js";
+import { cancelledMail, confirmationMail, requestedMail, staffMail, wishMail } from "../booking-mail.js";
 import { CalendarError, type CalendarEvent } from "../calendar.js";
 import { forgetEvent, rememberEvent } from "../calendar-watch.js";
-import { COMPANY } from "../company.js";
+import { COMPANY, OFFICE_EMAIL } from "../company.js";
 import type { Db } from "../db.js";
 import { esc } from "../html.js";
 import type { Mail, Mailer } from "../mail.js";
@@ -37,6 +37,8 @@ const input = z.object({
   telefon: line(40).pipe(z.string().regex(/^[+0-9][0-9 ()/.-]{4,}$/, "Bitte geben Sie eine Telefonnummer an.")),
   adresse: line(200).default(""),
   nachricht: z.string().trim().max(2000, "Die Nachricht ist zu lang (höchstens 2000 Zeichen).").default(""),
+  /** Abends: nur anfragen, der Termin steht erst nach unserer Zusage */
+  anfrage: z.boolean().default(false),
   /** Für Menschen unsichtbar; ausgefüllt = Spam */
   webseite: z.string().max(500).default(""),
 });
@@ -123,9 +125,10 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
 
   app.get("/website/termine/frei", { onRequest: guard(mayLook) }, async (req) => {
     const { angebot } = z.object({ angebot: z.uuid("Bitte wählen Sie ein Angebot.") }).parse(req.query);
-    const { slots } = await o.bookings.slots(angebot);
+    const [{ slots }, { slots: evening }] = await Promise.all([o.bookings.slots(angebot), o.bookings.slots(angebot, { evening: true })]);
+    const list = (s: Slot[]) => s.map((x) => ({ tag: berlinDay(x.start), beginn: x.start.toISOString(), ende: x.end.toISOString(), teil: x.part }));
     // Nur Zeiten: Wer wann frei oder verplant ist, geht die Website nichts an
-    return { zeiten: slots.map((s) => ({ tag: berlinDay(s.start), beginn: s.start.toISOString(), ende: s.end.toISOString(), teil: s.part })) };
+    return { zeiten: list(slots), anfragen: list(evening) };
   });
 
   app.post("/website/termine", { bodyLimit: 20 * 1024, onRequest: guard(mayBook) }, async (req, reply) => {
@@ -133,9 +136,19 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     if (d.webseite) return reply.code(201).send({ ok: true });
     // Ohne Adresse des Servers gäbe es keinen Link zum Absagen
     if (!o.publicUrl) throw new BookingError(503, "Die Online-Buchung ist gerade nicht möglich. Bitte rufen Sie uns an.");
-    const { booking, token, event } = await o.bookings.book(d.angebot, new Date(d.beginn), {
-      name: d.name, email: d.email, phone: d.telefon, address: d.adresse || null, message: d.nachricht || null,
-    });
+    const customer = { name: d.name, email: d.email, phone: d.telefon, address: d.adresse || null, message: d.nachricht || null };
+    if (d.anfrage) {
+      const { wish, staff } = await o.bookings.request(d.angebot, new Date(d.beginn), customer);
+      const mailed = await deliver(o, req.log, requestedMail(wish));
+      void (async () => {
+        const { mailTo } = await getSettings(o.db);
+        const to = new Set([...staff.map((s) => s.email), mailTo].filter((x): x is string => !!x).map((x) => x.toLowerCase()));
+        // Ohne hinterlegte Adresse ginge die Anfrage unter
+        for (const x of to.size ? to : [OFFICE_EMAIL]) await deliver(o, req.log, wishMail(wish, x, `${o.publicUrl}/terminbuchung`));
+      })().catch((e) => req.log.error(`Anfrage nicht gemeldet: ${(e as Error).message}`));
+      return reply.code(201).send({ ok: true, anfrage: true, titel: wish.offerTitle, wann: whenText(wish), ort: placeText[wish.place], wo: whereText(wish), mail: mailed });
+    }
+    const { booking, token, event } = await o.bookings.book(d.angebot, new Date(d.beginn), customer);
     const link = `${o.publicUrl}/termin/${token}`;
     const mailed = await deliver(o, req.log, confirmationMail(booking, link));
     void announce(o, req.log, booking, event, "gebucht");
