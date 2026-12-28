@@ -682,6 +682,8 @@ struct MessageBubble: View {
                         }
                     }
                     .controlGroupStyle(.palette)
+                    // eine Palette bleibt sonst nach dem Antippen offen
+                    .menuActionDismissBehavior(.enabled)
                     if !message.body.isEmpty {
                         Button { UIPasteboard.general.string = message.body } label: { Label("Text kopieren", systemImage: "doc.on.doc") }
                     }

@@ -424,6 +424,7 @@ final class DemoUITests: XCTestCase {
         }
         app.buttons["🙏"].tap()
         expect("🙏 von")
+        XCTAssertTrue(app.buttons["Text kopieren"].waitForNonExistence(timeout: 5), "Menü bleibt nach dem Antippen offen")
         shot("chat-reaktion-gesetzt")
     }
 
