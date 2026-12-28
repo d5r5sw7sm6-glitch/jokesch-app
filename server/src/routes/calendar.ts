@@ -1,11 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { editsCalendar } from "../auth.js";
-import { stripPrefix, type CalendarEvent, type CalendarProvider } from "../calendar.js";
+import { CalendarError, googleEventId, stripPrefix, type CalendarEvent, type CalendarProvider } from "../calendar.js";
 import { differs, forgetEvent, rememberEvent, type EventChange } from "../calendar-watch.js";
 import type { Db } from "../db.js";
 import { googleColorHex, type HiwCategory, type HiwCategoryCache } from "../hiw.js";
 import type { News } from "../news.js";
+import { refuseChanged, rememberSaved, requestId } from "../repeats.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -41,7 +42,7 @@ const endAfterStart = (b: { start?: string; end?: string; allDay?: boolean }) =>
   (b.allDay ? b.end.slice(0, 10) > b.start.slice(0, 10) : Date.parse(b.end) > Date.parse(b.start));
 const endMsg = { message: "Das Ende muss nach dem Beginn liegen", path: ["end"] };
 
-const createBody = z.object(fields).refine(endAfterStart, endMsg);
+const createBody = z.object({ id: requestId, ...fields }).refine(endAfterStart, endMsg);
 const updateBody = z
   .object(fields)
   .partial()
@@ -168,14 +169,30 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
   });
 
   app.post("/calendar/events", async (req, reply) => {
-    const { hiwKategorie, ...b } = createBody.parse(req.body);
+    const { id: sentId, ...sent } = createBody.parse(req.body);
+    refuseChanged(sentId, sent);
+    const { hiwKategorie, ...b } = sent;
+    const id = sentId && googleEventId(sentId);
     // Ohne Angabe bekommt der Termin automatisch die Farbe des Benutzers
     const nr = hiwKategorie === undefined ? req.user.hiwKategorie : hiwKategorie;
     const cat = await category(req, nr, categories);
-    const e = await cal().create(
-      { ...b, ...(cat || hiwKategorie === null ? { hiwKategorie: cat } : {}) },
-      { id: req.user.id, name: req.user.displayName },
-    );
+    let e: CalendarEvent;
+    try {
+      e = await cal().create(
+        { ...b, ...(cat || hiwKategorie === null ? { hiwKategorie: cat } : {}) },
+        { id: req.user.id, name: req.user.displayName },
+        id,
+      );
+    } catch (err) {
+      if (!id || !(err instanceof CalendarError) || err.status !== 409) throw err;
+      // Beim ersten Versuch schon gespeichert, nur die Antwort kam nicht an
+      const saved = await cal().get(id);
+      if (saved?.createdById !== req.user.id) {
+        throw new CalendarError(409, "Der Termin wurde schon gespeichert und inzwischen gelöscht. Bitte neu anlegen.");
+      }
+      return reply.code(201).send((await present(req, [saved]))[0]);
+    }
+    rememberSaved(sentId, sent);
     await announce(req, { type: "neu", event: e });
     return reply.code(201).send({ ...(await colorizer(categories))(e), editable: true });
   });

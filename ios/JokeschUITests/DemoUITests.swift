@@ -590,6 +590,149 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(user.waitForExistence(timeout: 10))
     }
 
+    /// Ohne Übertragung bleibt ein Lieferschein nach dem Abmelden auf dem Gerät. Der nachgebaute Server kennt keine Lieferscheine.
+    func testLieferscheinNachAbmelden() throws {
+        let server = try LoginServer()
+        defer { server.stop() }
+        app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-test-server", "http://127.0.0.1:\(server.port)"]
+        app.launch()
+        let user = app.textFields["Benutzername"], password = app.secureTextFields["Passwort"], code = app.textFields["Code"]
+        func signIn() {
+            XCTAssertTrue(user.waitForExistence(timeout: 30))
+            user.tap()
+            user.typeText("eva")
+            password.tap()
+            password.typeText("geheim")
+            app.buttons["Anmelden"].tap()
+            XCTAssertTrue(code.waitForExistence(timeout: 10))
+            code.tap()
+            code.typeText("123456")
+            app.buttons["Anmelden"].tap()
+            XCTAssertTrue(app.buttons["Mehr"].firstMatch.waitForExistence(timeout: 20) || app.tabBars.buttons["Mehr"].exists, "nicht angemeldet")
+            let later = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 0)
+            if later.waitForExistence(timeout: 5) { later.tap() }
+        }
+        signIn()
+        openNotes()
+        app.segmentedControls.buttons.element(boundBy: 3).tap()
+        let name = app.textFields["Name oder Firma"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        // Auf dieser Seite schließt die Eingabetaste die Tastatur, „Fertig“ gibt es erst im Lieferschein
+        name.typeText("Testkunde Nord\n")
+        if isPhone { XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "Tastatur bleibt nach der Eingabetaste stehen") }
+        let take = app.buttons["Diesen Kunden nehmen"]
+        for _ in 0..<3 where !take.isHittable { app.swipeUp() }
+        take.tap()
+        expect("Wer war wann da?")
+        app.buttons["Weiter zu: Arbeiten"].tap()
+        let work = app.descendants(matching: .any)["Neue Arbeit"].firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 10))
+        work.tap()
+        work.typeText("Kabel verlegt")
+        app.buttons["Eintragen"].tap()
+        hideKeyboard()
+        app.buttons["Schließen"].tap()
+        expect("noch nicht auf dem Server")
+        shot("abmelden-01-nicht-uebertragen")
+
+        if isPhone { app.navigationBars.buttons.firstMatch.tap() } else { openTab("Mehr") }
+        tapScrolling("Abmelden")
+        let ask = app.alerts["Trotzdem abmelden?"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 20), "keine Warnung vor dem Abmelden")
+        shot("abmelden-02-warnung")
+        ask.buttons["Abmelden"].tap()
+        XCTAssertTrue(user.waitForExistence(timeout: 10))
+        expect("1 Lieferschein ist noch nicht auf dem Server")
+        shot("abmelden-03-anmeldeseite")
+
+        // In der Demo ist er nicht zu sehen
+        app.buttons["Demo ansehen"].tap()
+        openNotes()
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(element("Testkunde Nord").exists, "Lieferschein ist für andere sichtbar")
+        if isPhone { app.navigationBars.buttons.firstMatch.tap() } else { openTab("Mehr") }
+        tapScrolling("Demo beenden")
+
+        signIn()
+        openNotes()
+        let draft = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Testkunde Nord' AND label CONTAINS 'Weiter ausfüllen'")).firstMatch
+        for _ in 0..<3 where !draft.exists { app.swipeUp() }
+        XCTAssertTrue(draft.waitForExistence(timeout: 10), "Lieferschein ist nach dem Abmelden weg")
+        shot("abmelden-04-wieder-da")
+
+        // Aufräumen für die übrigen Tests
+        app.buttons["Testkunde Nord löschen"].tap()
+        app.buttons["Löschen"].firstMatch.tap()
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 10))
+        if isPhone { app.navigationBars.buttons.firstMatch.tap() } else { openTab("Mehr") }
+        tapScrolling("Abmelden")
+        XCTAssertTrue(user.waitForExistence(timeout: 10))
+    }
+
+    /// Angefangene Eingaben gehen weder durch „Abbrechen“ noch durch Wischen still verloren
+    func testEingabenVerwerfen() {
+        launch()
+        openTab("Kalender")
+        app.buttons["Neuer Termin"].firstMatch.tap()
+        let title = app.textFields["Titel, z. B. Montage TV-Lift"], cancel = app.buttons["Abbrechen"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        // Nichts eingetragen: schließt ohne Rückfrage
+        Thread.sleep(forTimeInterval: 2)
+        cancel.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 10), "leeres Formular schließt nicht sofort")
+
+        app.buttons["Neuer Termin"].firstMatch.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText("Probe")
+        app.navigationBars["Neuer Termin"].swipeDown(velocity: .fast)
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "Formular lässt sich trotz Eingaben wegwischen")
+        cancel.tap()
+        let ask = app.alerts["Eingaben verwerfen?"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 10), "keine Rückfrage")
+        shot("verwerfen-01-termin")
+        ask.buttons["Weiter bearbeiten"].tap()
+        XCTAssertEqual(title.value as? String, "Probe")
+        cancel.tap()
+        ask.buttons["Verwerfen"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 10))
+
+        // Unterblatt darf ungesicherte Werte im Urlaubskonto nicht überschreiben
+        openTab("Mehr")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Urlaub'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Konten"].waitForExistence(timeout: 10))
+        app.buttons["Konten"].tap()
+        element("Lena Wagner").tap()
+        expect("Stammdaten")
+        let reason = app.textFields["Grund"]
+        for _ in 0..<4 where !(reason.exists && reason.isHittable) { app.swipeUp(velocity: .slow) }
+        reason.tap()
+        reason.typeText("Nachtrag")
+        let done = app.buttons["Fertig"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+        let addDays = app.buttons["Freie Tage für Lena Wagner eintragen"]
+        for _ in 0..<4 where !(addDays.exists && addDays.isHittable) { app.swipeUp(velocity: .slow) }
+        addDays.tap()
+        let save = app.navigationBars["Eintragen"].buttons["Sichern"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: save)], timeout: 10), .completed)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+        for _ in 0..<4 where !(reason.exists && reason.isHittable) { app.swipeDown(velocity: .slow) }
+        XCTAssertEqual(reason.value as? String, "Nachtrag", "Neuladen hat Ungesichertes überschrieben")
+        shot("verwerfen-02-urlaubskonto")
+        app.buttons["Schließen"].tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 10), "keine Rückfrage im Urlaubskonto")
+        ask.buttons["Verwerfen"].tap()
+        XCTAssertTrue(reason.waitForNonExistence(timeout: 10))
+        element("Lena Wagner").tap()
+        expect("Stammdaten")
+        app.buttons["Schließen"].tap()
+        XCTAssertFalse(ask.waitForExistence(timeout: 2), "Rückfrage ohne Änderung")
+        XCTAssertTrue(app.buttons["Schließen"].waitForNonExistence(timeout: 10))
+    }
+
     /// Zuletzt angesehene Kunden verschwinden mit dem Abmelden
     func testZuletztAngesehenNachAbmelden() {
         launch()
@@ -741,7 +884,13 @@ final class DemoUITests: XCTestCase {
         }
         app.buttons["Tag dazu"].tap()
         expect("an 2 Tagen")
+        // Ein Tag ohne Zeiten verschwindet sofort, einer mit Zeiten erst nach der Rückfrage
         app.buttons["Diesen Tag löschen"].tap()
+        if app.alerts.firstMatch.waitForExistence(timeout: 3) {
+            shot("lieferschein-02c-tag-loeschen")
+            app.alerts.buttons["Tag löschen"].tap()
+        }
+        expectGone("an 2 Tagen")
 
         // Arbeiten, viele auf einmal für eine zweite Seite
         app.buttons["Weiter zu: Arbeiten"].tap()
@@ -841,6 +990,20 @@ final class DemoUITests: XCTestCase {
         app.buttons["Max Keller"].firstMatch.tap()
         expect("8 Einzelstunden (Max)")
         shot("lieferschein-10-hochkant-dunkel")
+        // Noch einmal auf den Namen tippen lässt die Zeiten stehen, erst „entfernen“ nimmt sie heraus
+        app.buttons["Max Keller"].firstMatch.tap()
+        expect("8 Einzelstunden (Max)", "nach dem zweiten Tippen auf den Namen")
+        app.buttons["Max Keller"].firstMatch.tap()
+        let remove = app.buttons["Max entfernen"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        if isPhone { for _ in 0..<4 where !remove.isHittable { app.swipeUp() } }
+        XCTAssertTrue(remove.isHittable, "„entfernen“ ist nicht zu sehen")
+        shot("lieferschein-10b-entfernen")
+        remove.tap()
+        expectGone("8 Einzelstunden (Max)")
+        if isPhone { app.swipeDown() }
+        app.buttons["Max Keller"].firstMatch.tap()
+        expect("8 Einzelstunden (Max)")
         app.buttons["Schließen"].tap()
         let draft = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Musterbau GmbH' AND label CONTAINS 'Weiter ausfüllen'")).firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 10), "Entwurf fehlt")
@@ -1032,6 +1195,11 @@ final class DemoUITests: XCTestCase {
         expect("Betriebsferien und Sperrzeiten")
         expect("Weihnachten")
         shot("urlaub-10-regeln")
+        app.buttons["Weihnachten entfernen"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "Betriebsferien verschwinden ohne Rückfrage")
+        shot("urlaub-10b-rueckfrage")
+        app.alerts.buttons["Abbrechen"].tap()
+        expect("Weihnachten")
         app.buttons["Fertig"].tap()
 
         app.segmentedControls.buttons["Mein"].tap()

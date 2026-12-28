@@ -7,10 +7,14 @@ final class AuthStore {
     enum State { case loading, signedOut, signedIn }
 
     private(set) var state: State = .loading
-    private(set) var user: AppUser?
+    private(set) var user: AppUser? {
+        didSet { DeliveryNoteStore.shared.owner = isDemo ? DeliveryNoteStore.demoOwner : user?.id }
+    }
     /// Demo-Modus: Beispieldaten, kein Server, keine Anmeldung.
     private(set) var isDemo = false
     var errorMessage: String?
+    /// Hinweis auf der Anmeldeseite, kein Fehler
+    private(set) var notice: String?
     /// Passwort stimmt, es fehlt noch der Code; sagt auch, woher er kommt
     var codeRequired: LoginCodeSource?
 
@@ -27,6 +31,12 @@ final class AuthStore {
         Keychain.delete(StoredSession.demoKey)
         token = Keychain.load(StoredSession.self, for: StoredSession.key)?.token
         DeviceData.removeOpenedFiles()
+        // Vor dem Löschen: Lieferscheine früherer App-Versionen dem gespeicherten Benutzer zuordnen
+        if token != nil, DeliveryNoteStore.shared.hasUnowned,
+           let data = await OfflineCache.shared.load(OfflineCache.key("me", [:])),
+           let me = try? JSONDecoder().decode(AppUser.self, from: data) {
+            DeliveryNoteStore.shared.adopt(for: me.id)
+        }
         // Ohne Anmeldung (auch nach dem Abmelden in einer älteren Version) darf nichts mehr da sein
         if token == nil || DeviceData.expired { wipe() }
         await wiping?.value
@@ -59,6 +69,7 @@ final class AuthStore {
     /// Anmeldung mit Benutzername und Passwort am eigenen App-Server.
     func signIn(username: String, password: String, code: String = "") async {
         errorMessage = nil
+        notice = nil
         do {
             let result = try await APIClient.login(username: username, password: password, code: code)
             await wiping?.value
@@ -82,6 +93,7 @@ final class AuthStore {
 
     func startDemo() {
         errorMessage = nil
+        notice = nil
         // Kunden des echten Bestands haben in der Demo nichts zu suchen
         wipe()
         sessionId += 1
@@ -97,14 +109,16 @@ final class AuthStore {
             Task { await APIClient.logout(token: token) }
         }
         if !isDemo { PushCenter.shared.stop() }
+        let unsent = isDemo ? 0 : DeliveryNoteStore.shared.pending.count
         isDemo = false
         sessionId += 1
         token = nil
         user = nil
         Keychain.delete(StoredSession.key)
         Keychain.delete(StoredSession.demoKey)
-        // Alles Gespeicherte gehört zur Anmeldung und wird mit gelöscht
+        // Alles Gespeicherte gehört zur Anmeldung und wird mit gelöscht, nur nicht übertragene Lieferscheine bleiben
         wipe()
+        if unsent > 0 { notice = DeliveryNoteStore.pendingText(unsent) }
         state = .signedOut
     }
 

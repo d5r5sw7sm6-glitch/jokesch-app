@@ -23,6 +23,7 @@ struct OvertimeView: View {
     @State private var timeOff: OvertimeDraft?
     @State private var requests: [LeaveRequest] = []
     @State private var opened: LeaveRef?
+    @State private var question: JKQuestion?
 
     var body: some View {
         List {
@@ -51,7 +52,7 @@ struct OvertimeView: View {
                         if e.isEditable {
                             Button { form = OvertimeDraft(e) } label: { OvertimeRow(entry: e) }
                                 .buttonStyle(.plain)
-                                .swipeActions { Button("Löschen") { delete(e) }.tint(.red) }
+                                .swipeActions { Button("Löschen") { askDelete(e) }.tint(.red) }
                         } else {
                             OvertimeRow(entry: e)
                         }
@@ -88,7 +89,7 @@ struct OvertimeView: View {
             .jkReadableWidth()
             .background(.bar)
         }
-        .sheet(item: $form) { draft in
+        .sheet(item: $form, onDismiss: { Task { await load() } }) { draft in
             OvertimeFormView(draft: draft, balance: overview?.account.balance ?? 0) { await load() }
         }
         .sheet(isPresented: $speaking, onDismiss: {
@@ -102,6 +103,7 @@ struct OvertimeView: View {
             LeaveFormView(kind: .ueberstunden, date: d.date, minutes: d.minutes) { await load() }
         }
         .sheet(item: $opened) { ref in LeaveDetailView(id: ref.id) { await load() } }
+        .jkQuestion($question)
         .task { await load() }
         .refreshable { await load() }
     }
@@ -118,12 +120,21 @@ struct OvertimeView: View {
         } catch { self.error = error.localizedDescription }
     }
 
+    private func askDelete(_ e: OvertimeEntry) {
+        question = JKQuestion(title: "Eintrag löschen?", message: e.deleteText, button: "Löschen") { delete(e) }
+    }
+
     private func delete(_ e: OvertimeEntry) {
         Task {
             do { try await api.deleteOvertime(e.id) } catch { self.error = error.localizedDescription; return }
             await load()
         }
     }
+}
+
+extension OvertimeEntry {
+    /// Woran man den Eintrag in der Rückfrage erkennt: Dauer, Tag, Kunde und Notiz
+    var deleteText: String { "\(OvertimeText.duration(minutes)), \(OvertimeText.day(date))\(details.isEmpty ? "" : ", \(details)")" }
 }
 
 /// Großer Stand mit Hinweis auf offene Anträge
@@ -232,7 +243,7 @@ struct OvertimeDraft: Identifiable {
             return t.isEmpty ? nil : t
         }
         let name = isTimeOff ? nil : clean(customer)
-        return OvertimeInput(kind: isTimeOff ? .freizeit : .ueberstunden, date: ISODate.day(date), minutes: minutes,
+        return OvertimeInput(id: entryId == nil ? id.uuidString : nil, kind: isTimeOff ? .freizeit : .ueberstunden, date: ISODate.day(date), minutes: minutes,
                              customerName: name, hiwKundnr: name == nil ? nil : kundnr, note: clean(note))
     }
 }
@@ -371,10 +382,10 @@ struct OvertimeFormView: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .keyboardDismissable()
+            .jkDiscardGuard([draft.isTimeOff, draft.date, draft.minutes, draft.customer, draft.kundnr, draft.note], dirty: draft.heard != nil)
             .navigationTitle(draft.entryId != nil ? "Ändern" : draft.isTimeOff ? "Freizeit" : "Eintragen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") { Task { await save() } }.disabled(draft.minutes == 0 || saving)
                 }

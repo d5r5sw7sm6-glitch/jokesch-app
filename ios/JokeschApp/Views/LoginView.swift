@@ -56,6 +56,13 @@ struct LoginView: View {
                     }
                     .padding(.top, 36)
 
+                    if let notice = auth.notice {
+                        Text(notice)
+                            .font(JKFont.regular(14))
+                            .foregroundStyle(Color.jkText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 12)
+                    }
                     if let error = auth.errorMessage {
                         Text(error)
                             .font(JKFont.light(14))

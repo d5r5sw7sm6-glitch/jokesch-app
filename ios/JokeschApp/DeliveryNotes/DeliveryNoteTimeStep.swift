@@ -9,6 +9,7 @@ struct DeliveryNoteTimeStep: View {
     @State private var extra: [String] = []
     @State private var pickPeople = false
     @State private var pickDate = false
+    @State private var question: JKQuestion?
 
     struct Selection: Equatable {
         var person: String
@@ -53,6 +54,7 @@ struct DeliveryNoteTimeStep: View {
             }
             summary(groups)
         }
+        .jkQuestion($question)
         .sheet(isPresented: $pickPeople) {
             PeopleSheet(people: model.others(than: crew)) { p in
                 extra.append(p.id)
@@ -102,10 +104,10 @@ struct DeliveryNoteTimeStep: View {
                     .buttonStyle(.plain)
                     if model.note.days.count > 1 {
                         Button("Diesen Tag löschen") {
-                            let i = day
-                            selected = nil
-                            day = max(0, i - 1)
-                            model.note.days.remove(at: i)
+                            if current.entries.isEmpty { return removeDay(current.id) }
+                            let id = current.id
+                            question = JKQuestion(title: "\(current.shortText) löschen?", message: "Die eingetragenen Zeiten dieses Tages gehen verloren.",
+                                                  button: "Tag löschen") { removeDay(id) }
                         }
                         .font(JKFont.medium(15)).foregroundStyle(.red)
                         .padding(.horizontal, 12).frame(height: 46)
@@ -204,6 +206,7 @@ struct DeliveryNoteTimeStep: View {
         .buttonStyle(.plain)
         .accessibilityLabel(p.name)
         .accessibilityValue(spans.isEmpty ? "nicht dabei" : "\(Hours.text(minutes(p))) Stunden")
+        .accessibilityHint(spans.isEmpty ? "Trägt die Zeit ein" : "Zeigt Zeiten und Pause")
     }
 
     private func bars(_ p: NotePerson, _ groups: [TimeGroup]) -> some View {
@@ -237,22 +240,36 @@ struct DeliveryNoteTimeStep: View {
         if current.spans(of: p.id).isEmpty {
             add(p)
         } else {
-            model.note.days[day].set([], for: p.id)
-            if selected?.person == p.id { selected = nil }
+            // Nur auswählen: Zum Herausnehmen gibt es „entfernen“, sonst wären die Zeiten mit einem Tipp weg
+            selected = selected?.person == p.id ? nil : Selection(person: p.id, index: 0)
         }
+    }
+
+    private func removeDay(_ id: String) {
+        guard model.note.days.count > 1, let i = model.note.days.firstIndex(where: { $0.id == id }) else { return }
+        selected = nil
+        day = max(0, i - 1)
+        model.note.days.remove(at: i)
+    }
+
+    private func remove(_ p: NotePerson) {
+        selected = nil
+        model.note.days[day].set([], for: p.id)
     }
 
     // MARK: Feineinstellung
 
     private func fineTuning(_ p: NotePerson, _ s: Selection) -> some View {
         let span = current.spans(of: p.id)[s.index]
+        // Eine Zeile, damit darüber Platz für die Balken bleibt. „entfernen“ steht vorn: Hochkant ist das Ende erst nach Schieben zu sehen
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 Text(p.shortName).font(JKFont.semibold(16)).foregroundStyle(Color.jkText)
+                NoteIconButton(icon: "trash", label: "\(p.shortName) entfernen", tint: .red, fill: .clear) { remove(p) }
                 stepper("Von", span.from, "\(p.shortName) Beginn") { move(s, span.from + $0, span.to) }
                 stepper("Bis", span.to, "\(p.shortName) Ende") { move(s, span.from, span.to + $0) }
                 Text("Pause").font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
-                pausePicker(span, s).frame(width: 290)
+                pausePicker(span, s).frame(width: 264)
                 spanButtons(p, s)
                 helperToggle(p).fixedSize()
             }
@@ -274,6 +291,10 @@ struct DeliveryNoteTimeStep: View {
                 HStack(spacing: 10) { spanButtons(p, s) }
                 VStack(alignment: .leading, spacing: 10) { spanButtons(p, s) }
             }
+            Button("\(p.shortName) entfernen") { remove(p) }
+                .font(JKFont.medium(15)).foregroundStyle(.red)
+                .frame(minHeight: 46)
+                .buttonStyle(.plain)
         }
         .padding(.bottom, 6)
     }

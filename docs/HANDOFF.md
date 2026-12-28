@@ -107,8 +107,13 @@ Die vollständige API-Tabelle steht in der [README](../README.md) (Abschnitt „
   Im iPad-Simulator mit dem Startargument `-mac-ansicht`. macOS verkleinert iPad-Apps, `JKMac.scale` gleicht das aus.
 - **Daten auf dem Gerät** (0.1.3, `DeviceData.swift`): Beim Abmelden verschwindet alles außer den Einstellungen
   (zuletzt angesehene Kunden, Vorschauen, geöffnete Dateien, Offline-Stand). Ohne Kontakt zum Server ist der
-  Offline-Stand nach 7 Tagen weg, die Anmeldung bleibt. Neue Ablagen dort eintragen; Anfragen immer über
+  Offline-Stand nach 7 Tagen weg, die Anmeldung bleibt. Ausnahme: Lieferscheine, die noch nicht auf dem Server liegen,
+  bleiben auf dem Gerät und erscheinen erst wieder, wenn sich dieselbe Person anmeldet (`DeliveryNoteStore`). Neue Ablagen dort eintragen; Anfragen immer über
   `AppConfig.session`, sonst speichert iOS Antworten selbst.
+- **Eingaben und Hochladen**: Formulare bekommen `jkDiscardGuard` (fragt vor dem Verwerfen, `Views/FormGuard.swift`), nicht
+  umkehrbare Schritte `jkQuestion`. Hochladen läuft über `Uploads` (`Views/Uploads.swift`), das gescheiterte Dateien nennt.
+- **Nichts doppelt nach Verbindungsabbruch**: Die App schickt beim Anlegen eine feste `id` je Formular oder Nachricht mit,
+  der Server legt damit nur einmal an (`server/src/repeats.ts`). Neue Formulare zum Anlegen genauso bauen.
 - **App-Sperre** (0.1.3, `AppLock.swift`): Schalter unter Mehr, je Gerät, anfangs aus. Sperrt beim Start und nach einer
   Minute im Hintergrund mit einem eigenen Fenster über allem. Tests: `-test-sperre 1`, `-test-tage-offline 8`.
 - **Sicherheit in der App** (0.1.2, `SecurityView.swift`, nur Admins): Zwei-Faktor einrichten, Code verlangen, gesperrte

@@ -130,6 +130,7 @@ struct MainTabView: View {
             await api.refreshOvertimePending()
             await api.refreshNews()
             guard !api.isDemo else { return }
+            await DeliveryNoteStore.shared.sync(api)
             await PushCenter.shared.start(api)
             // Projekte und Termine für unterwegs ohne Netz auf dem iPhone speichern
             await api.prefetchForOffline()
@@ -148,11 +149,16 @@ struct MainTabView: View {
             MacWindow.limitSize()
         }
         .onChange(of: AppRouter.shared.tab) { openRequestedTab() }
+        // Netz wieder da: ohne Netz ausgefüllte Lieferscheine sofort übertragen
+        .onChange(of: api.isOffline) { _, offline in
+            if !offline { Task { await DeliveryNoteStore.shared.sync(api) } }
+        }
         .onChange(of: scenePhase) { _, phase in
             // Beim Zurückkehren in die App den gespeicherten Stand auffrischen (höchstens alle 10 Minuten)
             if phase == .active {
                 Task { await api.prefetchForOffline() }
                 Task { await api.refreshNews() }
+                Task { await DeliveryNoteStore.shared.sync(api) }
                 // Neue Rolle oder umgeschaltete Funktionen ohne Neustart übernehmen
                 Task { await auth.reloadUser() }
             }
@@ -269,6 +275,8 @@ struct MoreView: View {
     @Environment(AuthStore.self) private var auth
     @Environment(APIClient.self) private var api
     @State private var changePassword = false
+    @State private var signingOut = false
+    @State private var question: JKQuestion?
     @State private var showSecurity = false
     /// Aus einer Mitteilung geöffnet, auf dieser Seite
     @State private var leavePage: LeaveView.Page?
@@ -363,7 +371,10 @@ struct MoreView: View {
                 }
                 .listRowBackground(Color.jkSurface)
                 Section {
-                    Button(auth.isDemo ? "Demo beenden" : "Abmelden", role: .destructive) { auth.signOut() }
+                    Button(auth.isDemo ? "Demo beenden" : "Abmelden", role: .destructive) { Task { await signOut() } }
+                        .disabled(signingOut)
+                } footer: {
+                    if signingOut { Text("Lieferscheine werden noch übertragen …").font(JKFont.light(13)) }
                 }
                 .listRowBackground(Color.jkSurface)
                 Section {
@@ -381,6 +392,7 @@ struct MoreView: View {
             .jkMacHideBar()
             .navigationDestination(isPresented: $showSecurity) { SecurityView() }
             .navigationDestination(isPresented: $showLeave) { LeaveView(start: leavePage) }
+            .jkQuestion($question)
             .onAppear { openSecurity(); openLeave() }
             .onChange(of: AppRouter.shared.leave) { openLeave() }
             .onChange(of: AppRouter.shared.security) { openSecurity() }
@@ -394,6 +406,23 @@ struct MoreView: View {
             .jkLogoToolbar()
             .task { await api.refreshOvertimePending() }
         }
+    }
+
+    /// Vorher übertragen, was nur auf diesem Gerät liegt; klappt das nicht, nachfragen
+    private func signOut() async {
+        let store = DeliveryNoteStore.shared
+        if !auth.isDemo && !store.pending.isEmpty {
+            let session = auth.sessionId
+            signingOut = true
+            await store.sync(api)
+            signingOut = false
+            guard session == auth.sessionId else { return }
+            if !store.pending.isEmpty {
+                question = JKQuestion(title: "Trotzdem abmelden?", message: DeliveryNoteStore.pendingText(store.pending.count), button: "Abmelden") { auth.signOut() }
+                return
+            }
+        }
+        auth.signOut()
     }
 
     /// Aus einer Mitteilung oder Neuigkeit zum Urlaub

@@ -200,6 +200,7 @@ struct DeliveryNotesView: View {
         if !n.filledWorks.isEmpty { parts.append(n.filledWorks.count == 1 ? "1 Arbeit" : "\(n.filledWorks.count) Arbeiten") }
         if !n.filledProducts.isEmpty { parts.append(n.filledProducts.count == 1 ? "1 Produkt" : "\(n.filledProducts.count) Produkte") }
         parts.append(n.updatedAt.formatted(date: .abbreviated, time: .shortened))
+        if store.entries[n.id]?.synced == false { parts.append("noch nicht auf dem Server") }
         return parts.joined(separator: ", ")
     }
 
@@ -233,14 +234,7 @@ struct DeliveryNotesView: View {
         }
         // Firmenangaben schon jetzt laden, damit das Blatt beim Kunden auch ohne Netz da ist
         _ = try? await api.deliveryNoteInfo()
-        for e in store.entries.values where !e.synced && editing?.note.id != e.note.id {
-            do {
-                store.markSynced(e.note, version: try await api.saveDeliveryNote(e.note))
-            } catch APIError.http(409, _) {
-                // Schon abgeschlossen, nur die Antwort kam damals nicht an
-                store.remove(e.note.id)
-            } catch {}
-        }
+        await store.sync(api)
         do {
             rows = try await api.deliveryNotes()
             error = nil

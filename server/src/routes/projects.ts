@@ -3,6 +3,7 @@ import { z } from "zod";
 import { managesMembers, managesProjects, requireRight, seesAllProjects, type AppUser } from "../auth.js";
 import { tx, type Db } from "../db.js";
 import type { News } from "../news.js";
+import { refuseChanged, rememberSaved, requestId, takenId } from "../repeats.js";
 import { hashPassword, newToken } from "../password.js";
 import { StorageError, type Storage } from "../storage.js";
 import { fileRoutes } from "./files.js";
@@ -120,6 +121,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
   });
 
   const createBody = z.object({
+    id: requestId,
     customerId: z.string().uuid(),
     name: z.string().trim().min(1).max(200),
     description: z.string().max(5000).nullish(),
@@ -129,7 +131,17 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
   });
 
   app.post("/projects", { preHandler: requireRight(managesProjects) }, async (req, reply) => {
-    const b = createBody.parse(req.body);
+    const { id: sentId, ...b } = createBody.parse(req.body);
+    refuseChanged(sentId, b);
+    const sent = structuredClone(b);
+    /** Beim ersten Versuch schon angelegt, nur die Antwort kam nicht an */
+    const savedBefore = async () => {
+      const saved = sentId && (await db.query("SELECT created_by FROM projects WHERE id = $1", [sentId])).rows[0];
+      if (saved && saved.created_by !== req.user.id) throw takenId();
+      return saved ? load(req.user, sentId!) : undefined;
+    };
+    const before = await savedBefore();
+    if (before) return reply.code(201).send(before);
     // Mitglieder legen nur Admins und Werkstattleiter fest; bei Projektleitern ist zunächst nur der Ersteller Mitglied
     if (!managesMembers(req.user)) {
       b.allMembers = false;
@@ -144,10 +156,11 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     // 2. Projekt, Mitglieder und Projekt-Chat speichern
     const projectId = await tx(db, async (c) => {
       const p = await c.query(
-        `INSERT INTO projects (customer_id, name, description, all_members, folder, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [b.customerId, b.name, b.description ?? null, b.allMembers, folder, req.user.id],
+        `INSERT INTO projects (id, customer_id, name, description, all_members, folder, created_by)
+         VALUES (COALESCE($7, gen_random_uuid()), $1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [b.customerId, b.name, b.description ?? null, b.allMembers, folder, req.user.id, sentId ?? null],
       );
+      if (!p.rowCount) return null;
       const id: string = p.rows[0].id;
       const members = [...new Set([...b.memberIds, req.user.id])];
       await c.query(
@@ -158,6 +171,9 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
       await insertContacts(c, id, b.contacts);
       return id;
     });
+    // Der erste Versuch lief noch, als der zweite ankam
+    if (!projectId) return reply.code(201).send(await savedBefore());
+    rememberSaved(sentId, sent);
     const project = await load(req.user, projectId);
     if (project) opts.news.project(project, project.memberIds, project.allMembers, req.user.id);
     return reply.code(201).send(project);

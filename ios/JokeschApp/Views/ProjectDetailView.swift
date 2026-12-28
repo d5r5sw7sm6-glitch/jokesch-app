@@ -15,13 +15,14 @@ struct ProjectDetailView: View {
     @State private var editContacts = false
     @State private var photos: [ProjectPhoto] = []
     @State private var pickerItems: [PhotosPickerItem] = []
-    @State private var uploading = false
+    @State private var photoUploads = Uploads()
+    @State private var docUploads = Uploads()
     @State private var photoError: String?
     /// Großansicht: Fotos als Dateien für die Vorschau (Zoomen, Wischen, Teilen)
     @State private var photoPreview: PreviewRequest?
     /// Dokumente: erst auswählen, dann Zielordner wählen
     @State private var showDocImporter = false
-    @State private var pendingDocs: [(name: String, data: Data)] = []
+    @State private var pendingDocs: [DroppedFile] = []
     @State private var folders: [String] = []
     @State private var docStatus: String?
     @State private var confirmArchive = false
@@ -53,7 +54,13 @@ struct ProjectDetailView: View {
         }
         .fullScreenCover(item: $photoPreview) { req in
             QuickLookSheet(request: req) { url, serverPath in
-                Task { await saveEditedPhoto(url, to: serverPath) }
+                Task {
+                    guard !project.archived else { photoError = "Das Projekt ist archiviert, die Zeichnung wurde nicht gespeichert."; return }
+                    // Gleich lesen: Bis zum nächsten Versuch kann die Kopie auf dem Gerät weg sein
+                    let name = (serverPath as NSString).lastPathComponent
+                    guard let data = try? Data(contentsOf: url) else { return photoUploads.unreadable([name]) }
+                    await photoUploads.run([Uploads.Job(name: name) { try await saveEditedPhoto(data, ext: url.pathExtension, to: serverPath) }])
+                }
             }
             .ignoresSafeArea()
         }
@@ -152,6 +159,7 @@ struct ProjectDetailView: View {
                 } else if photos.isEmpty {
                     Text("Keine Fotos").foregroundStyle(Color.jkMuted)
                 }
+                if !photoUploads.failures.isEmpty { UploadFailures(uploads: photoUploads) }
                 if let photoError {
                     Text(photoError).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                 }
@@ -185,8 +193,9 @@ struct ProjectDetailView: View {
                     Button { showDocImporter = true } label: {
                         Label("Dokument hinzufügen", systemImage: "doc.badge.plus")
                     }
-                    if let docStatus {
-                        Text(docStatus).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
+                    if !docUploads.failures.isEmpty { UploadFailures(uploads: docUploads) { await docsUploaded() } }
+                    if let status = docUploads.status ?? docStatus {
+                        Text(status).font(JKFont.light(13)).foregroundStyle(Color.jkMuted)
                     }
                 } header: {
                     Text("Dokumente, Pläne, PDFs")
@@ -290,66 +299,61 @@ extension ProjectDetailView {
     }
 
     /// Bearbeitetes Foto (Zeichnung) auf den Server: ersetzt das Original, bei anderem Format neue Datei daneben
-    fileprivate func saveEditedPhoto(_ url: URL, to serverPath: String) async {
-        guard !project.archived else { photoError = "Das Projekt ist archiviert, die Zeichnung wurde nicht gespeichert."; return }
-        do {
-            let data = try Data(contentsOf: url)
-            let target = editedTarget(for: serverPath, ext: url.pathExtension)
-            let file = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
-            guard serverPath.hasPrefix("Fotos/") || photos.contains(where: { $0.id == serverPath }) else {
-                docStatus = "Änderung gespeichert: \((file.path as NSString).lastPathComponent)"
-                await loadDocuments()
-                return
-            }
-            let photo = ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
-            if let i = photos.firstIndex(where: { $0.id == file.path }) {
-                photos[i] = photo
-            } else {
-                photos.insert(photo, at: 0)
-            }
-            photoError = "Zeichnung gespeichert: \((file.path as NSString).lastPathComponent)"
-        } catch {
-            photoError = "Speichern fehlgeschlagen: \(error.localizedDescription)"
+    fileprivate func saveEditedPhoto(_ data: Data, ext: String, to serverPath: String) async throws {
+        let target = editedTarget(for: serverPath, ext: ext)
+        let file = try await api.upload(data, to: project.id, path: target.path, replace: target.replace)
+        guard serverPath.hasPrefix("Fotos/") || photos.contains(where: { $0.id == serverPath }) else {
+            docStatus = "Änderung gespeichert: \((file.path as NSString).lastPathComponent)"
+            await loadDocuments()
+            return
         }
+        let photo = ProjectPhoto(id: file.path, data: data, uploadedBy: auth.user?.displayName ?? "", createdAt: Date())
+        if let i = photos.firstIndex(where: { $0.id == file.path }) {
+            photos[i] = photo
+        } else {
+            photos.insert(photo, at: 0)
+        }
+        photoError = "Zeichnung gespeichert: \((file.path as NSString).lastPathComponent)"
     }
 
     /// Ausgewählte Dateien sofort einlesen (der Zugriff gilt nur kurz) und dann nach dem Zielordner fragen
     fileprivate func readDocs(_ urls: [URL]) {
-        var docs: [(name: String, data: Data)] = []
-        for url in urls {
+        askForFolder(urls.map { url in
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url) { docs.append((url.lastPathComponent, data)) }
-        }
-        askForFolder(docs)
+            return DroppedFile(name: url.lastPathComponent, data: try? Data(contentsOf: url))
+        })
     }
 
     /// Fragt, in welchen Projektordner die Dateien sollen; die Antwort lädt sie hoch
-    fileprivate func askForFolder(_ docs: [(name: String, data: Data)]) {
-        guard !docs.isEmpty else { docStatus = "Die Datei konnte nicht gelesen werden."; return }
+    fileprivate func askForFolder(_ docs: [DroppedFile]) {
+        docUploads.unreadable(docs.filter { $0.data == nil }.map(\.name))
+        let readable = docs.filter { $0.data != nil }
+        guard !readable.isEmpty else { return }
         Task {
             let top = (try? await api.files(in: project.id, path: "")) ?? []
             folders = top.filter(\.isFolder).map(\.name).sorted { $0.localizedCompare($1) == .orderedAscending }
-            pendingDocs = docs
+            pendingDocs = readable
         }
     }
 
-    fileprivate func uploadDocs(_ docs: [(name: String, data: Data)], to folder: String) async {
-        var done = 0
-        for doc in docs {
-            docStatus = "„\(doc.name)“ wird hochgeladen …"
-            do {
-                _ = try await api.upload(doc.data, to: project.id, path: folder.isEmpty ? doc.name : "\(folder)/\(doc.name)")
-                done += 1
-            } catch {
-                docStatus = "„\(doc.name)“: \(error.localizedDescription)"
-                return
+    fileprivate func uploadDocs(_ docs: [DroppedFile], to folder: String) async {
+        docStatus = nil
+        let done = await docUploads.run(docs.compactMap { doc in
+            doc.data.map { data in
+                Uploads.Job(name: doc.name) {
+                    _ = try await api.upload(data, to: project.id, path: folder.isEmpty ? doc.name : "\(folder)/\(doc.name)")
+                }
             }
-        }
+        })
         let place = folder.isEmpty ? "den Hauptordner" : "„\(folder)“"
-        docStatus = done == 1 ? "1 Datei in \(place) hochgeladen." : "\(done) Dateien in \(place) hochgeladen."
+        if done > 0 { docStatus = done == 1 ? "1 Datei in \(place) hochgeladen." : "\(done) Dateien in \(place) hochgeladen." }
+        await docsUploaded()
+    }
+
+    private func docsUploaded() async {
         // Bilder, die in „Fotos“ landen, gleich in der Vorschau zeigen
-        if folder == "Fotos" { photos = (try? await api.photos(in: project.id)) ?? photos }
+        if folders.contains("Fotos") { photos = (try? await api.photos(in: project.id)) ?? photos }
         if JKPlatform.isMac { await loadDocuments() }
     }
 
@@ -381,18 +385,16 @@ extension ProjectDetailView {
         AppRouter.shared.open(.chat, ref: chat.id)
     }
 
+    fileprivate var uploading: Bool { photoUploads.current != nil }
+
     fileprivate func upload(_ items: [PhotosPickerItem]) async {
-        uploading = true
-        defer { uploading = false }
-        for item in items {
-            do {
-                guard let data = try await item.loadTransferable(type: Data.self) else { continue }
+        photoError = nil
+        await photoUploads.run(items.enumerated().map { i, item in
+            Uploads.Job(name: items.count == 1 ? "Foto" : "Foto \(i + 1)") {
+                guard let data = try await item.loadTransferable(type: Data.self) else { throw APIError.http(0, "Das Foto ließ sich nicht lesen.") }
                 photos.insert(try await api.uploadPhoto(data, to: project.id), at: 0)
-                photoError = nil
-            } catch {
-                photoError = error.localizedDescription
             }
-        }
+        })
     }
 }
 
@@ -424,7 +426,7 @@ extension ProjectDetailView {
             }
         }
         .jkMacHideBar()
-        .jkFileDrop(enabled: !project.archived, targeted: $dropTargeted) { files in askForFolder(files.map { ($0.name, $0.data) }) }
+        .jkFileDrop(enabled: !project.archived, targeted: $dropTargeted) { files in askForFolder(files) }
     }
 
     private var macTitle: some View {
@@ -487,6 +489,7 @@ extension ProjectDetailView {
     private var macPhotos: some View {
         VStack(alignment: .leading, spacing: JKMac.pt(10)) {
             MacSectionTitle("Fotos")
+            if !photoUploads.failures.isEmpty { UploadFailures(uploads: photoUploads) }
             if let photoError { Text(photoError).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
             if photos.isEmpty {
                 Text("Noch keine Fotos").font(JKMac.regular(13)).foregroundStyle(Color.jkMuted)
@@ -518,7 +521,8 @@ extension ProjectDetailView {
                 NavigationLink("Alle Ordner") { FilesView(areaId: project.id, path: "", readOnly: project.archived) }
                     .font(JKMac.medium(13)).foregroundStyle(Color.jkBlue).buttonStyle(.plain)
             }
-            if let docStatus { Text(docStatus).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
+            if !docUploads.failures.isEmpty { UploadFailures(uploads: docUploads) { await docsUploaded() } }
+            if let status = docUploads.status ?? docStatus { Text(status).font(JKMac.regular(12)).foregroundStyle(Color.jkMuted) }
             VStack(spacing: 0) {
                 ForEach(documents) { f in
                     MacDocumentRow(file: f) { Task { await openDocument(f) } }
@@ -657,10 +661,10 @@ struct ContactsEditorSheet: View {
             .contactEditor(editing: $editing, contacts: $contacts)
             .font(JKFont.regular(16))
             .jkScreen()
+            .jkDiscardGuard([contacts])
             .navigationTitle("Beteiligte")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") {
                         saving = true
@@ -710,10 +714,10 @@ struct MemberPickerSheet: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
+            .jkDiscardGuard([allMembers, selected])
             .navigationTitle("Mitglieder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") {
                         saving = true

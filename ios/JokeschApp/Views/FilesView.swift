@@ -29,7 +29,11 @@ struct FilesView: View {
     @State private var dropTargeted = false
     @State private var files: [ProjectFile] = []
     @State private var loaded = false
+    /// Laden der Liste oder Suche; verschwindet, sobald es wieder klappt
+    @State private var loadError: String?
+    /// Fehler einer Aktion; bleibt stehen, auch wenn die Liste neu geladen wird
     @State private var error: String?
+    @State private var uploads = Uploads()
     @State private var busy: String?
     @State private var preview: PreviewRequest?
     @State private var showImporter = false
@@ -49,10 +53,13 @@ struct FilesView: View {
             if let section { ProjectsSectionPicker(section: section) }
             // Eigener Abschnitt, damit die Karte unter dem Umschalter oben runde Ecken und Abstand hat
             Section {
-                if let error {
+                if !uploads.failures.isEmpty {
+                    UploadFailures(uploads: uploads) { await load() }.listRowBackground(Color.jkSurface)
+                }
+                ForEach([error, loadError].compactMap { $0 }, id: \.self) { error in
                     Text(error).font(JKFont.light(13)).foregroundStyle(.red).listRowBackground(Color.clear)
                 }
-                if let busy {
+                if let busy = busy ?? uploads.status {
                     HStack(spacing: 10) { ProgressView(); Text(busy).font(JKFont.light(14)) }
                         .listRowBackground(Color.jkSurface)
                 }
@@ -80,7 +87,7 @@ struct FilesView: View {
             }
         }
         .overlay {
-            if loaded && files.isEmpty && error == nil && query.isEmpty {
+            if loaded && files.isEmpty && error == nil && loadError == nil && uploads.failures.isEmpty && query.isEmpty {
                 ContentUnavailableView("Ordner ist leer", systemImage: "folder",
                                        description: Text(readOnly ? "Das Projekt ist archiviert." : "Über + kannst du Dateien hochladen."))
                     .allowsHitTesting(false) // Umschalter darunter bleibt bedienbar
@@ -184,21 +191,23 @@ struct FilesView: View {
             results = found.files
             complete = found.complete
             searchedFor = q
-            error = nil
+            loadError = nil
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch {
             results = []
-            self.error = error.localizedDescription
+            loadError = error.localizedDescription
         }
     }
 
     private func load() async {
         do {
             files = try await api.files(in: areaId, path: path)
-            error = nil
+            loadError = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
         } catch {
-            self.error = error.localizedDescription
+            loadError = error.localizedDescription
         }
         loaded = true
     }
@@ -206,6 +215,7 @@ struct FilesView: View {
     private func open(_ f: ProjectFile) async {
         busy = "„\(f.name)“ wird geladen …"
         defer { busy = nil }
+        error = nil
         do {
             preview = try await api.previewRequest(for: f, in: areaId)
         } catch {
@@ -216,55 +226,40 @@ struct FilesView: View {
     /// Bearbeitete Datei (z. B. Zeichnung auf einem Foto) auf den Server: ersetzt das Original,
     /// bei anderem Format (RAW als JPEG bearbeitet) neue Datei daneben
     private func saveEdited(_ url: URL, to serverPath: String) async {
-        busy = "Änderungen werden gespeichert …"
-        defer { busy = nil }
-        do {
-            let data = try Data(contentsOf: url)
-            let target = editedTarget(for: serverPath, ext: url.pathExtension)
+        let target = editedTarget(for: serverPath, ext: url.pathExtension), name = (target.path as NSString).lastPathComponent
+        // Gleich lesen: Bis zum nächsten Versuch kann die Kopie auf dem Gerät weg sein
+        guard let data = try? Data(contentsOf: url) else { return uploads.unreadable([name]) }
+        await uploads.run([Uploads.Job(name: name) {
             _ = try await api.upload(data, to: areaId, path: target.path, replace: target.replace)
-            error = nil
-            await load()
-        } catch {
-            self.error = "Speichern fehlgeschlagen: \(error.localizedDescription)"
-        }
+        }])
+        await load()
     }
 
+    private func target(_ name: String) -> String { path.isEmpty ? name : "\(path)/\(name)" }
+
     private func upload(_ urls: [URL]) async {
-        for url in urls {
-            busy = "„\(url.lastPathComponent)“ wird hochgeladen …"
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                let target = path.isEmpty ? url.lastPathComponent : "\(path)/\(url.lastPathComponent)"
-                try await api.upload(data, to: areaId, path: target)
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
+        await uploads.run(urls.map { url in
+            Uploads.Job(name: url.lastPathComponent) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                try await api.upload(try Data(contentsOf: url), to: areaId, path: target(url.lastPathComponent))
             }
-        }
-        busy = nil
+        })
         await load()
     }
 
     private func upload(_ dropped: [DroppedFile]) async {
-        if dropped.isEmpty { error = "Die Dateien konnten nicht gelesen werden. Ordner bitte einzeln anlegen." }
-        for f in dropped {
-            busy = "„\(f.name)“ wird hochgeladen …"
-            do {
-                try await api.upload(f.data, to: areaId, path: path.isEmpty ? f.name : "\(path)/\(f.name)")
-                error = nil
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-        busy = nil
+        uploads.unreadable(dropped.filter { $0.data == nil }.map(\.name))
+        await uploads.run(dropped.compactMap { f in
+            f.data.map { data in Uploads.Job(name: f.name) { try await api.upload(data, to: areaId, path: target(f.name)) } }
+        })
         await load()
     }
 
     private func createFolder() async {
         let name = newFolderName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
+        error = nil
         do {
             try await api.createFolder(in: areaId, path: path.isEmpty ? name : "\(path)/\(name)")
             await load()
@@ -275,6 +270,7 @@ struct FilesView: View {
 
     private func delete(_ f: ProjectFile) async {
         deleting = nil
+        error = nil
         do {
             try await api.deleteFile(in: areaId, path: f.path)
             files.removeAll { $0.id == f.id }

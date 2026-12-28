@@ -77,7 +77,8 @@ extension View {
 
 struct DroppedFile: Sendable {
     let name: String
-    let data: Data
+    /// nil: nicht lesbar, z. B. ein Ordner
+    let data: Data?
 
     /// Das System gibt die Dateien nur kurz frei: alle sofort anfordern, melden, wenn alle da sind
     static func load(_ providers: [NSItemProvider], done: @escaping @MainActor ([DroppedFile]) -> Void) {
@@ -95,8 +96,7 @@ struct DroppedFile: Sendable {
             _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
                 defer { group.leave() }
                 // Ordner lassen sich nicht hochladen, sie kommen hier ohne lesbaren Inhalt an
-                guard let url, let data = try? Data(contentsOf: url) else { return }
-                results.set(i, DroppedFile(name: url.lastPathComponent, data: data))
+                results.set(i, DroppedFile(name: url?.lastPathComponent ?? provider.suggestedName ?? "Datei", data: url.flatMap { try? Data(contentsOf: $0) }))
             }
         }
         group.notify(queue: .main) { MainActor.assumeIsolated { done(results.sorted) } }

@@ -188,10 +188,10 @@ struct NewUserSheet: View {
             }
             .font(JKFont.regular(16))
             .jkScreen()
+            .jkDiscardGuard([displayName, username, email, role, password])
             .navigationTitle("Neues Konto")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Anlegen") { Task { await save() } }.disabled(!valid || saving)
                 }

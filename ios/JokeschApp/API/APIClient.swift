@@ -267,7 +267,7 @@ final class APIClient {
     }
 
     func sendMessage(_ body: String, attachments: [ChatAttachment] = [], location: ChatLocation? = nil,
-                     to chatId: String) async throws -> ChatMessage {
+                     to chatId: String, id: String) async throws -> ChatMessage {
         if let demo {
             let sent = demo.send(body, attachments: attachments, location: location, to: chatId)
             // Demo: nach ein paar Sekunden antwortet ein Kollege (erscheint als ungelesen, wenn man den Chat verlassen hat)
@@ -290,7 +290,7 @@ final class APIClient {
             ids.append(uploaded.id)
         }
         var sent: ChatMessage = try await send("POST", "chats/\(chatId)/messages",
-                                               NewChatMessage(body: body, attachmentIds: ids, location: location))
+                                               NewChatMessage(id: id, body: body, attachmentIds: ids, location: location))
         for i in sent.attachments.indices { sent.attachments[i].data = attachmentCache[sent.attachments[i].id] }
         return sent
     }

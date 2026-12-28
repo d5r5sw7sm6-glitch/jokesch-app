@@ -13,6 +13,7 @@ struct NewProjectView: View {
     @State private var users: [AppUser] = []
     @State private var customerId: String?
     @State private var newCustomer = NewCustomer(name: "")
+    @State private var requestId = UUID().uuidString
     @State private var name = ""
     @State private var description = ""
     @State private var allMembers = false
@@ -104,10 +105,11 @@ struct NewProjectView: View {
             // Tastatur: "Fertig" und Scrollen blenden sie aus, damit der untere Teil erreichbar bleibt
             .keyboardDismissable()
             .contactEditor(editing: $editingContact, contacts: $contacts)
+            .jkDiscardGuard([customerId, newCustomer.name, newCustomer.address, newCustomer.zip, newCustomer.city, newCustomer.phone,
+                             name, description, allMembers, memberIds, contacts])
             .navigationTitle("Neues Projekt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Anlegen") { Task { await save() } }.disabled(!canSave)
                 }
@@ -140,6 +142,7 @@ struct NewProjectView: View {
                 cid = c.id
             }
             let p = try await api.createProject(NewProject(
+                id: requestId,
                 customerId: cid!,
                 name: name.trimmingCharacters(in: .whitespaces),
                 description: description.isEmpty ? nil : description,

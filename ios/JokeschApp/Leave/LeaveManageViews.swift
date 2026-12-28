@@ -115,7 +115,6 @@ struct LeaveAccountView: View {
     let year: Int
     let onChanged: () async -> Void
     @Environment(APIClient.self) private var api
-    @Environment(\.dismiss) private var dismiss
     @State private var detail: LeaveAccountDetail?
     @State private var claim = ""
     @State private var carry = ""
@@ -130,6 +129,18 @@ struct LeaveAccountView: View {
     @State private var saved = false
     @State private var adding = false
     @State private var opened: LeaveRef?
+
+    @State private var correctionId = UUID().uuidString
+
+    /// Alles, was sich hier eintragen lässt
+    private struct Inputs: Equatable {
+        var claim = "", carry = "", days: Set<Int> = []
+        var entry: Date?, exit: Date?
+        var correction = "", reason = ""
+    }
+    /// Stand vom Server; weicht `inputs` ab, ist etwas noch nicht gesichert
+    @State private var loadedInputs = Inputs()
+    private var inputs: Inputs { Inputs(claim: claim, carry: carry, days: days, entry: entry, exit: exit, correction: correction, reason: reason) }
 
     private var daysChanged: Bool { detail.map { Set($0.master.days) != days } ?? false }
 
@@ -163,10 +174,10 @@ struct LeaveAccountView: View {
             .font(JKFont.regular(16))
             .jkScreen()
             .keyboardDismissable()
+            .jkDiscardGuard(dirty: inputs != loadedInputs, button: "Schließen")
             .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Sichern") { Task { await save() } }.disabled(detail == nil || saving)
                 }
@@ -242,11 +253,14 @@ struct LeaveAccountView: View {
         exit = d.master.exitDate.flatMap { ISODate.parseDay($0) }
         correction = ""
         reason = ""
+        loadedInputs = inputs
     }
 
     private func load() async {
         do {
-            show(try await api.leaveAccount(of: userId, year: year))
+            let new = try await api.leaveAccount(of: userId, year: year)
+            // Nach einem Unterblatt: Konto und Verlauf auffrischen, noch nicht Gesichertes aber stehen lassen
+            if detail != nil, inputs != loadedInputs { detail = new } else { show(new) }
             error = nil
         } catch is CancellationError {
         } catch { self.error = error.localizedDescription }
@@ -269,11 +283,12 @@ struct LeaveAccountView: View {
         let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             show(try await api.saveLeaveAccount(of: userId, LeaveAccountInput(
-                year: year, claim: newClaim, carry: newCarry, days: days.sorted(), daysFrom: ISODate.day(daysFrom),
+                id: correctionId, year: year, claim: newClaim, carry: newCarry, days: days.sorted(), daysFrom: ISODate.day(daysFrom),
                 entryDate: entry.map { ISODate.day($0) }, exitDate: exit.map { ISODate.day($0) },
                 correction: fix ?? 0, reason: why.isEmpty ? nil : why)))
             error = nil
             saved = true
+            correctionId = UUID().uuidString
             await onChanged()
         } catch { self.error = error.localizedDescription }
     }
@@ -455,6 +470,8 @@ struct LeaveRulesView: View {
     @State private var busy = false
     @State private var kind = LeaveBlock.Kind.ferien
     @State private var name = ""
+    @State private var blockId = UUID().uuidString
+    @State private var question: JKQuestion?
     @State private var from = Date()
     @State private var to = Date()
 
@@ -485,7 +502,7 @@ struct LeaveRulesView: View {
                                         .font(JKFont.light(14)).foregroundStyle(Color.jkMuted)
                                 }
                                 Spacer()
-                                Button { change { try await api.removeLeaveBlock(b.id) } } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                                Button { askRemove(b) } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
                                     .buttonStyle(.borderless).foregroundStyle(LeaveStatus.abgelehnt.color)
                                     .accessibilityLabel("\(b.name) entfernen")
                             }
@@ -523,6 +540,7 @@ struct LeaveRulesView: View {
             .navigationTitle("Regeln")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } } }
+            .jkQuestion($question)
             .onChange(of: from) { _, new in if to < new { to = new } }
             .task { await load() }
         }
@@ -537,11 +555,19 @@ struct LeaveRulesView: View {
         } catch { self.error = error.localizedDescription }
     }
 
+    private func askRemove(_ b: LeaveBlock) {
+        question = JKQuestion(title: "„\(b.name)“ entfernen?",
+                              message: b.kind == .ferien ? "Die Tage vom \(LeaveText.period(b.from, b.to)) gehen bei allen zurück auf das Urlaubskonto."
+                                  : "In dieser Zeit sind dann wieder Anträge möglich.",
+                              button: "Entfernen") { change { try await api.removeLeaveBlock(b.id) } }
+    }
+
     private func add() {
-        let input = LeaveBlockInput(kind: kind, name: cleanName, from: ISODate.day(from), to: ISODate.day(to))
+        let input = LeaveBlockInput(id: blockId, kind: kind, name: cleanName, from: ISODate.day(from), to: ISODate.day(to))
         change {
             let new = try await api.addLeaveBlock(input)
             name = ""
+            blockId = UUID().uuidString
             return new
         }
     }

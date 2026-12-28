@@ -22,6 +22,8 @@ und der ganze Schritt scrollt statt nur der Liste.
   Ohne Netz geht alles bis zum Abgleich; für die Nummer und das Abschließen braucht das Gerät Verbindung zum Server.
   Ein Entwurf lässt sich auf dem iPhone beginnen und auf dem iPad fortsetzen: Beim Öffnen der Übersicht holt die App den neueren Stand.
   Wird derselbe Entwurf ohne Netz auf zwei Geräten geändert, gilt der zuletzt übertragene.
+  Was noch nicht auf dem Server liegt, bleibt auch nach dem Abmelden auf dem Gerät und erscheint wieder, sobald sich dieselbe
+  Person anmeldet. Übertragen wird beim Start, bei der Rückkehr in die App und sobald das Netz wieder da ist.
 - **Nummer:** `LS-Jahr-laufende Nummer`, vergibt der Server beim Abgleich. Wird ein Entwurf danach gelöscht, bleibt eine Lücke.
 - **Gesperrt:** Sobald das PDF auf dem Server liegt, lässt sich der Lieferschein nicht mehr ändern.
 - **Ablage:** `<Projektordner>/Lieferscheine/`, ohne Projekt `Daten/Lieferscheine/`.

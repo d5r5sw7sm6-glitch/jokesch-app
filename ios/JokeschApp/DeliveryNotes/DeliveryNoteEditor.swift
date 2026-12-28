@@ -48,7 +48,11 @@ struct DeliveryNoteEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in cramped = false }
         .onChange(of: model.note) { model.changed() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { model.close() } }
-        .onDisappear { model.close() }
+        .onAppear { DeliveryNoteStore.shared.openId = model.note.id }
+        .onDisappear {
+            if DeliveryNoteStore.shared.openId == model.note.id { DeliveryNoteStore.shared.openId = nil }
+            model.close()
+        }
         .sheet(item: Binding(get: { preview.map(PreviewData.init) }, set: { preview = $0?.data })) { p in PreviewSheet(data: p.data) }
         .sheet(isPresented: $pickCustomer) {
             HiwCustomerPicker { c in model.note.customer = NoteCustomer(c) }
@@ -228,6 +232,7 @@ private struct PreviewSheet: View {
 /// Felder eines Kunden, zum freien Eintragen und zum Ergänzen
 struct CustomerFields: View {
     @Binding var customer: NoteCustomer
+    @FocusState private var focused: String?
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: NoteLayout.isPhone ? 1 : 2), spacing: 16) {
@@ -247,6 +252,8 @@ struct CustomerFields: View {
                 .textContentType(type).keyboardType(keyboard)
                 .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
                 .autocorrectionDisabled()
+                // Ausdrücklich, sonst bleibt die Tastatur nach der Eingabetaste manchmal stehen
+                .submitLabel(.done).focused($focused, equals: title).onSubmit { focused = nil }
                 .jkInputField()
         }
     }

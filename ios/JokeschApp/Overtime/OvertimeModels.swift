@@ -75,6 +75,8 @@ struct OvertimePending: Codable, Equatable {
 }
 
 struct OvertimeInput: Encodable {
+    /// Nur bei neuen Einträgen: feste Kennung je Formular, siehe `NewChatMessage`
+    var id: String?
     var kind: OvertimeKind
     var date: String
     var minutes: Int
@@ -90,6 +92,8 @@ struct OvertimeDecision: Encodable {
 }
 
 struct TimeOffBooking: Encodable {
+    /// Feste Kennung je Formular, siehe `NewChatMessage`
+    var id: String
     var userId: String
     var date: String
     var minutes: Int
