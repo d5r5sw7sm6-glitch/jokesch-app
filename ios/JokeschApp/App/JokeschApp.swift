@@ -31,6 +31,7 @@ struct JokeschApp: App {
                 .tint(.jkBlue)
                 .task { await auth.restore() }
         }
+        .backgroundTask(.appRefresh(PrivateCalendar.taskId)) { await PrivateCalendar.shared.backgroundRefresh() }
     }
 }
 

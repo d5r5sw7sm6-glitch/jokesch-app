@@ -12,6 +12,7 @@ import { migrate } from "./migrate.js";
 import { dueReminders } from "./leave.js";
 import { LeaveCalendar } from "./leave-calendar.js";
 import { News } from "./news.js";
+import { PrivateCalendars } from "./private-calendar.js";
 import { ProMapStore } from "./promap.js";
 import { ApplePush } from "./push.js";
 import { DATA_FOLDER, Storage } from "./storage.js";
@@ -103,8 +104,9 @@ if (config.APNS_KEY_FILE && config.APNS_KEY_ID) {
 }
 const news = new News(db, push);
 const leaveCalendar = new LeaveCalendar(db, calendar);
+const privateCalendars = new PrivateCalendars(db, calendar);
 const bookings = new Bookings(db, calendar);
-const app = buildApp({ db, storage, config, calendar, leaveCalendar, bookings, hiw, mailer, news, logger: true });
+const app = buildApp({ db, storage, config, calendar, leaveCalendar, privateCalendars, bookings, hiw, mailer, news, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });
 
 if (calendar) {
@@ -131,6 +133,10 @@ const checkLeave = async () => {
 const leaveLoop = () => void checkLeave().catch((e) => app.log.warn(`Urlaub nicht geprüft: ${(e as Error).message}`));
 leaveLoop();
 setInterval(leaveLoop, 60 * 60_000);
+
+// Private Zeiten im Kalender: ebenso
+void privateCalendars.checkAll();
+setInterval(() => void privateCalendars.checkAll(), 60 * 60_000);
 
 // Suchtexte von Mappen, die schon vor der Suche da waren; danach ist hier nichts mehr zu tun
 void promap.indexMissing().then(

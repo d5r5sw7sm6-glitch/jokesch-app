@@ -50,7 +50,11 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Private Termine auch übertragen, wenn die App nicht offen ist
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [de.jokesch.app.privatkalender]
         NSFaceIDUsageDescription: Damit du die App mit Face ID sperren kannst.
+        NSCalendarsFullAccessUsageDescription: Damit deine privaten Termine im Firmenkalender als belegte Zeit stehen. Übertragen werden nur die Uhrzeiten, nie der Inhalt.
         NSCameraUsageDescription: Fotos direkt beim Kunden aufnehmen und ins Projekt hochladen.
         NSPhotoLibraryUsageDescription: Fotos aus der Mediathek ins Projekt hochladen.
         NSMicrophoneUsageDescription: Damit du Überstunden und Lieferscheine einsprechen kannst.
