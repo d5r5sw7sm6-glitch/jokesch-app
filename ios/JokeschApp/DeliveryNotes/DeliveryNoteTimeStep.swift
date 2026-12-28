@@ -252,70 +252,31 @@ struct DeliveryNoteTimeStep: View {
         model.note.days.remove(at: i)
     }
 
-    private func removeButton(_ p: NotePerson) -> some View {
-        Button("\(p.shortName) entfernen") {
-            selected = nil
-            model.note.days[day].set([], for: p.id)
-        }
-        .font(JKFont.medium(15)).foregroundStyle(.red).fixedSize()
-        .padding(.horizontal, 6).frame(minHeight: 46)
-        .buttonStyle(.plain)
+    private func remove(_ p: NotePerson) {
+        selected = nil
+        model.note.days[day].set([], for: p.id)
     }
 
     // MARK: Feineinstellung
 
     private func fineTuning(_ p: NotePerson, _ s: Selection) -> some View {
         let span = current.spans(of: p.id)[s.index]
-        // Eine Zeile, wenn alles hineinpasst, sonst (hochkant) mehrere: So ist jeder Knopf ohne Schieben zu sehen
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                fromTo(p, s, span)
-                pauseRow(span, s)
+        // Eine Zeile, damit darüber Platz für die Balken bleibt. „entfernen“ steht vorn: Hochkant ist das Ende erst nach Schieben zu sehen
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                Text(p.shortName).font(JKFont.semibold(16)).foregroundStyle(Color.jkText)
+                NoteIconButton(icon: "trash", label: "\(p.shortName) entfernen", tint: .red, fill: .clear) { remove(p) }
+                stepper("Von", span.from, "\(p.shortName) Beginn") { move(s, span.from + $0, span.to) }
+                stepper("Bis", span.to, "\(p.shortName) Ende") { move(s, span.from, span.to + $0) }
+                Text("Pause").font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
+                pausePicker(span, s).frame(width: 264)
                 spanButtons(p, s)
                 helperToggle(p).fixedSize()
-                removeButton(p)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 14) {
-                    fromTo(p, s, span)
-                    Spacer(minLength: 0)
-                    removeButton(p)
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) {
-                        pauseRow(span, s)
-                        spanButtons(p, s)
-                        Spacer(minLength: 0)
-                        helperToggle(p).fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 14) {
-                            pauseRow(span, s)
-                            Spacer(minLength: 0)
-                            helperToggle(p).fixedSize()
-                        }
-                        HStack(spacing: 14) { spanButtons(p, s) }
-                    }
-                }
-            }
+            .padding(.horizontal, 20).padding(.vertical, 10)
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.jkSurface, in: RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.jkLine))
-    }
-
-    @ViewBuilder
-    private func fromTo(_ p: NotePerson, _ s: Selection, _ span: ClockSpan) -> some View {
-        Text(p.shortName).font(JKFont.semibold(16)).foregroundStyle(Color.jkText)
-        stepper("Von", span.from, "\(p.shortName) Beginn") { move(s, span.from + $0, span.to) }
-        stepper("Bis", span.to, "\(p.shortName) Ende") { move(s, span.from, span.to + $0) }
-    }
-
-    @ViewBuilder
-    private func pauseRow(_ span: ClockSpan, _ s: Selection) -> some View {
-        Text("Pause").font(JKFont.regular(15)).foregroundStyle(Color.jkMuted)
-        pausePicker(span, s).frame(width: 290)
     }
 
     private func phoneTuning(_ p: NotePerson, _ s: Selection) -> some View {
@@ -330,7 +291,10 @@ struct DeliveryNoteTimeStep: View {
                 HStack(spacing: 10) { spanButtons(p, s) }
                 VStack(alignment: .leading, spacing: 10) { spanButtons(p, s) }
             }
-            removeButton(p)
+            Button("\(p.shortName) entfernen") { remove(p) }
+                .font(JKFont.medium(15)).foregroundStyle(.red)
+                .frame(minHeight: 46)
+                .buttonStyle(.plain)
         }
         .padding(.bottom, 6)
     }
