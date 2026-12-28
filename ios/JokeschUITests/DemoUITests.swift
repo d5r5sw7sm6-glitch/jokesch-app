@@ -288,9 +288,17 @@ final class DemoUITests: XCTestCase {
         openTab("Kalender")
         app.segmentedControls.buttons["Liste"].tap()
         app.buttons["Aktualisieren"].firstMatch.tap()
-        expectInList("Termin privat")
-        shot("privat-04-firmenkalender")
-        for text in ["Elternabend", "Zahnarzt", "Reitstunde"] { XCTAssertFalse(element(text).exists, "\(text) steht im Firmenkalender") }
+        // die ganze Liste durchsehen, die Zeilen weiter unten gibt es erst beim Scrollen
+        var found = false
+        for page in 0..<4 {
+            if !found, element("Termin privat").waitForExistence(timeout: 3) {
+                found = true
+                shot("privat-04-firmenkalender")
+            }
+            for text in ["Elternabend", "Zahnarzt", "Reitstunde"] { XCTAssertFalse(element(text).exists, "\(text) steht im Firmenkalender") }
+            if page < 3 { app.swipeUp() }
+        }
+        XCTAssertTrue(found, "„Termin privat“ fehlt im Firmenkalender")
     }
 
     /// Die Rolle Buchhaltung bringt ihre drei Rechte gleich mit
