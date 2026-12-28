@@ -828,7 +828,7 @@ final class DemoUITests: XCTestCase {
             shot("mac-06-kunde-\(look)")
             openTab("Mehr")
             // Die Liste ist länger als der Bildschirm und lädt Zeilen erst beim Scrollen
-            for _ in 0..<3 where !element("Darstellung").exists { app.swipeUp() }
+            for _ in 0..<3 where !element("Darstellung").exists { app.collectionViews.firstMatch.swipeUp() }
             expect("Darstellung")
             shot("mac-07-mehr-\(look)")
             app.terminate()
