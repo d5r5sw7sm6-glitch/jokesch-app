@@ -64,7 +64,8 @@ export interface Offer {
   description: string;
   minutes: number;
   bufferMinutes: number;
-  place: Place;
+  /** Der Kunde wählt einen davon */
+  places: Place[];
   parts: Part[];
   active: boolean;
   staff: string[];
@@ -105,12 +106,13 @@ export interface Wish extends Customer {
   id: string;
   offerId: string | null;
   offerTitle: string;
-  place: Place;
   startsAt: Date;
   endsAt: Date;
 }
 
 export interface Customer {
+  /** Wo der Termin stattfinden soll */
+  place: Place;
   name: string;
   email: string;
   phone: string;
@@ -150,7 +152,7 @@ export const getAbsences = async (db: Db): Promise<Absence[]> => (await db.query
    ORDER BY 3, 5`)).rows;
 
 export const getOffers = async (db: Db): Promise<Offer[]> => (await db.query(
-  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.place, o.parts, o.active,
+  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.places, o.parts, o.active,
      coalesce(array_agg(s.user_id::text) FILTER (WHERE s.user_id IS NOT NULL), '{}') AS staff
    FROM booking_offers o LEFT JOIN booking_offer_staff s ON s.offer_id = o.id GROUP BY o.id ORDER BY o.position, o.title`)).rows;
 
@@ -297,9 +299,9 @@ export function whenText(b: Pick<Booking, "startsAt" | "endsAt">) {
 const harmless = (s: string) => s.replace(/HIW[^\p{L}\p{N}]*(?=Kunde|Nr)/giu, "").replace(/-{3,}/g, "–");
 
 /** Notiz im Kalender. Die Zeile „Kunde: …“ hat die Form, die der Lieferschein der App versteht; sie darf nicht am Anfang stehen. */
-export const eventNote = (offer: Pick<Offer, "title" | "place">, c: Customer) => [
+export const eventNote = (offer: Pick<Offer, "title">, c: Customer) => [
   "Online gebucht über die Website",
-  `${offer.title} (${placeText[offer.place]})`,
+  `${offer.title} (${placeText[c.place]})`,
   harmless(`Kunde: ${[c.name, c.address, `Tel. ${c.phone}`].filter(Boolean).join(", ")}`),
   `E-Mail: ${c.email}`,
   ...(c.message ? [harmless(`Nachricht: ${c.message}`)] : []),
@@ -378,7 +380,8 @@ export class Bookings {
   }
 
   private async checkCustomer(offer: Offer, c: Customer) {
-    if (offer.place === "vorort" && !c.address) throw new BookingError(400, "Bitte geben Sie die Adresse an, zu der wir kommen sollen.");
+    if (!offer.places.includes(c.place)) throw new BookingError(400, "Dieses Angebot gibt es an diesem Ort nicht. Bitte wählen Sie einen anderen.");
+    if (c.place === "vorort" && !c.address) throw new BookingError(400, "Bitte geben Sie die Adresse an, zu der wir kommen sollen.");
     const open = await this.db.query(`SELECT (SELECT count(*) FROM bookings WHERE lower(email) = lower($1) AND cancelled_at IS NULL AND ends_at > now())::int
       + (SELECT count(*) FROM booking_requests WHERE lower(email) = lower($1) AND status = 'offen' AND ends_at > now())::int AS n`, [c.email]);
     if (open.rows[0].n >= MAX_OPEN) throw new BookingError(409, `Mit dieser E-Mail-Adresse sind schon ${MAX_OPEN} Termine gebucht oder angefragt. Bitte rufen Sie uns an.`);
@@ -392,7 +395,7 @@ export class Bookings {
       title: stripPrefix(`${c.name}: ${offer.title}`) || offer.title,
       start: slot.start.toISOString(),
       end: slot.end.toISOString(),
-      location: offer.place === "telefon" ? null : whereText({ place: offer.place, address: c.address, phone: c.phone }),
+      location: c.place === "telefon" ? null : whereText(c),
       description: eventNote(offer, c),
       hiwKategorie: { nr: staff.hiwKategorie!, name: staff.hiwKategorieName!, color: staff.hiwKategorieFarbe },
     }, { id: staff.userId, name: staff.displayName });
@@ -403,7 +406,7 @@ export class Bookings {
         `INSERT INTO bookings (token_hash, offer_id, offer_title, place, buffer_minutes, user_id, staff_name, starts_at, ends_at,
            name, email, phone, address, message, calendar_event_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
-        [sha256(token), offer.id, offer.title, offer.place, offer.bufferMinutes, staff.userId, staff.publicName, slot.start, slot.end,
+        [sha256(token), offer.id, offer.title, c.place, offer.bufferMinutes, staff.userId, staff.publicName, slot.start, slot.end,
           c.name, c.email, c.phone, c.address, c.message, event.id]);
       return { booking: (await bookingById(this.db, r.rows[0].id))!, token, event };
     } catch (e) {
@@ -424,7 +427,7 @@ export class Bookings {
       const r = await this.db.query(
         `INSERT INTO booking_requests (offer_id, offer_title, place, starts_at, ends_at, name, email, phone, address, message)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [offer.id, offer.title, offer.place, slot.start, slot.end, c.name, c.email, c.phone, c.address, c.message]);
+        [offer.id, offer.title, c.place, slot.start, slot.end, c.name, c.email, c.phone, c.address, c.message]);
       return { wish: (await wishById(this.db, r.rows[0].id))!, staff: slot.staff };
     });
   }
