@@ -806,6 +806,12 @@ final class DemoUITests: XCTestCase {
         mail.tap()
         mail.typeText("kunde@example.com")
         XCTAssertTrue(app.switches["AGB mitschicken"].exists)
+        if isPhone {
+            // Die Eingabetaste schließt die Tastatur auch, quer ist sie der einzige Weg
+            mail.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Eingabetaste schließt die Tastatur nicht")
+            mail.tap()
+        }
         hideKeyboard()
         shot("lieferschein-07-versand")
         app.buttons["Senden und speichern"].tap()
@@ -923,10 +929,11 @@ final class DemoUITests: XCTestCase {
     }
 
     private func hideKeyboard() {
-        // iPhone: eigener Knopf über der Tastatur; beim E-Mail-Feld schließt die Eingabetaste
+        // iPhone: eigener Knopf über der Tastatur
         if isPhone {
             let done = app.buttons["Tastatur schließen"].firstMatch
-            done.waitForExistence(timeout: 3) ? done.tap() : app.typeText("\n")
+            XCTAssertTrue(done.waitForExistence(timeout: 5), "Knopf zum Schließen der Tastatur fehlt")
+            done.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Tastatur lässt sich nicht schließen")
             return
         }
