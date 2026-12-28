@@ -964,7 +964,8 @@ final class DemoUITests: XCTestCase {
         app.buttons["Max Keller"].firstMatch.tap()
         let remove = app.buttons["Max entfernen"]
         XCTAssertTrue(remove.waitForExistence(timeout: 10))
-        for _ in 0..<4 where !remove.isHittable { isPhone ? app.swipeUp() : app.staticTexts["Bis"].swipeLeft() }
+        if isPhone { for _ in 0..<4 where !remove.isHittable { app.swipeUp() } }
+        XCTAssertTrue(remove.isHittable, "„entfernen“ ist nicht zu sehen")
         shot("lieferschein-10b-entfernen")
         remove.tap()
         expectGone("8 Einzelstunden (Max)")

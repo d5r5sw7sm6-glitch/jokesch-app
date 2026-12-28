@@ -229,6 +229,7 @@ private struct PreviewSheet: View {
 /// Felder eines Kunden, zum freien Eintragen und zum Ergänzen
 struct CustomerFields: View {
     @Binding var customer: NoteCustomer
+    @FocusState private var focused: String?
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: NoteLayout.isPhone ? 1 : 2), spacing: 16) {
@@ -248,6 +249,8 @@ struct CustomerFields: View {
                 .textContentType(type).keyboardType(keyboard)
                 .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
                 .autocorrectionDisabled()
+                // Ausdrücklich, sonst bleibt die Tastatur nach der Eingabetaste manchmal stehen
+                .submitLabel(.done).focused($focused, equals: title).onSubmit { focused = nil }
                 .jkInputField()
         }
     }

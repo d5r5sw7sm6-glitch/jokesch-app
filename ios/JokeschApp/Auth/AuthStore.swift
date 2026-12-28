@@ -13,6 +13,8 @@ final class AuthStore {
     /// Demo-Modus: Beispieldaten, kein Server, keine Anmeldung.
     private(set) var isDemo = false
     var errorMessage: String?
+    /// Hinweis auf der Anmeldeseite, kein Fehler
+    private(set) var notice: String?
     /// Passwort stimmt, es fehlt noch der Code; sagt auch, woher er kommt
     var codeRequired: LoginCodeSource?
 
@@ -67,6 +69,7 @@ final class AuthStore {
     /// Anmeldung mit Benutzername und Passwort am eigenen App-Server.
     func signIn(username: String, password: String, code: String = "") async {
         errorMessage = nil
+        notice = nil
         do {
             let result = try await APIClient.login(username: username, password: password, code: code)
             await wiping?.value
@@ -90,6 +93,7 @@ final class AuthStore {
 
     func startDemo() {
         errorMessage = nil
+        notice = nil
         // Kunden des echten Bestands haben in der Demo nichts zu suchen
         wipe()
         sessionId += 1
@@ -114,7 +118,7 @@ final class AuthStore {
         Keychain.delete(StoredSession.demoKey)
         // Alles Gespeicherte gehört zur Anmeldung und wird mit gelöscht, nur nicht übertragene Lieferscheine bleiben
         wipe()
-        if unsent > 0 { errorMessage = DeliveryNoteStore.pendingText(unsent) }
+        if unsent > 0 { notice = DeliveryNoteStore.pendingText(unsent) }
         state = .signedOut
     }
 
