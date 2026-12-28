@@ -594,8 +594,9 @@ final class DemoUITests: XCTestCase {
         let name = app.textFields["Name oder Firma"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.tap()
-        name.typeText("Testkunde Nord")
-        hideKeyboard()
+        // Auf dieser Seite schließt die Eingabetaste die Tastatur, „Fertig“ gibt es erst im Lieferschein
+        name.typeText("Testkunde Nord\n")
+        if isPhone { XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "Tastatur bleibt nach der Eingabetaste stehen") }
         let take = app.buttons["Diesen Kunden nehmen"]
         for _ in 0..<3 where !take.isHittable { app.swipeUp() }
         take.tap()
