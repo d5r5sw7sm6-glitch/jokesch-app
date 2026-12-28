@@ -29,6 +29,7 @@ Plan und Architektur: [Jokesch Firmen-App: Architektur und Plan](https://claude.
 - Neuigkeiten („Nur für dich“ und „Neues für alle“), Zahl am App-Symbol und Mitteilungen: [docs/mitteilungen.md](docs/mitteilungen.md)
 - Überstunden und Freizeit: Stundenkonto, Spracheingabe, Freigabe (App, E-Mail, Browser), Übersicht und Excel, siehe [docs/ueberstunden.md](docs/ueberstunden.md)
 - Urlaub: Konten, Anträge, Betriebsferien, Firmenkalender und Abbau von Überstunden, siehe [docs/urlaub.md](docs/urlaub.md)
+- Online-Terminbuchung für die Website: freie Zeiten aus dem Firmenkalender, Bestätigung per E-Mail, Absage per Link, Verwaltung unter `/terminbuchung`, siehe [docs/terminbuchung.md](docs/terminbuchung.md)
 
 ## Server lokal starten
 

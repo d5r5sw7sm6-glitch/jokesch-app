@@ -10,7 +10,8 @@ export interface Mail {
   fromName?: string;
   /** Wohin Antworten gehen, sonst an das Postfach der App */
   replyTo?: string;
-  attachments?: { filename: string; content: Buffer; contentType: string }[];
+  /** `cid`: Bild, das im HTML mit „cid:…“ erscheint und nicht als Anhang */
+  attachments?: { filename: string; content: Buffer; contentType: string; cid?: string }[];
 }
 
 export interface Mailer {

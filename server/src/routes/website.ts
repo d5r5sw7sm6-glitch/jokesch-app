@@ -5,7 +5,7 @@ import { TIME_ZONE } from "../calendar.js";
 import { esc } from "../html.js";
 import type { Mail, Mailer } from "../mail.js";
 import { DATA_FOLDER, safeName, type Storage } from "../storage.js";
-import { addressKey } from "../throttle.js";
+import { hourlyLimit } from "../throttle.js";
 
 /** Pläne von der Website liegen unter „Daten“, damit sie auch in der App zu sehen sind. */
 export const WEBSITE_FOLDER = "Website-Anfragen";
@@ -16,7 +16,6 @@ const MAX_PLAN = 20 * MB;
 const MAX_ATTACHMENT = 10 * MB;
 /** Beide Dateien kommen als Base64, das braucht ein Drittel mehr Platz. */
 const BODY_LIMIT = Math.ceil((MAX_PLAN + 5 * MB) * 1.4);
-const HOUR = 60 * 60_000;
 const PER_ADDRESS = 5;
 const PER_HOUR = 40;
 const MAX_PARALLEL = 3;
@@ -61,25 +60,9 @@ export function websiteRoutes(app: FastifyInstance, o: {
   /** Adressen der Website, die senden dürfen */
   origins: string[];
 }) {
-  const recent = new Map<string, number[]>();
-  let running = 0;
-
   /** Zählt vor dem Lesen des Inhalts, damit niemand den Server mit großen Anfragen aufhält. */
-  function take(ip: string): boolean {
-    const now = Date.now();
-    let total = 0;
-    for (const [key, times] of recent) {
-      const left = times.filter((t) => now - t < HOUR);
-      if (left.length) recent.set(key, left);
-      else recent.delete(key);
-      total += left.length;
-    }
-    const key = addressKey(ip, 4);
-    const own = recent.get(key) ?? [];
-    if (own.length >= PER_ADDRESS || total >= PER_HOUR) return false;
-    recent.set(key, [...own, now]);
-    return true;
-  }
+  const take = hourlyLimit(PER_ADDRESS, PER_HOUR);
+  let running = 0;
 
   function allowOrigin(req: FastifyRequest, reply: FastifyReply): boolean {
     reply.header("vary", "Origin");
