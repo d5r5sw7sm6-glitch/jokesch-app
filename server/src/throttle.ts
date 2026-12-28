@@ -108,3 +108,23 @@ export class LoginThrottle {
     }
   }
 }
+
+/** Bremse für öffentliche Routen: höchstens so viele Anfragen je Stunde von einer Adresse und insgesamt; false = zu viele */
+export function hourlyLimit(perAddress: number, total: number) {
+  const recent = new Map<string, number[]>();
+  return (ip: string): boolean => {
+    const now = Date.now();
+    let sum = 0;
+    for (const [key, times] of recent) {
+      const left = times.filter((t) => now - t < 60 * 60_000);
+      if (left.length) recent.set(key, left);
+      else recent.delete(key);
+      sum += left.length;
+    }
+    const key = addressKey(ip, 4);
+    const own = recent.get(key) ?? [];
+    if (own.length >= perAddress || sum >= total) return false;
+    recent.set(key, [...own, now]);
+    return true;
+  };
+}

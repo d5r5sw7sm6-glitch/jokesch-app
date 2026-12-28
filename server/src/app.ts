@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { ZodError } from "zod";
 import { AddressGuard } from "./address-guard.js";
 import { authRoutes, createAuth, createLogin, hideNewRoles } from "./auth.js";
+import { BookingError, Bookings } from "./booking.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db.js";
 import { CalendarError, type CalendarProvider } from "./calendar.js";
@@ -26,6 +27,8 @@ import { newsRoutes } from "./routes/news.js";
 import { overtimeRoutes } from "./routes/overtime.js";
 import { ProMapStore } from "./promap.js";
 import { projectRoutes } from "./routes/projects.js";
+import { bookingAdmin } from "./routes/booking-admin.js";
+import { bookingApi, bookingPages } from "./routes/booking-public.js";
 import { promapRoutes } from "./routes/promap.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { securityRoutes } from "./routes/security.js";
@@ -47,6 +50,8 @@ export function buildApp(opts: {
   mailer?: Mailer | null;
   /** AGB als Anhang für Kunden; fehlt = von der Website laden */
   terms?: TermsProvider;
+  /** Online-Terminbuchung; fehlt = mit `calendar` */
+  bookings?: Bookings;
   /** Neuigkeiten und Mitteilungen; fehlt = ohne Mitteilungen ans iPhone */
   news?: News;
   /** Freie Tage im Firmenkalender; fehlt = mit `calendar` */
@@ -69,6 +74,7 @@ export function buildApp(opts: {
       req.log.warn(err.message);
       return reply.code(err.status).send({ error: err.userMessage ?? "HIW ist gerade nicht erreichbar. Bitte Kunde von Hand eintragen." });
     }
+    if (err instanceof BookingError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof LeaveError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof OvertimeError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof DeliveryNoteError) return reply.code(err.status).send({ error: err.message });
@@ -100,6 +106,11 @@ export function buildApp(opts: {
   const categories = new HiwCategoryCache(opts.hiw ?? null);
   publicShareRoutes(app, opts.db, opts.storage, guard);
   approvalPages(app, opts.db, login, news, opts.config.PUBLIC_URL);
+  const booking = {
+    db: opts.db, bookings: opts.bookings ?? new Bookings(opts.db, opts.calendar ?? null), mailer: opts.mailer ?? null, news, publicUrl: opts.config.PUBLIC_URL,
+  };
+  bookingPages(app, booking);
+  bookingAdmin(app, login, booking);
 
   app.register(async (api) => {
     api.addHook("preSerialization", hideNewRoles);
@@ -110,6 +121,7 @@ export function buildApp(opts: {
       mailTo: opts.config.WEBSITE_MAIL_TO,
       origins: opts.config.WEBSITE_ORIGINS ?? [],
     });
+    api.register(async (c) => bookingApi(c, { ...booking, origins: opts.config.WEBSITE_ORIGINS ?? [] }));
     api.register(async (secured) => {
       // vor dem Lesen des Inhalts, damit Unangemeldete dem Server keine großen Datenmengen schicken können
       secured.addHook("onRequest", createAuth(opts.db));

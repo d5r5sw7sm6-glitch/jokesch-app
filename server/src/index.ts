@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { ensureAdmin } from "./auth.js";
+import { Bookings } from "./booking.js";
 import { GoogleCalendar } from "./calendar.js";
 import { checkCalendar } from "./calendar-watch.js";
 import { HiwSqlCustomers } from "./hiw.js";
@@ -102,7 +103,8 @@ if (config.APNS_KEY_FILE && config.APNS_KEY_ID) {
 }
 const news = new News(db, push);
 const leaveCalendar = new LeaveCalendar(db, calendar);
-const app = buildApp({ db, storage, config, calendar, leaveCalendar, hiw, mailer, news, logger: true });
+const bookings = new Bookings(db, calendar);
+const app = buildApp({ db, storage, config, calendar, leaveCalendar, bookings, hiw, mailer, news, logger: true });
 await app.listen({ port: config.PORT, host: "0.0.0.0" });
 
 if (calendar) {
@@ -141,3 +143,8 @@ const cleanProMap = () =>
   promap.cleanup().catch((e) => app.log.warn(`ProMap nicht aufgeräumt: ${(e as Error).message}`));
 void cleanProMap();
 setInterval(cleanProMap, 24 * 60 * 60_000);
+
+// Terminbuchung: Angaben von Kunden löschen, deren Termin lange vorbei ist
+const cleanBookings = () => bookings.cleanup().catch((e) => app.log.warn(`Alte Buchungen nicht gelöscht: ${(e as Error).message}`));
+void cleanBookings();
+setInterval(cleanBookings, 24 * 60 * 60_000);
