@@ -20,12 +20,12 @@ describe("Freie Zeiten", () => {
   });
   const morning = { 1: { vormittag: ["09:00", "12:00"] } } as Staff["hours"];
   const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
-  const offer: Offer = { id: "o", position: 1, section: "", title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, place: "showroom",
+  const offer: Offer = { id: "o", position: 1, title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, place: "showroom",
     parts: ["vormittag", "nachmittag", "abend"], active: true, staff: ["a", "b"] };
   const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, mailTo: null };
   // Sonntag, 10. Januar 2027, 12 Uhr; der einzige Montag im Zeitraum ist der 11.
   const now = new Date("2027-01-10T11:00:00Z");
-  const free = (more: Partial<SlotInput> = {}) => freeSlots({ offer, staff: [anna, bert], settings, events: [], closed: [], buffers: new Map(), now, ...more });
+  const free = (more: Partial<SlotInput> = {}) => freeSlots({ offer, staff: [anna, bert], settings, events: [], absences: [], closed: [], buffers: new Map(), now, ...more });
   const text = (slots: Slot[]) => slots.map((s) => `${s.start.toISOString().slice(11, 16)} ${s.staff.map((x) => x.displayName).join("+")}`);
 
   it("bietet eine Zeit an, solange einer von beiden frei ist", () => {
@@ -66,6 +66,13 @@ describe("Freie Zeiten", () => {
     expect(text(free({ ...alone, offer: { ...offer, bufferMinutes: 30 } }))).toEqual(["10:00 Anna"]);
     // Auch der Abstand eines schon gebuchten Termins zählt
     expect(text(free({ ...alone, buffers: new Map([["1", 30]]) }))).toEqual(["10:00 Anna"]);
+  });
+
+  it("lässt Abwesende aus, ganztägig oder zu bestimmten Zeiten", () => {
+    const away = { id: "1", userId: "a", from: "2027-01-08", to: "2027-01-11", fromMinute: 0, toMinute: 1440, note: null };
+    expect(text(free({ absences: [away] }))).toEqual(["08:00 Bert", "09:00 Bert", "10:00 Bert"]);
+    expect(text(free({ absences: [{ ...away, fromMinute: 600, toMinute: 660 }] }))).toEqual(["08:00 Bert+Anna", "09:00 Bert", "10:00 Bert+Anna"]);
+    expect(text(free({ absences: [{ ...away, to: "2027-01-10" }] }))[0]).toBe("08:00 Anna+Bert");
   });
 
   it("bucht niemanden, dessen Termine nicht zu erkennen sind", () => {
@@ -175,11 +182,15 @@ describe.skipIf(!url)("Terminbuchung", () => {
     const [first] = await times();
     const res = await book(first!.beginn, { nachricht: "Bitte Beamer zeigen" });
     expect(res.statusCode).toBe(201);
-    expect(res.json()).toMatchObject({ mail: true, ansprechpartner: "Anna aus dem Showroom" });
+    expect(res.json()).toMatchObject({ mail: true, ort: "Im Showroom", fachplaner: "Anna aus dem Showroom" });
     expect(res.json().absagen).toBeUndefined();
     expect([...events.values()][0]).toMatchObject({ title: "[Anna] Erika Muster: Besuch im Showroom", hiwKategorie: 1, start: first!.beginn });
     await expect.poll(() => mails.map((m) => m.to)).toEqual(["erika@example.org", "anna@example.com"]);
     expect(mails[0]!.attachments![0]!.content.toString()).toContain("BEGIN:VEVENT");
+    expect(mails[0]!.text).toMatch(/Wo: Im Showroom\n.*\nIhr Fachplaner: Anna aus dem Showroom/);
+    // Jede E-Mail bringt das Logo selbst mit
+    for (const m of mails) expect(m.html).toContain(`cid:${m.attachments!.find((a) => a.contentType === "image/png")!.cid}`);
+    expect((await app.inject({ method: "GET", url: "/termin/logo.png" })).headers["content-type"]).toBe("image/png");
     expect((await times()).map((t) => t.beginn)).not.toContain(first!.beginn);
     expect((await book(first!.beginn)).statusCode).toBe(409);
 
@@ -255,13 +266,35 @@ describe.skipIf(!url)("Terminbuchung", () => {
     expect((await admin("POST", "/regeln", { horizon: "90", lead: "14", cancel: "1", step: "60" })).body).toContain("höchstens 60");
     expect((await admin("GET", `/angebot/${offerId}`)).body).toMatch(/09:00 \(Anna\)/);
     expect((await admin("GET", "/angebot/unsinn")).statusCode).toBe(404);
-    const made = { title: "<b>Neu</b>", section: "Test", minutes: "30", buffer: "0", place: "telefon", position: "5", teil_abend: "1", active: "1", [`ma_${ids.anna}`]: "1" };
+    const made = { title: "<b>Neu</b>", minutes: "30", buffer: "0", place: "telefon", position: "5", teil_abend: "1", active: "1", [`ma_${ids.anna}`]: "1" };
     expect((await admin("POST", "/angebot/neu", made)).statusCode).toBe(303);
     expect((await admin("GET", "")).body).toContain("&lt;b&gt;Neu");
-    const { id } = (await db.query("SELECT id FROM booking_offers WHERE section = 'Test'")).rows[0];
+    const { id } = (await db.query("SELECT id FROM booking_offers WHERE title = '<b>Neu</b>'")).rows[0];
     // Nur abends buchbar, Anna arbeitet hier nur vormittags
     expect(await times(id)).toEqual([]);
     expect((await admin("POST", `/angebot/${id}/loeschen`)).statusCode).toBe(303);
+  });
+
+  it("sperrt eingetragene Abwesenheiten und genehmigten Urlaub", async () => {
+    const day = (z: { beginn: string }) => z.beginn.slice(0, 10);
+    const [first] = await times();
+    const last = (await times()).at(-1)!;
+    const page = `/mitarbeiter/${ids.anna}`;
+    expect((await admin("POST", `${page}/abwesend`, { from: day(first!), to: "2020-01-01" })).statusCode).toBe(400);
+    expect((await admin("POST", `${page}/abwesend`, { from: day(first!), fromTime: "09:00" })).body).toContain("beide Uhrzeiten");
+    expect((await admin("POST", `${page}/abwesend`, { from: day(first!), to: "", fromTime: "", toTime: "", note: "Messe" })).statusCode).toBe(303);
+    expect((await times()).map(day)).not.toContain(day(first!));
+    expect((await admin("GET", page)).body).toContain("Messe");
+    const { id } = (await db.query("SELECT id FROM booking_absences")).rows[0];
+    await admin("POST", `${page}/anwesend`, { absence: id });
+    expect((await times()).map(day)).toContain(day(first!));
+
+    const leave = (status: string) => db.query(`INSERT INTO leave_requests (user_id, kind, from_date, to_date, status, created_by) VALUES ($1, 'urlaub', $2, $2, $3, $1)`, [ids.anna, day(last), status]);
+    await leave("offen");
+    expect((await times()).map(day)).toContain(day(last));
+    await db.query("UPDATE leave_requests SET status = 'genehmigt'");
+    expect((await times()).map(day)).not.toContain(day(last));
+    expect((await admin("GET", page)).body).toContain("Frei laut Urlaub in der App");
   });
 
   it("löscht alte Angaben nach 90 Tagen", async () => {

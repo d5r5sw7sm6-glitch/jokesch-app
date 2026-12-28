@@ -56,7 +56,6 @@ export interface Staff {
 export interface Offer {
   id: string;
   position: number;
-  section: string;
   title: string;
   description: string;
   minutes: number;
@@ -65,6 +64,18 @@ export interface Offer {
   parts: Part[];
   active: boolean;
   staff: string[];
+}
+
+/** Nicht buchbar: an jedem Tag des Zeitraums von `fromMinute` bis `toMinute` (0 bis 1440 = ganzer Tag) */
+export interface Absence {
+  /** null = genehmigter Urlaub aus der App, wird dort geändert */
+  id: string | null;
+  userId: string;
+  from: string;
+  to: string;
+  fromMinute: number;
+  toMinute: number;
+  note: string | null;
 }
 
 export interface Booking {
@@ -110,8 +121,21 @@ export const getStaff = async (db: Db): Promise<Staff[]> => (await db.query(
      u.hiw_kategorie AS "hiwKategorie", u.hiw_kategorie_name AS "hiwKategorieName", u.hiw_kategorie_farbe AS "hiwKategorieFarbe"
    FROM booking_staff s JOIN users u ON u.id = s.user_id ORDER BY u.display_name`)).rows;
 
+/** Halbe Urlaubstage teilen den Tag um 13 Uhr; bei einzelnen freien Stunden steht keine Uhrzeit fest, dann gilt der ganze Tag */
+export const getAbsences = async (db: Db): Promise<Absence[]> => (await db.query(
+  `SELECT id, user_id AS "userId", to_char(from_date, 'YYYY-MM-DD') AS "from", to_char(to_date, 'YYYY-MM-DD') AS "to",
+     from_minute AS "fromMinute", to_minute AS "toMinute", note
+   FROM booking_absences WHERE to_date >= current_date - 1
+   UNION ALL
+   SELECT NULL, r.user_id, to_char(d, 'YYYY-MM-DD'), to_char(d, 'YYYY-MM-DD'),
+     CASE WHEN r.portion = 'nachmittag' OR (r.first_half AND d = r.from_date) THEN 780 ELSE 0 END,
+     CASE WHEN r.portion = 'vormittag' OR (r.last_half AND d = r.to_date) THEN 780 ELSE 1440 END, NULL
+   FROM leave_requests r CROSS JOIN generate_series(greatest(r.from_date, current_date - 1), r.to_date, interval '1 day') d
+   WHERE r.status = 'genehmigt'
+   ORDER BY 3, 5`)).rows;
+
 export const getOffers = async (db: Db): Promise<Offer[]> => (await db.query(
-  `SELECT o.id, o.position, o.section, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.place, o.parts, o.active,
+  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.place, o.parts, o.active,
      coalesce(array_agg(s.user_id::text) FILTER (WHERE s.user_id IS NOT NULL), '{}') AS staff
    FROM booking_offers o LEFT JOIN booking_offer_staff s ON s.offer_id = o.id GROUP BY o.id ORDER BY o.position, o.title`)).rows;
 
@@ -162,6 +186,7 @@ export interface SlotInput {
   events: CalendarEvent[];
   /** Betriebsferien */
   closed: { from: string; to: string }[];
+  absences: Absence[];
   /** Abstand, den schon gebuchte Online-Termine brauchen (Termin-ID → Minuten) */
   buffers: Map<string, number>;
   now: Date;
@@ -185,7 +210,10 @@ export function freeSlots(i: SlotInput): Slot[] {
     if (holidayName(day) || i.closed.some((c) => c.from <= day && day <= c.to)) continue;
     const found = new Map<number, Slot & { load: Map<string, number> }>();
     const dayStart = berlinTime(day, 0).getTime(), dayEnd = berlinTime(addDays(day, 1), 0).getTime();
-    for (const { staff, busy } of people) {
+    for (const { staff, busy: events } of people) {
+      const away = i.absences.filter((a) => a.userId === staff.userId && a.from <= day && day <= a.to)
+        .map((a) => [berlinTime(day, a.fromMinute).getTime(), berlinTime(day, a.toMinute).getTime()] as const);
+      const busy = [...events, ...away];
       const load = busy.filter(([from, to]) => from < dayEnd && to > dayStart).length;
       for (const part of PARTS) {
         const window = staff.hours[weekday(day)]?.[part];
@@ -218,6 +246,14 @@ export const placeText: Record<Place, string> = { showroom: "Im Showroom", voror
 export const whereText = (b: Pick<Booking, "place" | "address" | "phone">) =>
   b.place === "showroom" ? `${COMPANY.name}, ${COMPANY.street}, ${COMPANY.city}`
     : b.place === "vorort" ? b.address ?? "" : `Wir rufen Sie an: ${b.phone}`;
+
+/** Was der Kunde in E-Mails und auf der Absageseite über seinen Termin liest */
+export const customerFacts = (b: Booking): [string, string][] => [
+  ["Termin", b.offerTitle],
+  ["Wann", whenText(b)],
+  ["Wo", `${placeText[b.place]}\n${whereText(b)}`],
+  ["Ihr Fachplaner", b.staffName],
+];
 
 /** „Dienstag, 5. Januar 2027, 10:00 bis 11:00 Uhr“ */
 export function whenText(b: Pick<Booking, "startsAt" | "endsAt">) {
@@ -281,14 +317,15 @@ export class Bookings {
     if (!settings.enabled && !o.preview) throw new BookingError(503, "Die Online-Buchung ist zurzeit ausgeschaltet. Bitte rufen Sie uns an.");
     if (!offer) throw new BookingError(404, "Dieses Angebot gibt es nicht mehr.");
     const last = addDays(berlinDay(now), settings.horizonDays);
-    const [events, closed, buffers] = await Promise.all([
+    const [events, closed, buffers, absences] = await Promise.all([
       this.events(now, berlinTime(addDays(last, 1), 0), !!o.fresh),
       this.db.query(`SELECT to_char(from_date, 'YYYY-MM-DD') AS "from", to_char(to_date, 'YYYY-MM-DD') AS "to" FROM leave_blocks WHERE kind = 'ferien'`),
       this.db.query("SELECT calendar_event_id AS id, buffer_minutes AS minutes FROM bookings WHERE cancelled_at IS NULL AND ends_at > now() - interval '1 day'"),
+      getAbsences(this.db),
     ]);
     return {
       offer,
-      slots: freeSlots({ offer, staff, settings, events, closed: closed.rows, now, buffers: new Map(buffers.rows.map((r) => [r.id, r.minutes])) }),
+      slots: freeSlots({ offer, staff, settings, events, absences, closed: closed.rows, now, buffers: new Map(buffers.rows.map((r) => [r.id, r.minutes])) }),
     };
   }
 

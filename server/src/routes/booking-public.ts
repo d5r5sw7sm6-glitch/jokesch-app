@@ -1,8 +1,9 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, getOffers, getSettings, getStaff, placeText, whenText, whereText,
+  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, placeText, whenText, whereText,
 } from "../booking.js";
+import { BRAND, FONTS, LOGO } from "../brand.js";
 import { cancelledMail, confirmationMail, staffMail } from "../booking-mail.js";
 import { CalendarError, type CalendarEvent } from "../calendar.js";
 import { forgetEvent, rememberEvent } from "../calendar-watch.js";
@@ -13,7 +14,17 @@ import type { Mail, Mailer } from "../mail.js";
 import type { News } from "../news.js";
 import { berlinDay } from "../overtime.js";
 import { hourlyLimit } from "../throttle.js";
-import { html } from "./web-pages.js";
+import { html as page } from "./web-pages.js";
+
+/** Seiten für Kunden sehen aus wie die Website: immer dunkel, mit Logo und Poppins */
+const CSS = `
+@font-face{font-family:Poppins;src:url(/termin/poppins.woff2) format("woff2");font-weight:300 500}
+@font-face{font-family:Poppins;src:url(/termin/poppins-fett.woff2) format("woff2");font-weight:600 900}
+:root{color-scheme:dark;--bg:${BRAND.black};--card:${BRAND.card};--ink:${BRAND.text};--mute:${BRAND.muted};--line:${BRAND.line};--link:${BRAND.blue}}
+main{padding-top:40px}img{display:block;margin-bottom:44px}h1{font-size:clamp(34px,9vw,46px);font-weight:900;letter-spacing:-.06em;line-height:.98;margin-bottom:26px}h1 i{font-style:normal;color:${BRAND.blue}}
+dl div{display:block;padding:14px 0}dt{font-size:14px}dd{text-align:left;font-weight:600}button{background:${BRAND.blue}}`;
+const html = (reply: FastifyReply, code: number, title: string, body: string) => page(reply, code, title,
+  `<img src="/termin/logo.png" width="${LOGO.width}" height="${LOGO.height}" alt="media@home Jokesch">${body.replace(/<\/h1>/, "<i>.</i></h1>")}`, CSS);
 
 const line = (max: number) => z.string().trim().max(max).transform((s) => s.replace(/[\u0000-\u001f]+/g, " "));
 /** Die Bestätigung geht an eine fremde Adresse: Ein Name mit Internetadresse wäre Werbung über unser Postfach. */
@@ -105,7 +116,7 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     return {
       tage: settings.horizonDays,
       angebote: !settings.enabled ? [] : offers.filter((x) => x.active && x.staff.some((id) => ready.has(id))).map((x) => ({
-        id: x.id, bereich: x.section, titel: x.title, text: x.description, minuten: x.minutes, ort: x.place,
+        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, ort: x.place,
       })),
     };
   });
@@ -129,7 +140,7 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     const mailed = await deliver(o, req.log, confirmationMail(booking, link));
     void announce(o, req.log, booking, event, "gebucht");
     return reply.code(201).send({
-      ok: true, titel: booking.offerTitle, wann: whenText(booking), wo: whereText(booking), ansprechpartner: booking.staffName,
+      ok: true, titel: booking.offerTitle, wann: whenText(booking), ort: placeText[booking.place], wo: whereText(booking), fachplaner: booking.staffName,
       // Kam die E-Mail nicht an, zeigt die Website den Link zum Absagen selbst
       mail: mailed, ...(mailed ? {} : { absagen: link }),
     });
@@ -148,7 +159,6 @@ export function bookingPages(app: FastifyInstance, o: BookingContext) {
   async function show(reply: FastifyReply, token: string, saved: Booking, error = "", code = 200) {
     const b = await o.bookings.current(saved);
     const { cancelHours } = await getSettings(o.db);
-    const facts: [string, string][] = [["Termin", b.offerTitle], ["Wann", whenText(b)], [placeText[b.place], whereText(b)], ["Ansprechpartner", b.staffName]];
     const past = b.endsAt.getTime() <= Date.now();
     const action = b.cancelledAt ? `<p role="status"><b>Dieser Termin ist abgesagt.</b></p>`
       : past ? `<p>Dieser Termin liegt in der Vergangenheit.</p>`
@@ -156,8 +166,14 @@ export function bookingPages(app: FastifyInstance, o: BookingContext) {
 <p class="muted" style="margin-top:12px">Möchten Sie den Termin behalten, müssen Sie hier nichts tun.</p>`
           : `<p>So kurz vorher geht die Absage nur noch telefonisch.</p>`;
     return html(reply, code, "Ihr Termin bei Jokesch", `<h1>Ihr Termin bei Jokesch</h1>${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
-<div class="card"><dl>${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></div>${action}${contact}`);
+<div class="card"><dl>${customerFacts(b).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v).replace(/\n/g, "<br>")}</dd></div>`).join("")}</dl></div>${action}${contact}`);
   }
+
+  const file = (path: string, type: string, content: Buffer) =>
+    app.get(path, async (_req, reply) => reply.type(type).header("cache-control", "public, max-age=604800").send(content));
+  file("/termin/logo.png", "image/png", LOGO.png);
+  file("/termin/poppins.woff2", "font/woff2", FONTS.regular);
+  file("/termin/poppins-fett.woff2", "font/woff2", FONTS.bold);
 
   app.get<{ Params: { token: string } }>("/termin/:token", async (req, reply) => {
     const b = await find(req.params.token);

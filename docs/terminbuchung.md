@@ -13,6 +13,8 @@ der an dem Tag am wenigsten vorhat. Es gilt:
   der App angelegt hat. Ganztägige Termine sperren den ganzen Tag.
 - Termine mit Uhrzeit, denen kein Mitarbeiter zugeordnet ist, sperren die Zeit für alle (abschaltbar). Ganztägige sperren dann nicht.
 - Wer nur in der Notiz eines HIW-Termins unter „Mitarbeiter“ steht, gilt nicht als belegt.
+- **Abwesenheiten** je Mitarbeiter trägt die Verwaltung ein, für ganze Tage oder bestimmte Uhrzeiten. Genehmigter Urlaub aus der App
+  sperrt von selbst: halbe Tage bis oder ab 13 Uhr, einzelne freie Stunden den ganzen Tag.
 - Feiertage in NRW und Betriebsferien aus der App sind gesperrt.
 - Private Kalender außerhalb des Firmenkalenders sieht der Server nicht.
 - Wer keine HIW-Farbe hat, ist nicht buchbar, weil sich seine Termine nicht erkennen lassen.
@@ -25,8 +27,8 @@ Beim Buchen lädt der Server den Kalender noch einmal frisch, und Buchungen lauf
 „Alle Termine ändern“.
 
 - **Ein- und Ausschalten.** Ausgeschaltet zeigt die Website ihr Anfrageformular.
-- **Mitarbeiter:** Name für Kunden, je Wochentag vormittags, nachmittags und abends mit Uhrzeit, dazu die Angebote.
-- **Angebote:** Text, Dauer, Ort, Abstand davor und danach (z. B. Anfahrt), Tageszeiten. Unten stehen die freien Zeiten im
+- **Mitarbeiter:** Name für Kunden (steht dort als „Ihr Fachplaner“, also Vor- und Nachname), je Wochentag vormittags, nachmittags und abends mit Uhrzeit, dazu die Angebote.
+- **Angebote:** Text, Dauer, Ort (Showroom, beim Kunden, Telefon; danach wählt der Kunde zuerst), Abstand davor und danach (z. B. Anfahrt), Tageszeiten. Unten stehen die freien Zeiten im
   Moment samt Mitarbeiter. Damit lässt sich vor dem Einschalten prüfen, ob die Belegung stimmt.
 - **Regeln:** Tage im Voraus (21), Vorlauf (14 Stunden), Absagefrist (1 Stunde), Abstand der Zeiten (60 Minuten), Empfänger
   für Meldungen.

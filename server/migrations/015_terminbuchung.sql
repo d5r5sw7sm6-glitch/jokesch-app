@@ -14,14 +14,26 @@ INSERT INTO booking_settings DEFAULT VALUES;
 -- Wer gebucht werden kann. hours: {"1": {"vormittag": ["09:00", "13:00"], "abend": …}, …}, 1 = Montag … 7 = Sonntag
 CREATE TABLE booking_staff (
   user_id      uuid PRIMARY KEY REFERENCES users(id),
-  public_name  text NOT NULL,                       -- so heißt der Ansprechpartner für Kunden
+  public_name  text NOT NULL,                       -- so heißt „Ihr Fachplaner“ für Kunden
   hours        jsonb NOT NULL DEFAULT '{}'
+);
+
+-- Zeiten, in denen jemand nicht buchbar ist. Genehmigter Urlaub aus der App (leave_requests) zählt zusätzlich.
+CREATE TABLE booking_absences (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id      uuid NOT NULL REFERENCES booking_staff(user_id) ON DELETE CASCADE,
+  from_date    date NOT NULL,
+  to_date      date NOT NULL,
+  from_minute  integer NOT NULL DEFAULT 0 CHECK (from_minute BETWEEN 0 AND 1439),    -- an jedem Tag des Zeitraums, in Minuten ab 0 Uhr
+  to_minute    integer NOT NULL DEFAULT 1440 CHECK (to_minute BETWEEN 1 AND 1440),
+  note         text,
+  CHECK (to_date >= from_date),
+  CHECK (to_minute > from_minute)
 );
 
 CREATE TABLE booking_offers (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   position        integer NOT NULL DEFAULT 0,
-  section         text NOT NULL,
   title           text NOT NULL,
   description     text NOT NULL DEFAULT '',
   minutes         integer NOT NULL CHECK (minutes BETWEEN 5 AND 480),
@@ -63,14 +75,14 @@ CREATE TABLE bookings (
 CREATE INDEX bookings_start_idx ON bookings(starts_at);
 CREATE INDEX bookings_event_idx ON bookings(calendar_event_id);
 
-INSERT INTO booking_offers (position, section, title, description, minutes, buffer_minutes, place) VALUES
-  (10, 'Wann sehen oder hören wir uns?', 'Termin vor Ort', 'Wir kommen zu Ihnen nach Hause oder auf Ihre Baustelle, im Umkreis von 100 km um Düsseldorf. Für andere Orte rufen Sie uns bitte an.', 60, 30, 'vorort'),
-  (20, 'Wann sehen oder hören wir uns?', 'Besuch im Showroom', 'Wir nehmen uns Zeit für Sie in unserem Showroom in Düsseldorf-Oberkassel.', 60, 0, 'showroom'),
-  (30, 'Wann sehen oder hören wir uns?', 'Rückruf', 'Sie interessieren sich für unsere Produkte oder eine Planung? Wir rufen Sie zur gewünschten Zeit an.', 20, 0, 'telefon'),
-  (40, 'Beratung im Showroom', 'Canvas HiFi Vorführung', 'Das Design-Soundsystem für Ihren Fernseher, bei uns planen und testen.', 15, 0, 'showroom'),
-  (50, 'Beratung im Showroom', 'Devialet Dione oder Phantom Vorführung', 'Erleben Sie die Soundbar Dione oder den Streaming-Lautsprecher Phantom live.', 30, 0, 'showroom'),
-  (60, 'Beratung im Showroom', 'Laser-TV Beratung', 'Großes Kino im Wohnzimmer, unsichtbar verstaut: Wir planen Ihren Kurzdistanzbeamer mit passendem Möbel.', 30, 0, 'showroom'),
-  (70, 'Beratung im Showroom', 'TV & Audio Beratung', 'Sie suchen einen neuen Fernseher oder eine Audiolösung? Beschreiben Sie uns kurz Ihr Projekt.', 30, 0, 'showroom'),
-  (80, 'Beratung im Showroom', 'E-Kamin Beratung', 'Besuchen Sie unsere Ausstellung und lassen Sie sich zu elektrischen Kaminen beraten.', 30, 0, 'showroom'),
-  (90, 'Beratung bei Ihnen zu Hause', 'WLAN im ganzen Haus', 'Für guten Empfang in jedem Raum. Bitte nennen Sie uns die ungefähre Wohnfläche und Ihren Internetanbieter.', 20, 30, 'vorort'),
-  (100, 'Beratung bei Ihnen zu Hause', 'Individuelle Beratung zu Hause', 'Beschreiben Sie uns kurz, worum es bei Ihrem Projekt geht.', 60, 30, 'vorort');
+INSERT INTO booking_offers (position, title, description, minutes, buffer_minutes, place) VALUES
+  (10, 'Termin vor Ort', 'Wir kommen zu Ihnen nach Hause oder auf Ihre Baustelle, im Umkreis von 100 km um Düsseldorf. Für andere Orte rufen Sie uns bitte an.', 60, 30, 'vorort'),
+  (20, 'Besuch im Showroom', 'Wir nehmen uns Zeit für Sie in unserem Showroom in Düsseldorf-Oberkassel.', 60, 0, 'showroom'),
+  (30, 'Rückruf', 'Sie interessieren sich für unsere Produkte oder eine Planung? Wir rufen Sie zur gewünschten Zeit an.', 20, 0, 'telefon'),
+  (40, 'Canvas HiFi Vorführung', 'Das Design-Soundsystem für Ihren Fernseher, bei uns planen und testen.', 15, 0, 'showroom'),
+  (50, 'Devialet Dione oder Phantom Vorführung', 'Erleben Sie die Soundbar Dione oder den Streaming-Lautsprecher Phantom live.', 30, 0, 'showroom'),
+  (60, 'Laser-TV Beratung', 'Großes Kino im Wohnzimmer, unsichtbar verstaut: Wir planen Ihren Kurzdistanzbeamer mit passendem Möbel.', 30, 0, 'showroom'),
+  (70, 'TV & Audio Beratung', 'Sie suchen einen neuen Fernseher oder eine Audiolösung? Beschreiben Sie uns kurz Ihr Projekt.', 30, 0, 'showroom'),
+  (80, 'E-Kamin Beratung', 'Besuchen Sie unsere Ausstellung und lassen Sie sich zu elektrischen Kaminen beraten.', 30, 0, 'showroom'),
+  (90, 'WLAN im ganzen Haus', 'Für guten Empfang in jedem Raum. Bitte nennen Sie uns die ungefähre Wohnfläche und Ihren Internetanbieter.', 20, 30, 'vorort'),
+  (100, 'Individuelle Beratung zu Hause', 'Beschreiben Sie uns kurz, worum es bei Ihrem Projekt geht.', 60, 30, 'vorort');

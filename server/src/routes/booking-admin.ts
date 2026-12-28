@@ -2,13 +2,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { editsCalendar, type AppUser, type Login } from "../auth.js";
 import {
-  bookable, bookingById, BookingError, getOffers, getSettings, getStaff, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
-  type Hours, type Offer, type Part, type Slot, type Staff,
+  bookable, bookingById, BookingError, getAbsences, getOffers, getSettings, getStaff, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
+  type Absence, type Hours, type Offer, type Part, type Slot, type Staff,
 } from "../booking.js";
 import { cancelledMail } from "../booking-mail.js";
 import { CalendarError, TIME_ZONE } from "../calendar.js";
 import { tx } from "../db.js";
 import { esc } from "../html.js";
+import { addDays } from "../leave-days.js";
 import { announce, deliver, type BookingContext } from "./booking-public.js";
 import { html, webLogin } from "./web-pages.js";
 
@@ -24,6 +25,7 @@ select,input,textarea{width:100%;padding:12px;border-radius:14px;border:1px soli
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-items:end}label.box{display:flex;gap:10px;align-items:center;color:inherit;margin:10px 0}
 label.box input{width:20px;height:20px;flex:none;margin:0;accent-color:#1c74b3}.day{display:grid;grid-template-columns:150px 1fr auto 1fr;gap:10px;align-items:center;margin:6px 0}.day label.box{margin:0}
 .day input[type=time]{padding:9px 10px;min-width:0}.warn{border-left:4px solid var(--no);padding:4px 0 4px 14px;margin:14px 0}.ok{color:var(--ok)}
+.away{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.away:first-child{border:0}.away button{margin:0!important}
 form.inline button{min-height:42px;font-size:15px;margin-top:8px;width:auto;padding:0 20px}p.back{margin:0 0 16px}ul{padding-left:20px;margin:8px 0}
 @media(max-width:560px){.two{grid-template-columns:1fr}.day{grid-template-columns:1fr auto 1fr}.day label.box{grid-column:1/-1}}`;
 
@@ -40,9 +42,13 @@ const settingsForm = z.object({
   mail: z.string().trim().refine((s) => !s || z.email().safeParse(s).success, "Die E-Mail-Adresse stimmt nicht"),
 });
 const offerForm = z.object({
-  title: text(120, "Bitte einen Titel angeben"), section: text(120, "Bitte einen Bereich angeben"), description: z.string().trim().max(600),
+  title: text(120, "Bitte einen Titel angeben"), description: z.string().trim().max(600),
   minutes: number(5, 480, "Dauer"), buffer: number(0, 240, "Abstand"), place: z.enum(PLACES), position: number(0, 9999, "Reihenfolge"),
 });
+
+const date = z.string().refine((s) => /^20\d\d-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)), "Bitte ein Datum angeben");
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Bitte eine Uhrzeit angeben").or(z.literal("")).default("");
+const absenceForm = z.object({ from: date, to: date.or(z.literal("")).default(""), fromTime: clock, toTime: clock, note: z.string().trim().max(120) });
 
 /** Uhrzeiten aus dem Formular; nur angekreuzte Tageszeiten zählen */
 function hoursFrom(f: Form): Hours {
@@ -113,7 +119,7 @@ ${problems.map((p) => `<p class="warn">${esc(p)}</p>`).join("")}
 <h2>Mitarbeiter und Zeitfenster</h2><div class="card">${staff.map((x) => `<a class="row" href="${BASE}/mitarbeiter/${x.userId}"><span>${esc(x.displayName)}</span><span class="${ready.has(x.userId) ? "muted" : "err"}">${
       !bookable(x) ? "keine HIW-Farbe" : ready.has(x.userId) ? `${offers.filter((f) => f.staff.includes(x.userId)).length} Angebote` : "keine Zeitfenster"}</span></a>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}</div>
 ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarbeiter"><label for="user">Mitarbeiter hinzufügen</label><select id="user" name="user">${users.rows.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><button class="plain">Hinzufügen</button></form>` : ""}
-<h2>Beratungsangebote</h2><div class="card">${offers.map((x) => `<a class="row" href="${BASE}/angebot/${x.id}"><span>${esc(x.title)}<br><span class="muted">${esc(x.section)}</span></span><span class="muted">${x.active ? `${x.minutes} Min.` : "ausgeblendet"}</span></a>`).join("")}</div>
+<h2>Beratungsangebote</h2><div class="card">${offers.map((x) => `<a class="row" href="${BASE}/angebot/${x.id}"><span>${esc(x.title)}<br><span class="muted">${placeText[x.place]}</span></span><span class="muted">${x.active ? `${x.minutes} Min.` : "ausgeblendet"}</span></a>`).join("")}</div>
 <p><a href="${BASE}/angebot/neu">Neues Angebot</a></p>
 <h2>Regeln</h2><form method="post" action="${BASE}/regeln"><div class="two">
 <div><label for="horizon">Höchstens so viele Tage im Voraus</label><input id="horizon" name="horizon" type="number" min="1" max="60" value="${s.horizonDays}"></div>
@@ -155,13 +161,13 @@ ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarb
   // ---------- Mitarbeiter ----------
 
   async function staffPage(reply: FastifyReply, id: string, error = "") {
-    const [staff, offers] = await Promise.all([getStaff(db), getOffers(db)]);
+    const [staff, offers, absences] = await Promise.all([getStaff(db), getOffers(db), getAbsences(db)]);
     const s = staff.find((x) => x.userId === id);
     if (!s) throw new BookingError(404, "Dieser Mitarbeiter ist nicht buchbar.");
     return send(reply, s.displayName, `${back}<h1>${esc(s.displayName)}</h1>${alert(error)}
 ${bookable(s) ? `<p class="muted">Belegt ist, was im Firmenkalender die Farbe „${esc(s.hiwKategorieName!)}“ hat.</p>`
       : `<p class="warn">Diesem Konto fehlt die Farbe im HIW-Kalender (in der App unter „Mehr“, „Mitarbeiter“). Ohne sie ist nicht zu erkennen, wann ${esc(s.displayName)} belegt ist, deshalb ist niemand buchbar.</p>`}
-<form method="post" action="${BASE}/mitarbeiter/${id}"><label for="name">Name für Kunden</label><input id="name" name="name" maxlength="80" required value="${esc(s.publicName)}">
+<form method="post" action="${BASE}/mitarbeiter/${id}"><label for="name">Name für Kunden („Ihr Fachplaner“), am besten Vor- und Nachname</label><input id="name" name="name" maxlength="80" required value="${esc(s.publicName)}">
 <h2>Zeitfenster</h2>${DAYS.map((day, i) => `<div class="card"><h3>${day}</h3>${PARTS.map((p) => {
       const w = s.hours[i + 1]?.[p];
       const [from, to] = w ?? usual[p];
@@ -171,8 +177,52 @@ ${bookable(s) ? `<p class="muted">Belegt ist, was im Firmenkalender die Farbe �
     }).join("")}</div>`).join("")}
 <h2>Angebote</h2>${offers.map((x) => `<label class="box"><input type="checkbox" name="angebot_${x.id}" value="1"${x.staff.includes(id) ? " checked" : ""}> ${esc(x.title)}</label>`).join("")}
 <button>Speichern</button></form>
+<h2 id="abwesend">Abwesenheiten</h2><p class="muted">In diesen Zeiten ist ${esc(s.displayName)} nicht buchbar. Genehmigter Urlaub aus der App steht hier von selbst.</p>
+${absenceList(absences.filter((a) => a.userId === id), id)}
+<form method="post" action="${BASE}/mitarbeiter/${id}/abwesend"><div class="two">
+<div><label for="from">Erster Tag</label><input id="from" name="from" type="date" required></div>
+<div><label for="to">Letzter Tag (leer = nur ein Tag)</label><input id="to" name="to" type="date"></div>
+<div><label for="fromTime">Ab Uhrzeit (leer = ganzer Tag)</label><input id="fromTime" name="fromTime" type="time"></div>
+<div><label for="toTime">Bis Uhrzeit</label><input id="toTime" name="toTime" type="time"></div></div>
+<label for="note">Notiz, nur hier zu sehen (freiwillig)</label><input id="note" name="note" maxlength="120">
+<button class="plain">Abwesenheit eintragen</button></form>
+<h2>Entfernen</h2><p class="muted">Zeitfenster und Abwesenheiten gehen dabei verloren, gebuchte Termine bleiben.</p>
 <form method="post" action="${BASE}/mitarbeiter/${id}/entfernen"><button class="plain">Nicht mehr buchbar</button></form>`, reply.statusCode);
   }
+
+  /** Urlaubstage aus der App kommen einzeln und werden hier wieder zusammengefasst */
+  function absenceList(list: Absence[], userId: string) {
+    const merged: Absence[] = [];
+    for (const a of list) {
+      const last = merged.findLast((m) => !m.id);
+      if (!a.id && last && addDays(last.to, 1) === a.from && last.fromMinute === a.fromMinute && last.toMinute === a.toMinute) last.to = a.to;
+      else merged.push({ ...a });
+    }
+    if (!merged.length) return `<p class="muted">Nichts eingetragen.</p>`;
+    const day = (d: string) => new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(`${d}T00:00:00Z`));
+    const time = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    return `<div class="card">${merged.map((a) => `<div class="away"><span>${day(a.from)}${a.to !== a.from ? ` bis ${day(a.to)}` : ""}${
+      a.fromMinute || a.toMinute < 1440 ? `, ${time(a.fromMinute)} bis ${time(a.toMinute)} Uhr` : ""}<br><span class="muted">${a.id ? esc(a.note ?? "") : "Frei laut Urlaub in der App"}</span></span>${
+      a.id ? `<form class="inline" method="post" action="${BASE}/mitarbeiter/${userId}/anwesend"><button class="plain" name="absence" value="${a.id}">Löschen</button></form>` : ""}</div>`).join("")}</div>`;
+  }
+
+  route("POST", "/mitarbeiter/:id/abwesend", async ({ reply, id, form }) => {
+    const f = absenceForm.parse({ note: "", ...form });
+    const to = f.to || f.from;
+    if (to < f.from) throw new BookingError(400, "Der letzte Tag liegt vor dem ersten.");
+    if (!f.fromTime !== !f.toTime) throw new BookingError(400, "Bitte beide Uhrzeiten angeben oder keine.");
+    const [a, b] = f.fromTime && f.toTime ? [toMinutes(f.fromTime), toMinutes(f.toTime)] : [0, 1440];
+    if (b <= a) throw new BookingError(400, "Die zweite Uhrzeit muss nach der ersten liegen.");
+    const r = await db.query(`INSERT INTO booking_absences (user_id, from_date, to_date, from_minute, to_minute, note)
+      SELECT user_id, $2, $3, $4, $5, $6 FROM booking_staff WHERE user_id = $1`, [id, f.from, to, a, b, f.note || null]);
+    if (!r.rowCount) throw new BookingError(404, "Dieser Mitarbeiter ist nicht buchbar.");
+    return reply.redirect(`${BASE}/mitarbeiter/${id}#abwesend`, 303);
+  }, staffPage);
+
+  route("POST", "/mitarbeiter/:id/anwesend", async ({ reply, id, form }) => {
+    await db.query("DELETE FROM booking_absences WHERE user_id = $1 AND id::text = $2", [id, form.absence ?? ""]);
+    return reply.redirect(`${BASE}/mitarbeiter/${id}#abwesend`, 303);
+  });
 
   route("POST", "/mitarbeiter", async ({ reply, form }) => {
     if (!UUID.test(form.user ?? "")) throw new BookingError(400, "Bitte einen Mitarbeiter auswählen.");
@@ -202,7 +252,7 @@ ${bookable(s) ? `<p class="muted">Belegt ist, was im Firmenkalender die Farbe �
 
   // ---------- Angebote ----------
 
-  const blank: Offer = { id: "neu", position: 0, section: "", title: "", description: "", minutes: 30, bufferMinutes: 0, place: "showroom", parts: [...PARTS], active: true, staff: [] };
+  const blank: Offer = { id: "neu", position: 0, title: "", description: "", minutes: 30, bufferMinutes: 0, place: "showroom", parts: [...PARTS], active: true, staff: [] };
 
   async function offerPage(reply: FastifyReply, id: string, error = "") {
     const [offers, staff] = await Promise.all([getOffers(db), getStaff(db)]);
@@ -212,8 +262,6 @@ ${bookable(s) ? `<p class="muted">Belegt ist, was im Firmenkalender die Farbe �
     return send(reply, heading, `${back}<h1>${esc(heading)}</h1>${alert(error)}
 <form method="post" action="${BASE}/angebot/${x.id}">
 <label for="title">Titel</label><input id="title" name="title" maxlength="120" required value="${esc(x.title)}">
-<label for="section">Bereich (Überschrift auf der Website)</label><input id="section" name="section" maxlength="120" required list="sections" value="${esc(x.section)}">
-<datalist id="sections">${[...new Set(offers.map((f) => f.section))].map((s) => `<option value="${esc(s)}">`).join("")}</datalist>
 <label for="description">Beschreibung</label><textarea id="description" name="description" rows="3" maxlength="600">${esc(x.description)}</textarea>
 <div class="two"><div><label for="minutes">Dauer in Minuten</label><input id="minutes" name="minutes" type="number" min="5" max="480" value="${x.minutes}"></div>
 <div><label for="buffer">Freier Abstand davor und danach (Minuten)</label><input id="buffer" name="buffer" type="number" min="0" max="240" value="${x.bufferMinutes}"></div>
@@ -252,13 +300,13 @@ ${id === "neu" ? "" : `<details><summary>Angebot löschen</summary><form method=
   route("POST", "/angebot/:id", async ({ reply, id, form }) => {
     const f = offerForm.parse({ description: "", ...form });
     const parts = PARTS.filter((p) => form[`teil_${p}`]);
-    const values = [f.title, f.section, f.description, f.minutes, f.buffer, f.place, f.position, parts, !!form.active];
+    const values = [f.title, f.description, f.minutes, f.buffer, f.place, f.position, parts, !!form.active];
     await tx(db, async (c) => {
       const r = id === "neu"
-        ? await c.query(`INSERT INTO booking_offers (title, section, description, minutes, buffer_minutes, place, position, parts, active)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, values)
-        : await c.query(`UPDATE booking_offers SET title = $1, section = $2, description = $3, minutes = $4, buffer_minutes = $5, place = $6,
-            position = $7, parts = $8, active = $9 WHERE id = $10 RETURNING id`, [...values, id]);
+        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, place, position, parts, active)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, values)
+        : await c.query(`UPDATE booking_offers SET title = $1, description = $2, minutes = $3, buffer_minutes = $4, place = $5,
+            position = $6, parts = $7, active = $8 WHERE id = $9 RETURNING id`, [...values, id]);
       const saved = r.rows[0]?.id;
       if (!saved) throw new BookingError(404, "Dieses Angebot gibt es nicht mehr.");
       await c.query("DELETE FROM booking_offer_staff WHERE offer_id = $1", [saved]);
