@@ -618,6 +618,13 @@ struct MessageBubble: View {
     let onReact: (String) -> Void
     let onOpen: (ChatAttachment) -> Void
 
+    /// Reaktionen im Menü einer Nachricht. Als Bild, weil eine Palette keine reinen Texte zeigt
+    private static let reactions: [(emoji: String, image: UIImage)] = ["👍", "❤️", "😂", "🎉", "🙏"].map { emoji in
+        let text = NSAttributedString(string: emoji, attributes: [.font: UIFont.systemFont(ofSize: 26)])
+        let image = UIGraphicsImageRenderer(size: text.size()).image { _ in text.draw(at: .zero) }
+        return (emoji, image.withRenderingMode(.alwaysOriginal))
+    }
+
     /// Am Mac höchstens 70 % der Spalte, wie im Entwurf
     private var gap: CGFloat { JKPlatform.isMac ? JKMac.pt(228) : 48 }
 
@@ -666,11 +673,17 @@ struct MessageBubble: View {
                 .padding(.vertical, 10)
                 .background(isMine ? (JKPlatform.isMac ? Color.macFill : Color.jkBlue) : Color.jkSurface2, in: RoundedRectangle(cornerRadius: 20))
                 .contextMenu {
+                    // .palette, weil eine normale ControlGroup im Menü nur drei Einträge nebeneinander zeigt
                     ControlGroup {
-                        ForEach(["👍", "❤️", "😂", "🎉", "🙏"], id: \.self) { e in
-                            Button(e) { onReact(e) }
+                        ForEach(Self.reactions, id: \.emoji) { r in
+                            Button { onReact(r.emoji) } label: {
+                                Label { Text(r.emoji) } icon: { Image(uiImage: r.image) }
+                            }
                         }
                     }
+                    .controlGroupStyle(.palette)
+                    // eine Palette bleibt sonst nach dem Antippen offen
+                    .menuActionDismissBehavior(.enabled)
                     if !message.body.isEmpty {
                         Button { UIPasteboard.general.string = message.body } label: { Label("Text kopieren", systemImage: "doc.on.doc") }
                     }

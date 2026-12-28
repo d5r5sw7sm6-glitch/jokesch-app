@@ -232,6 +232,7 @@ private struct SignPanel: View {
 /// Wohin mit dem PDF? Auch für schon fertige Lieferscheine.
 struct SendPanel: View {
     @State var customerEmail: String
+    @FocusState private var emailFocused: Bool
     let status: String
     let info: DeliveryNoteInfo?
     let projects: [Project]
@@ -312,6 +313,7 @@ struct SendPanel: View {
             if toCustomer {
                 TextField("E-Mail-Adresse des Kunden", text: $customerEmail)
                     .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.done).focused($emailFocused).onSubmit { emailFocused = false }
                     .jkInputField()
                 if !email.isEmpty && !emailValid {
                     Text("Diese Adresse ist noch nicht vollständig.").font(JKFont.regular(14)).foregroundStyle(.red)
