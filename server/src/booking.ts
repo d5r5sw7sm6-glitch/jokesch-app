@@ -52,6 +52,8 @@ export interface Staff {
   email: string | null;
   active: boolean;
   hours: Hours;
+  /** Wo er Termine übernimmt */
+  places: Place[];
   hiwKategorie: number | null;
   hiwKategorieName: string | null;
   hiwKategorieFarbe: string | null;
@@ -134,7 +136,7 @@ export const getSettings = async (db: Db): Promise<Settings> => (await db.query(
      evening_from AS "eveningFrom", evening_to AS "eveningTo", evening_days AS "eveningDays", mail_to AS "mailTo" FROM booking_settings`)).rows[0];
 
 export const getStaff = async (db: Db): Promise<Staff[]> => (await db.query(
-  `SELECT s.user_id AS "userId", u.display_name AS "displayName", s.public_name AS "publicName", u.email, u.active, s.hours,
+  `SELECT s.user_id AS "userId", u.display_name AS "displayName", s.public_name AS "publicName", u.email, u.active, s.hours, s.places,
      u.hiw_kategorie AS "hiwKategorie", u.hiw_kategorie_name AS "hiwKategorieName", u.hiw_kategorie_farbe AS "hiwKategorieFarbe"
    FROM booking_staff s JOIN users u ON u.id = s.user_id ORDER BY u.display_name`)).rows;
 
@@ -213,13 +215,16 @@ export interface SlotInput {
   /** Abstand, den schon gebuchte Online-Termine brauchen (Termin-ID → Minuten) */
   buffers: Map<string, number>;
   now: Date;
+  /** Nur Mitarbeiter, die Termine an diesem Ort übernehmen; fehlt er, genügt einer der Orte des Angebots */
+  place?: Place;
 }
 
 export function freeSlots(i: SlotInput): Slot[] {
   const { offer, settings } = i;
   const today = berlinDay(i.now);
   const earliest = i.now.getTime() + settings.leadHours * HOUR;
-  const people = i.staff.filter((s) => bookable(s) && offer.staff.includes(s.userId)).map((s) => ({
+  const places = i.place ? [i.place] : offer.places;
+  const people = i.staff.filter((s) => bookable(s) && offer.staff.includes(s.userId) && places.some((p) => s.places.includes(p))).map((s) => ({
     staff: s,
     busy: i.events.filter((e) => isOwnEvent(e, { id: s.userId, hiwKategorie: s.hiwKategorie, hiwKategorieName: s.hiwKategorieName })
       || (settings.blockUnassigned && !e.allDay && isUnassigned(e))).map((e) => {
@@ -350,7 +355,7 @@ export class Bookings {
   }
 
   /** `evening`: statt der Zeitfenster die Abendzeiten, die Kunden nur anfragen können */
-  async slots(offerId: string, o: { fresh?: boolean; preview?: boolean; now?: Date; evening?: boolean } = {}): Promise<{ offer: Offer; slots: Slot[] }> {
+  async slots(offerId: string, o: { fresh?: boolean; preview?: boolean; now?: Date; evening?: boolean; place?: Place } = {}): Promise<{ offer: Offer; slots: Slot[] }> {
     const now = o.now ?? new Date();
     const [settings, staff, offers] = await Promise.all([getSettings(this.db), getStaff(this.db), getOffers(this.db)]);
     const offer = offers.find((x) => x.id === offerId && (x.active || o.preview));
@@ -363,7 +368,7 @@ export class Bookings {
       this.db.query("SELECT calendar_event_id AS id, buffer_minutes AS minutes FROM bookings WHERE cancelled_at IS NULL AND ends_at > now() - interval '1 day'"),
       getAbsences(this.db),
     ]);
-    const input: SlotInput = { offer, staff, settings, events, absences, closed: closed.rows, now, buffers: new Map(buffers.rows.map((r) => [r.id, r.minutes])) };
+    const input: SlotInput = { offer, staff, settings, events, absences, closed: closed.rows, now, place: o.place, buffers: new Map(buffers.rows.map((r) => [r.id, r.minutes])) };
     const slots = freeSlots(input);
     if (!o.evening) return { offer, slots };
     const direct = new Set(slots.map((s) => s.start.getTime()));
@@ -373,7 +378,7 @@ export class Bookings {
   /** Bucht verbindlich. Der Kalender wird dabei frisch geladen; immer nur eine Buchung auf einmal. */
   async book(offerId: string, start: Date, c: Customer): Promise<Booked> {
     return this.oneByOne(async () => {
-      const { offer, slots } = await this.slots(offerId, { fresh: true });
+      const { offer, slots } = await this.slots(offerId, { fresh: true, place: c.place });
       const slot = slots.find((s) => s.start.getTime() === start.getTime());
       if (!slot) throw new BookingError(409, "Diese Zeit ist leider gerade vergeben worden. Bitte wählen Sie eine andere.");
       await this.checkCustomer(offer, c);
@@ -422,7 +427,7 @@ export class Bookings {
 
   async request(offerId: string, start: Date, c: Customer): Promise<{ wish: Wish; staff: Staff[] }> {
     return this.oneByOne(async () => {
-      const { offer, slots } = await this.slots(offerId, { evening: true });
+      const { offer, slots } = await this.slots(offerId, { evening: true, place: c.place });
       const slot = slots.find((s) => s.start.getTime() === start.getTime());
       if (!slot) throw new BookingError(409, "Diese Zeit ist leider gerade vergeben worden. Bitte wählen Sie eine andere.");
       await this.checkCustomer(offer, c);
@@ -444,7 +449,7 @@ export class Bookings {
     const minutes = (w.endsAt.getTime() - w.startsAt.getTime()) / MINUTE;
     // Nur genau diese Zeit; Vorlauf, Betriebsferien und geänderte Abendzeiten entscheidet, wer zusagt
     const slots = freeSlots(asEvening({
-      offer: { ...offer, minutes }, staff, absences, closed: [], buffers: new Map(), now: new Date(),
+      offer: { ...offer, minutes }, place: w.place, staff, absences, closed: [], buffers: new Map(), now: new Date(),
       settings: { ...settings, leadHours: 0, horizonDays: 60, eveningFrom: at(w.startsAt), eveningTo: at(w.endsAt), eveningDays: [1, 2, 3, 4, 5, 6, 7] },
       events: await this.events(berlinTime(day, 0), berlinTime(addDays(day, 1), 0), fresh),
     }));

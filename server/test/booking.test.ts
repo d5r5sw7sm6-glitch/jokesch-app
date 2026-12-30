@@ -16,7 +16,7 @@ const event = (id: string, title: string, start: string, end: string, more: Part
 
 describe("Freie Zeiten", () => {
   const person = (id: string, name: string, nr: number, hours: Staff["hours"]): Staff => ({
-    userId: id, displayName: name, publicName: name, email: null, active: true, hours, hiwKategorie: nr, hiwKategorieName: name, hiwKategorieFarbe: null,
+    userId: id, displayName: name, publicName: name, email: null, active: true, hours, places: ["showroom", "vorort"], hiwKategorie: nr, hiwKategorieName: name, hiwKategorieFarbe: null,
   });
   const morning = { 1: { vormittag: ["09:00", "12:00"] } } as Staff["hours"];
   const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
@@ -77,6 +77,14 @@ describe("Freie Zeiten", () => {
 
   it("bucht niemanden, dessen Termine nicht zu erkennen sind", () => {
     expect(free({ staff: [{ ...anna, hiwKategorie: null }, { ...bert, active: false }] })).toEqual([]);
+  });
+
+  it("schickt niemanden zu Kunden, der nur im Haus Termine macht", () => {
+    const both: Offer = { ...offer, places: ["showroom", "vorort"] };
+    const staff: Staff[] = [anna, { ...bert, places: ["showroom"] }];
+    expect(text(free({ offer: both, staff, place: "vorort" }))[0]).toBe("08:00 Anna");
+    expect(text(free({ offer: both, staff, place: "showroom" }))[0]).toBe("08:00 Anna+Bert");
+    expect(text(free({ offer: { ...offer, places: ["vorort"] }, staff }))[0]).toBe("08:00 Anna");
   });
 
   it("bietet abends Zeiten zum Anfragen an, wenn dann jemand frei ist", () => {
@@ -141,7 +149,7 @@ describe.skipIf(!url)("Terminbuchung", () => {
   })).headers["set-cookie"]).split(";")[0]!;
   const link = () => mails.find((m) => m.to === customer.email)!.text!.match(/\/termin\/[\w-]{43}/)![0];
   const allDay = (offers = true) => ({
-    name: "Anna aus dem Showroom", ...(offers ? { [`angebot_${offerId}`]: "1" } : {}),
+    name: "Anna aus dem Showroom", ort_showroom: "1", ort_vorort: "1", ort_telefon: "1", ort_video: "1", ...(offers ? { [`angebot_${offerId}`]: "1" } : {}),
     ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].flatMap((d) => [[`an_${d}_vormittag`, "1"], [`von_${d}_vormittag`, "09:00"], [`bis_${d}_vormittag`, "12:00"]])),
   });
 
@@ -253,6 +261,28 @@ describe.skipIf(!url)("Terminbuchung", () => {
     await expect.poll(() => mails.find((m) => m.to === "anna@example.com")?.text).toContain("Link zur Videokonferenz");
     await admin("POST", "/wege", {});
     expect((await get("")).json().angebote).toEqual([]);
+  });
+
+  it("bucht Mitarbeiter nur an den Orten, die sie übernehmen", async () => {
+    await db.query("UPDATE booking_offers SET places = '{showroom,vorort,telefon}' WHERE id = $1", [offerId]);
+    const inside = { ...allDay(), ort_vorort: "", ort_telefon: "", ort_video: "" };
+    await admin("POST", "/mitarbeiter", { user: ids.bert! });
+    await admin("POST", `/mitarbeiter/${ids.bert}`, { ...inside, name: "Bert" });
+    const at = async (ort: string) => (await get(`/frei?angebot=${offerId}&ort=${ort}`)).json() as { zeiten: { beginn: string }[]; anfragen: { beginn: string }[] };
+    const [first] = (await at("vorort")).zeiten;
+    const away = { ort: "vorort", adresse: "Weg 1" };
+    expect((await book(first!.beginn, away)).json()).toMatchObject({ ok: true, fachplaner: "Anna aus dem Showroom" });
+    // Anna ist vergeben, Bert fährt nicht zu Kunden
+    expect((await at("vorort")).zeiten[0]!.beginn).not.toBe(first!.beginn);
+    expect((await book(first!.beginn, away)).statusCode).toBe(409);
+    expect((await book(first!.beginn, { ort: "showroom" })).json()).toMatchObject({ ok: true, fachplaner: "Bert" });
+
+    await admin("POST", `/mitarbeiter/${ids.anna}`, inside);
+    expect((await get("")).json().angebote).toMatchObject([{ orte: ["showroom"] }]);
+    expect(await at("vorort")).toEqual({ zeiten: [], anfragen: [] });
+    expect((await at("showroom")).anfragen.length).toBeGreaterThan(0);
+    expect((await admin("GET", `/angebot/${offerId}`)).body).toContain("Bert (nur Showroom)");
+    expect((await admin("POST", `/mitarbeiter/${ids.anna}`, { ...inside, ort_showroom: "" })).body).toContain("mindestens einen Ort");
   });
 
   it("lässt je E-Mail-Adresse höchstens drei offene Termine zu", async () => {

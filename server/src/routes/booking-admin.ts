@@ -213,6 +213,7 @@ ${bookable(s) ? `<p class="muted">Belegt ist, was im Firmenkalender die Farbe �
       return `<div class="day"><label class="box"><input type="checkbox" name="an_${key}" value="1"${w ? " checked" : ""}> ${partText[p]}</label>
 <input type="time" name="von_${key}" value="${from}" aria-label="${day} ${partText[p]} von"><span>bis</span><input type="time" name="bis_${key}" value="${to}" aria-label="${day} ${partText[p]} bis"></div>`;
     }).join("")}</div>`).join("")}
+<h2>Wo</h2><p class="muted">Nur so ist ${esc(s.displayName)} buchbar, auch wenn ein Angebot noch andere Wege hat.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${s.places.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}
 <h2>Angebote</h2>${offers.map((x) => `<label class="box"><input type="checkbox" name="angebot_${x.id}" value="1"${x.staff.includes(id) ? " checked" : ""}> ${esc(x.title)}</label>`).join("")}
 <button>Speichern</button></form>
 <h2 id="abwesend">Abwesenheiten</h2><p class="muted">In diesen Zeiten ist ${esc(s.displayName)} nicht buchbar. Genehmigter Urlaub aus der App steht hier von selbst.</p>
@@ -273,8 +274,10 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
   route("POST", "/mitarbeiter/:id", async ({ reply, id, form }) => {
     const name = text(80, "Bitte einen Namen angeben").parse(form.name ?? "");
     const hours = hoursFrom(form);
+    const places = PLACES.filter((p) => form[`ort_${p}`]);
+    if (!places.length) throw new BookingError(400, "Bitte mindestens einen Ort ankreuzen.");
     await tx(db, async (c) => {
-      const r = await c.query("UPDATE booking_staff SET public_name = $2, hours = $3 WHERE user_id = $1", [id, name, JSON.stringify(hours)]);
+      const r = await c.query("UPDATE booking_staff SET public_name = $2, hours = $3, places = $4 WHERE user_id = $1", [id, name, JSON.stringify(hours), places]);
       if (!r.rowCount) throw new BookingError(404, "Dieser Mitarbeiter ist nicht buchbar.");
       await c.query("DELETE FROM booking_offer_staff WHERE user_id = $1", [id]);
       await c.query("INSERT INTO booking_offer_staff (offer_id, user_id) SELECT id, $1 FROM booking_offers WHERE id::text = ANY($2)",
@@ -306,7 +309,7 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 <div><label for="position">Reihenfolge</label><input id="position" name="position" type="number" min="0" max="9999" value="${x.position}"></div></div>
 <h2>Wo</h2><p class="muted">Bei mehreren Orten wählt der Kunde.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${x.places.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}
 <h2>Buchbar</h2>${PARTS.map((p) => `<label class="box"><input type="checkbox" name="teil_${p}" value="1"${x.parts.includes(p) ? " checked" : ""}> ${partText[p]}</label>`).join("")}
-<h2>Mitarbeiter</h2><p class="muted">Ist einer von ihnen frei, wird die Zeit angeboten.</p>${staff.map((s) => `<label class="box"><input type="checkbox" name="ma_${s.userId}" value="1"${x.staff.includes(s.userId) ? " checked" : ""}> ${esc(s.displayName)}</label>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}
+<h2>Mitarbeiter</h2><p class="muted">Ist einer von ihnen frei, wird die Zeit angeboten.</p>${staff.map((s) => `<label class="box"><input type="checkbox" name="ma_${s.userId}" value="1"${x.staff.includes(s.userId) ? " checked" : ""}> ${esc(s.displayName)}${s.places.length < PLACES.length ? ` (nur ${s.places.map((p) => wayText[p]).join(", ")})` : ""}</label>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}
 <label class="box" style="margin-top:20px"><input type="checkbox" name="active" value="1"${x.active ? " checked" : ""}> Auf der Website zeigen</label>
 <button>Speichern</button></form>
 ${id === "neu" ? "" : `<details><summary>Angebot löschen</summary><form method="post" action="${BASE}/angebot/${x.id}/loeschen"><p>Schon gebuchte Termine bleiben bestehen.</p><button class="plain">Löschen</button></form></details>
