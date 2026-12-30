@@ -244,6 +244,17 @@ describe.skipIf(!url)("Terminbuchung", () => {
     expect((await admin("POST", `/angebot/${tv.id}`, form)).body).toContain("mindestens einen Ort");
   });
 
+  it("stellt die Wege aller Angebote in einer Tabelle ein, auch Videokonferenz", async () => {
+    expect((await admin("POST", "/wege", { [`weg_${offerId}_showroom`]: "1", [`weg_${offerId}_video`]: "1" })).statusCode).toBe(303);
+    expect((await get("")).json().angebote).toMatchObject([{ orte: ["showroom", "video"] }]);
+    expect((await db.query("SELECT count(*)::int AS n FROM booking_offers WHERE active")).rows[0].n).toBe(1);
+    expect((await book((await times())[0]!.beginn, { ort: "video" })).json()).toMatchObject({ ort: "Per Videokonferenz", wo: expect.stringContaining("Link") });
+    expect([...events.values()][0]!.location).toBe("Videokonferenz");
+    await expect.poll(() => mails.find((m) => m.to === "anna@example.com")?.text).toContain("Link zur Videokonferenz");
+    await admin("POST", "/wege", {});
+    expect((await get("")).json().angebote).toEqual([]);
+  });
+
   it("lässt je E-Mail-Adresse höchstens drei offene Termine zu", async () => {
     const codes: number[] = [];
     for (let i = 0; i < 4; i++) codes.push((await book((await times())[0]!.beginn)).statusCode);

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { editsCalendar, type AppUser, type Login } from "../auth.js";
 import {
   bookable, bookingById, BookingError, getAbsences, getOffers, getSettings, getStaff, openWishes, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
-  type Absence, type Hours, type Offer, type Part, type Slot, type Staff,
+  type Absence, type Hours, type Offer, type Part, type Place, type Slot, type Staff,
 } from "../booking.js";
 import { cancelledMail, confirmationMail, declinedMail } from "../booking-mail.js";
 import { CalendarError, TIME_ZONE } from "../calendar.js";
@@ -25,13 +25,14 @@ select,input,textarea{width:100%;padding:12px;border-radius:14px;border:1px soli
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-items:end}label.box{display:flex;gap:10px;align-items:center;color:inherit;margin:10px 0}
 label.box input{width:20px;height:20px;flex:none;margin:0;accent-color:#1c74b3}.day{display:grid;grid-template-columns:150px 1fr auto 1fr;gap:10px;align-items:center;margin:6px 0}.day label.box{margin:0}
 .day input[type=time]{padding:9px 10px;min-width:0}.warn{border-left:4px solid var(--no);padding:4px 0 4px 14px;margin:14px 0}.ok{color:var(--ok)}
-.days{display:flex;flex-wrap:wrap;gap:0 20px}.away{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.away:first-child{border:0}.away button{margin:0!important}
+.offer{padding:12px 0;border-top:1px solid var(--line)}.offer:first-child{border:0}.days{display:flex;flex-wrap:wrap;gap:0 20px}.away{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 0;border-top:1px solid var(--line)}.away:first-child{border:0}.away button{margin:0!important}
 form.inline button{min-height:42px;font-size:15px;margin-top:8px;width:auto;padding:0 20px}p.back{margin:0 0 16px}ul{padding-left:20px;margin:8px 0}
 @media(max-width:560px){.two{grid-template-columns:1fr}.day{grid-template-columns:1fr auto 1fr}.day label.box{grid-column:1/-1}}`;
 
 /** Admins und Werkstattleiter mit dem Recht „Alle Termine ändern“ */
 export const managesBooking = (u: AppUser) => u.role !== "projektleiter" && editsCalendar(u);
 
+const wayText: Record<Place, string> = { showroom: "Showroom", vorort: "Vor Ort", telefon: "Telefon", video: "Video" };
 type Form = Record<string, string | undefined>;
 const text = (max: number, message: string) => z.string().trim().min(1, message).max(max);
 const number = (min: number, max: number, what: string) =>
@@ -129,7 +130,9 @@ ${asked ? `<h2>Offene Anfragen für den Abend</h2>${asked}` : ""}
 <h2>Mitarbeiter und Zeitfenster</h2><div class="card">${staff.map((x) => `<a class="row" href="${BASE}/mitarbeiter/${x.userId}"><span>${esc(x.displayName)}</span><span class="${ready.has(x.userId) ? "muted" : "err"}">${
       !bookable(x) ? "keine HIW-Farbe" : ready.has(x.userId) ? `${offers.filter((f) => f.staff.includes(x.userId)).length} Angebote` : "keine Zeitfenster"}</span></a>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}</div>
 ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarbeiter"><label for="user">Mitarbeiter hinzufügen</label><select id="user" name="user">${users.rows.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><button class="plain">Hinzufügen</button></form>` : ""}
-<h2>Beratungsangebote</h2><div class="card">${offers.map((x) => `<a class="row" href="${BASE}/angebot/${x.id}"><span>${esc(x.title)}<br><span class="muted">${x.places.map((p) => placeText[p]).join(", ")}</span></span><span class="muted">${x.active ? `${x.minutes} Min.` : "ausgeblendet"}</span></a>`).join("")}</div>
+<h2>Beratungsangebote</h2><p class="muted">Ein Häkchen heißt: Kunden können das Angebot so buchen. Ohne Häkchen ist es ausgeblendet.</p>
+<form method="post" action="${BASE}/wege"><div class="card">${offers.map((x) => `<div class="offer"><a href="${BASE}/angebot/${x.id}">${esc(x.title)}</a> <span class="muted">${x.minutes} Min.${x.active ? "" : ", ausgeblendet"}</span><div class="days">${PLACES.map((p) =>
+      `<label class="box"><input type="checkbox" name="weg_${x.id}_${p}" value="1"${x.active && x.places.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}</div></div>`).join("")}</div><button>Häkchen speichern</button></form>
 <p><a href="${BASE}/angebot/neu">Neues Angebot</a></p>
 <h2>Regeln</h2><form method="post" action="${BASE}/regeln"><div class="two">
 <div><label for="horizon">Höchstens so viele Tage im Voraus</label><input id="horizon" name="horizon" type="number" min="1" max="60" value="${s.horizonDays}"></div>
@@ -301,7 +304,7 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 <div class="two"><div><label for="minutes">Dauer in Minuten</label><input id="minutes" name="minutes" type="number" min="5" max="480" value="${x.minutes}"></div>
 <div><label for="buffer">Freier Abstand davor und danach (Minuten)</label><input id="buffer" name="buffer" type="number" min="0" max="240" value="${x.bufferMinutes}"></div>
 <div><label for="position">Reihenfolge</label><input id="position" name="position" type="number" min="0" max="9999" value="${x.position}"></div></div>
-<h2>Wo</h2><p class="muted">Bei mehreren Orten wählt der Kunde.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${x.places.includes(p) ? " checked" : ""}> ${{ showroom: "Im Showroom", vorort: "Beim Kunden", telefon: "Am Telefon" }[p]}</label>`).join("")}
+<h2>Wo</h2><p class="muted">Bei mehreren Orten wählt der Kunde.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${x.places.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}
 <h2>Buchbar</h2>${PARTS.map((p) => `<label class="box"><input type="checkbox" name="teil_${p}" value="1"${x.parts.includes(p) ? " checked" : ""}> ${partText[p]}</label>`).join("")}
 <h2>Mitarbeiter</h2><p class="muted">Ist einer von ihnen frei, wird die Zeit angeboten.</p>${staff.map((s) => `<label class="box"><input type="checkbox" name="ma_${s.userId}" value="1"${x.staff.includes(s.userId) ? " checked" : ""}> ${esc(s.displayName)}</label>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}
 <label class="box" style="margin-top:20px"><input type="checkbox" name="active" value="1"${x.active ? " checked" : ""}> Auf der Website zeigen</label>
@@ -329,6 +332,18 @@ ${id === "neu" ? "" : `<details><summary>Angebot löschen</summary><form method=
     }
     return `<ul>${[...byDay].map(([d, list]) => `<li><b>${d}</b> ${list.join(", ")}</li>`).join("")}</ul>`;
   }
+
+  route("POST", "/wege", async ({ reply, form }) => {
+    const offers = await getOffers(db);
+    await tx(db, async (c) => {
+      for (const x of offers) {
+        const places = PLACES.filter((p) => form[`weg_${x.id}_${p}`]);
+        // Ohne Häkchen nur ausblenden, die Wege bleiben fürs Wiedereinschalten stehen
+        await c.query("UPDATE booking_offers SET active = $2, places = $3 WHERE id = $1", [x.id, places.length > 0, places.length ? places : x.places]);
+      }
+    });
+    return reply.redirect(BASE, 303);
+  });
 
   route("GET", "/angebot/:id", ({ reply, id }) => offerPage(reply, id));
 
