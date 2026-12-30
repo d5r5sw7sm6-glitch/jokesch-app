@@ -14,8 +14,13 @@ const MB = 1024 * 1024;
 const MAX_PLAN = 20 * MB;
 /** Größere Anhänge lehnen viele Postfächer ab; der Plan liegt dann nur im Ordner. */
 const MAX_ATTACHMENT = 10 * MB;
-/** Beide Dateien kommen als Base64, das braucht ein Drittel mehr Platz. */
+/** Audioplaner und Bedarfsanalyse: je Datei und alle zusammen */
+const MAX_FILE = 25 * MB;
+const MAX_FILES_TOTAL = 40 * MB;
+const MAX_FILES = 5;
+/** Dateien kommen als Base64, das braucht ein Drittel mehr Platz. */
 const BODY_LIMIT = Math.ceil((MAX_PLAN + 5 * MB) * 1.4);
+const REQUEST_BODY_LIMIT = Math.ceil((MAX_FILES_TOTAL + 5 * MB) * 1.4);
 const PER_ADDRESS = 5;
 const PER_HOUR = 40;
 const MAX_PARALLEL = 3;
@@ -39,19 +44,50 @@ const input = z.object({
   webseite: z.string().max(500).default(""),
 });
 
+const text = (max: number) => z.string().trim().max(max);
+const requestInput = z.object({
+  /** Überschrift des Formulars, z. B. „Audioplaner“ */
+  formular: line(60).pipe(z.string().min(1, "Formular fehlt")),
+  name: line(120).pipe(z.string().min(1, "Bitte den Namen angeben")),
+  email: line(200).pipe(z.union([z.literal(""), z.email("Bitte eine gültige E-Mail-Adresse angeben")])).default(""),
+  telefon: line(60).default(""),
+  firma: line(120).default(""),
+  abschnitte: z.array(z.object({
+    titel: line(120),
+    antworten: z.array(z.object({ frage: line(500), antwort: text(5000), anmerkung: text(5000).default("") })).max(60),
+  })).min(1).max(20),
+  /** Vom Browser erstellte Übersicht aller Antworten */
+  pdf: z.string().optional(),
+  dateien: z.array(z.object({ name: line(255), inhalt: z.string().min(1) })).max(MAX_FILES, `Bitte höchstens ${MAX_FILES} Dateien senden`).default([]),
+  /** Für Menschen unsichtbar; ausgefüllt = Spam */
+  webseite: z.string().max(500).default(""),
+}).refine((d) => d.email || d.telefon, "Bitte E-Mail oder Telefon angeben");
+
 /** Erkennt den Dateityp am Inhalt, nicht am mitgeschickten Namen. */
 function kindOf(b: Buffer): { ext: string; contentType: string } | undefined {
   if (b.subarray(0, 5).toString("latin1") === "%PDF-") return { ext: ".pdf", contentType: "application/pdf" };
   if (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return { ext: ".jpg", contentType: "image/jpeg" };
   if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { ext: ".png", contentType: "image/png" };
+  if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return { ext: ".webp", contentType: "image/webp" };
+  if (b.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) return { ext: ".zip", contentType: "application/zip" };
   return undefined;
+}
+
+/** Name für eine hochgeladene Datei; die Endung richtet sich nach dem Inhalt. */
+function fileName(name: string, ext: string): string {
+  const stem = name.replace(/\.[^.]*$/, "").replace(/^[\s.~$]+/, "").slice(0, 80);
+  return safeName(`${/[\p{L}\p{N}]/u.test(stem) ? stem : "Datei"}${ext}`);
 }
 
 /** „2026-12-26 11.41“ (deutsche Zeit) */
 const stamp = () => new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE, dateStyle: "short", timeStyle: "short" })
   .format(new Date()).replace(":", ".");
 
-/** Planübergabe von der Architektenseite der Website: öffentlich, deshalb eng begrenzt. */
+type Attachments = NonNullable<Mail["attachments"]>;
+/** Überschrift mit Zeilen darunter */
+interface Block { title?: string; rows: [string, string][] }
+
+/** Anfragen von der Website (Plan der Architektenseite, Audioplaner, Bedarfsanalyse): öffentlich, deshalb eng begrenzt. */
 export function websiteRoutes(app: FastifyInstance, o: {
   storage: Storage;
   mailer: Mailer | null;
@@ -72,22 +108,40 @@ export function websiteRoutes(app: FastifyInstance, o: {
     return true;
   }
 
-  app.options("/website/plan", async (req, reply) => {
-    if (!allowOrigin(req, reply)) return reply.code(403).send();
-    return reply.header("access-control-allow-methods", "POST").header("access-control-allow-headers", "content-type")
-      .header("access-control-max-age", "86400").code(204).send();
-  });
+  const route = (url: string, bodyLimit: number, handler: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => {
+    app.options(url, async (req, reply) => {
+      if (!allowOrigin(req, reply)) return reply.code(403).send();
+      return reply.header("access-control-allow-methods", "POST").header("access-control-allow-headers", "content-type")
+        .header("access-control-max-age", "86400").code(204).send();
+    });
+    app.post(url, {
+      bodyLimit,
+      onRequest: async (req, reply) => {
+        if (!allowOrigin(req, reply)) return reply.code(403).send({ error: "Nicht erlaubt" });
+        if (running >= MAX_PARALLEL) return reply.code(503).send({ error: "Gerade kommen viele Anfragen an. Bitte gleich noch einmal versuchen." });
+        if (!take(req.ip)) return reply.code(429).send({ error: "Zu viele Anfragen. Bitte später noch einmal versuchen oder anrufen." });
+        running++;
+        reply.raw.once("close", () => { running--; });
+      },
+    }, handler);
+  };
 
-  app.post("/website/plan", {
-    bodyLimit: BODY_LIMIT,
-    onRequest: async (req, reply) => {
-      if (!allowOrigin(req, reply)) return reply.code(403).send({ error: "Nicht erlaubt" });
-      if (running >= MAX_PARALLEL) return reply.code(503).send({ error: "Gerade kommen viele Pläne an. Bitte gleich noch einmal versuchen." });
-      if (!take(req.ip)) return reply.code(429).send({ error: "Zu viele Anfragen. Bitte später noch einmal versuchen oder anrufen." });
-      running++;
-      reply.raw.once("close", () => { running--; });
-    },
-  }, async (req, reply) => {
+  /**
+   * Legt die Anfrage im Ordner ab und meldet sie per E-Mail. Danach ist sie gespeichert: Ein Fehler beim Mailversand
+   * soll den Absender nicht zum zweiten Versuch auffordern.
+   */
+  async function deliver(req: FastifyRequest, a: { folderName: string; subject: string; title: string; replyTo: string; blocks: Block[]; files: Attachments }) {
+    const folder = `${WEBSITE_FOLDER}/${safeName(`${stamp()} ${a.folderName}`)}`;
+    const facts = `${blocksAsText(a.blocks)}\n`.replace(/\r?\n/g, "\r\n");
+    for (const f of [...a.files, { filename: "Angaben.txt", content: Buffer.from(facts) }]) {
+      await o.storage.save(DATA_FOLDER, `${folder}/${f.filename}`, Readable.from([f.content]), REQUEST_BODY_LIMIT);
+    }
+    if (!o.mailer) return req.log.error(`Anfrage gespeichert, aber kein Postfach eingerichtet: ${folder}`);
+    await o.mailer.send(websiteMail({ ...a, to: o.mailTo!, folder: `${DATA_FOLDER}/${folder}` }))
+      .catch((e) => req.log.error(`Anfrage gespeichert, E-Mail nicht verschickt: ${(e as Error).message}`));
+  }
+
+  route("/website/plan", BODY_LIMIT, async (req, reply) => {
     const d = input.parse(req.body);
     if (d.webseite) return reply.code(201).send({ ok: true });
 
@@ -112,37 +166,78 @@ export function websiteRoutes(app: FastifyInstance, o: {
       ...(count.size ? [["Markiert", [...count].map(([art, n]) => `${n} × ${art}`).join(", ")] as [string, string]] : []),
     ];
 
-    const folder = `${WEBSITE_FOLDER}/${safeName(`${stamp()} ${(d.buero || d.name).slice(0, 80)}`)}`;
-    const text = facts.map(([k, v]) => `${k}: ${v}`).join("\r\n");
-    for (const f of [...files, { filename: "Angaben.txt", content: Buffer.from(`${text}\r\n`) }]) {
-      await o.storage.save(DATA_FOLDER, `${folder}/${f.filename}`, Readable.from([f.content]), BODY_LIMIT);
+    await deliver(req, {
+      folderName: (d.buero || d.name).slice(0, 80),
+      subject: `Neuer Plan von ${d.buero || d.name}`,
+      title: "Neuer Plan über die Website",
+      replyTo: d.kontakt,
+      blocks: [{ rows: facts }],
+      files,
+    });
+    return reply.code(201).send({ ok: true });
+  });
+
+  // Audioplaner und Bedarfsanalyse: Die Fragen stehen auf der Website und lassen sich dort ändern
+  route("/website/anfrage", REQUEST_BODY_LIMIT, async (req, reply) => {
+    const d = requestInput.parse(req.body);
+    if (d.webseite) return reply.code(201).send({ ok: true });
+
+    const files: Attachments = [];
+    const pdf = d.pdf ? Buffer.from(d.pdf, "base64") : undefined;
+    if (pdf && kindOf(pdf)?.ext === ".pdf") files.push({ filename: fileName(d.formular, ".pdf"), content: pdf, contentType: "application/pdf" });
+    let total = 0;
+    for (const { name, inhalt } of d.dateien) {
+      const content = Buffer.from(inhalt, "base64");
+      const kind = kindOf(content);
+      if (!kind) return reply.code(415).send({ error: `„${name}“ geht hier leider nicht. Bitte PDF, JPG, PNG, WebP oder ZIP senden` });
+      if (content.length > MAX_FILE) return reply.code(413).send({ error: `„${name}“ ist größer als 25 MB` });
+      if ((total += content.length) > MAX_FILES_TOTAL) return reply.code(413).send({ error: "Die Dateien sind zusammen größer als 40 MB" });
+      files.push({ filename: fileName(name, kind.ext), content, contentType: kind.contentType });
     }
 
-    // Der Plan ist gespeichert: Ein Fehler beim Mailversand soll den Absender nicht zum zweiten Versuch auffordern
-    const mail = planMail(o.mailTo!, d, facts, `${DATA_FOLDER}/${folder}`, files);
-    if (!o.mailer) req.log.error(`Plan gespeichert, aber kein Postfach eingerichtet: ${folder}`);
-    else await o.mailer.send(mail).catch((e) => req.log.error(`Plan gespeichert, E-Mail nicht verschickt: ${(e as Error).message}`));
+    const contact: [string, string][] = [["Name", d.name], ["Firma", d.firma], ["E-Mail", d.email], ["Telefon", d.telefon]];
+    await deliver(req, {
+      folderName: `${d.formular} ${(d.firma || d.name).slice(0, 50)}`,
+      subject: `${d.formular}: neue Anfrage von ${d.firma || d.name}`,
+      title: `${d.formular}: neue Anfrage über die Website`,
+      replyTo: d.email,
+      blocks: [
+        { rows: contact.filter(([, v]) => v) },
+        ...d.abschnitte.map((s) => ({
+          title: s.titel,
+          rows: s.antworten.map((x): [string, string] => [x.frage, [x.antwort || "–", x.anmerkung && `Anmerkung: ${x.anmerkung}`].filter(Boolean).join("\n")]),
+        })),
+      ],
+      files,
+    });
     return reply.code(201).send({ ok: true });
   });
 }
 
-function planMail(to: string, d: z.infer<typeof input>, facts: [string, string][], folder: string, files: NonNullable<Mail["attachments"]>): Mail {
+const blocksAsText = (blocks: Block[]) => blocks
+  .map((b) => [...(b.title ? [b.title.toUpperCase()] : []), ...b.rows.map(([k, v]) => `${k}${/[?:]$/.test(k) ? "" : ":"} ${v}`)].join("\n"))
+  .join("\n\n");
+
+function websiteMail(a: { to: string; subject: string; title: string; replyTo: string; blocks: Block[]; folder: string; files: Attachments }): Mail {
   let size = 0;
-  const attachments = files.filter((f) => (size += f.content.length) <= MAX_ATTACHMENT);
-  const place = `Gespeichert unter: ${folder}`;
-  const missing = attachments.length < files.length ? "Der Plan ist zu groß für eine E-Mail und liegt nur im Ordner." : "";
-  const replyTo = z.email().safeParse(d.kontakt).data;
+  const attachments = a.files.filter((f) => size + f.content.length <= MAX_ATTACHMENT && (size += f.content.length));
+  const place = `Gespeichert unter: ${a.folder}`;
+  const left = a.files.filter((f) => !attachments.includes(f)).map((f) => f.filename);
+  const missing = left.length ? `Das ist zu groß für eine E-Mail und liegt nur im Ordner: ${left.join(", ")}` : "";
+  const replyTo = z.email().safeParse(a.replyTo).data;
+  const row = ([k, v]: [string, string]) =>
+    `<tr><td style="padding:8px 16px 8px 0;color:#575d66;vertical-align:top;width:45%">${esc(k)}</td><td style="padding:8px 0;white-space:pre-line;vertical-align:top">${esc(v)}</td></tr>`;
   return {
-    to,
+    to: a.to,
     fromName: "Jokesch Website",
     ...(replyTo ? { replyTo } : {}),
-    subject: `Neuer Plan von ${d.buero || d.name}`,
-    text: [...facts.map(([k, v]) => `${k}: ${v}`), "", place, missing].join("\n").trim(),
+    subject: a.subject,
+    text: [blocksAsText(a.blocks), "", place, missing].join("\n").trim(),
     html: `<!doctype html><html lang="de"><body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,sans-serif;color:#0a0a0b">
-<table role="presentation" align="center" width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;padding:24px">
-<tr><td colspan="2" style="font-size:20px;font-weight:bold;padding-bottom:16px">Neuer Plan über die Website</td></tr>
-${facts.map(([k, v]) => `<tr><td style="padding:8px 16px 8px 0;color:#575d66;vertical-align:top">${esc(k)}</td><td style="padding:8px 0;white-space:pre-line">${esc(v)}</td></tr>`).join("\n")}
-<tr><td colspan="2" style="padding-top:20px;color:#575d66">${esc(place)}${missing ? `<br>${missing}` : ""}</td></tr></table></body></html>`,
+<table role="presentation" align="center" width="100%" style="max-width:640px;background:#ffffff;border-radius:16px;padding:24px">
+<tr><td colspan="2" style="font-size:20px;font-weight:bold;padding-bottom:16px">${esc(a.title)}</td></tr>
+${a.blocks.map((b) => [...(b.title ? [`<tr><td colspan="2" style="padding:20px 0 6px;font-weight:bold;border-bottom:1px solid #e1e4e8">${esc(b.title)}</td></tr>`] : []), ...b.rows.map(row)].join("\n")).join("\n")}
+<tr><td colspan="2" style="padding-top:20px;color:#575d66">${esc(place)}${missing ? `<br>${esc(missing)}` : ""}</td></tr></table></body></html>`,
     attachments,
   };
 }
