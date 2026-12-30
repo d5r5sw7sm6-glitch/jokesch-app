@@ -27,7 +27,8 @@ Beim Buchen lädt der Server den Kalender noch einmal frisch, und Buchungen lauf
 „Alle Termine ändern“.
 
 - **Ein- und Ausschalten.** Ausgeschaltet zeigt die Website ihr Anfrageformular.
-- **Mitarbeiter:** Name für Kunden (steht dort als „Ihr Fachplaner“, also Vor- und Nachname), je Wochentag vormittags, nachmittags und abends mit Uhrzeit, dazu die Angebote.
+- **Mitarbeiter:** Name für Kunden (steht dort als „Ihr Fachplaner“, also Vor- und Nachname), je Wochentag vormittags, nachmittags und abends mit Uhrzeit, dazu die Angebote und
+  die Orte, an denen er Termine übernimmt. Wer nur im Haus arbeitet, bekommt so keine Termine beim Kunden, auch wenn das Angebot sie zulässt.
 - **Angebote:** Text, Dauer, Wege (Showroom, vor Ort, Telefon, Videokonferenz; danach wählt der Kunde zuerst), Abstand davor und danach (z. B. Anfahrt), Tageszeiten. Unten stehen die freien Zeiten im
   Moment samt Mitarbeiter. Damit lässt sich vor dem Einschalten prüfen, ob die Belegung stimmt.
   Die Wege aller Angebote lassen sich auf der Startseite der Verwaltung zusammen ankreuzen. Den Link zur Videokonferenz

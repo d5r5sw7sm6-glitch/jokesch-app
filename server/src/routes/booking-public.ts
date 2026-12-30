@@ -116,18 +116,22 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
   /** Angebote, die sich gerade buchen lassen; leer = die Website zeigt ihr Anfrageformular */
   app.get("/website/termine", { onRequest: guard(mayLook) }, async () => {
     const [settings, offers, staff] = await Promise.all([getSettings(o.db), getOffers(o.db), getStaff(o.db)]);
-    const ready = new Set(staff.filter((s) => bookable(s) && Object.keys(s.hours).length).map((s) => s.userId));
+    const ready = staff.filter((s) => bookable(s) && Object.keys(s.hours).length);
+    // Nur Orte, an denen auch jemand Termine übernimmt
+    const open = offers.filter((x) => x.active)
+      .map((x) => ({ ...x, places: x.places.filter((p) => ready.some((s) => x.staff.includes(s.userId) && s.places.includes(p))) }))
+      .filter((x) => x.places.length);
     return {
       tage: settings.horizonDays,
-      angebote: !settings.enabled ? [] : offers.filter((x) => x.active && x.staff.some((id) => ready.has(id))).map((x) => ({
+      angebote: !settings.enabled ? [] : open.map((x) => ({
         id: x.id, titel: x.title, text: x.description, minuten: x.minutes, orte: x.places,
       })),
     };
   });
 
   app.get("/website/termine/frei", { onRequest: guard(mayLook) }, async (req) => {
-    const { angebot } = z.object({ angebot: z.uuid("Bitte wählen Sie ein Angebot.") }).parse(req.query);
-    const [{ slots }, { slots: evening }] = await Promise.all([o.bookings.slots(angebot), o.bookings.slots(angebot, { evening: true })]);
+    const { angebot, ort: place } = z.object({ angebot: z.uuid("Bitte wählen Sie ein Angebot."), ort: z.enum(PLACES).optional() }).parse(req.query);
+    const [{ slots }, { slots: evening }] = await Promise.all([o.bookings.slots(angebot, { place }), o.bookings.slots(angebot, { evening: true, place })]);
     const list = (s: Slot[]) => s.map((x) => ({ tag: berlinDay(x.start), beginn: x.start.toISOString(), ende: x.end.toISOString(), teil: x.part }));
     // Nur Zeiten: Wer wann frei oder verplant ist, geht die Website nichts an
     return { zeiten: list(slots), anfragen: list(evening) };
