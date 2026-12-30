@@ -11,7 +11,7 @@ import { newToken, sha256 } from "./password.js";
 
 export const PARTS = ["vormittag", "nachmittag", "abend"] as const;
 export type Part = (typeof PARTS)[number];
-export const PLACES = ["showroom", "vorort", "telefon"] as const;
+export const PLACES = ["showroom", "vorort", "telefon", "video"] as const;
 export type Place = (typeof PLACES)[number];
 /** Wochentag (1 = Montag … 7 = Sonntag) → Tageszeit → [von, bis] als „HH:MM“ */
 export type Hours = Record<string, Partial<Record<Part, [string, string]>>>;
@@ -271,11 +271,13 @@ export function asEvening(i: SlotInput): SlotInput {
 
 // ---------- Texte ----------
 
-export const placeText: Record<Place, string> = { showroom: "Im Showroom", vorort: "Bei Ihnen vor Ort", telefon: "Telefonisch" };
+export const placeText: Record<Place, string> = { showroom: "Im Showroom", vorort: "Bei Ihnen vor Ort", telefon: "Telefonisch", video: "Per Videokonferenz" };
 
 export const whereText = (b: Pick<Booking, "place" | "address" | "phone">) =>
   b.place === "showroom" ? `${COMPANY.name}, ${COMPANY.street}, ${COMPANY.city}`
-    : b.place === "vorort" ? b.address ?? "" : `Wir rufen Sie an: ${b.phone}`;
+    : b.place === "vorort" ? b.address ?? ""
+    : b.place === "video" ? "Den Link schicken wir Ihnen vor dem Termin per E-Mail."
+    : `Wir rufen Sie an: ${b.phone}`;
 
 /** Was der Kunde in E-Mails und auf der Absageseite über seinen Termin liest */
 export const customerFacts = (b: Booking): [string, string][] => [
@@ -395,7 +397,7 @@ export class Bookings {
       title: stripPrefix(`${c.name}: ${offer.title}`) || offer.title,
       start: slot.start.toISOString(),
       end: slot.end.toISOString(),
-      location: c.place === "telefon" ? null : whereText(c),
+      location: c.place === "telefon" ? null : c.place === "video" ? "Videokonferenz" : whereText(c),
       description: eventNote(offer, c),
       hiwKategorie: { nr: staff.hiwKategorie!, name: staff.hiwKategorieName!, color: staff.hiwKategorieFarbe },
     }, { id: staff.userId, name: staff.displayName });

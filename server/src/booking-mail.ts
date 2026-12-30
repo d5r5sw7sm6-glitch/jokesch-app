@@ -61,7 +61,7 @@ export function ics(b: Booking, cancelUrl: string) {
   };
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Jokesch//Terminbuchung//DE", "METHOD:PUBLISH", "BEGIN:VEVENT",
     `UID:${b.id}@jokesch.de`, `DTSTAMP:${time(new Date())}`, `DTSTART:${time(b.startsAt)}`, `DTEND:${time(b.endsAt)}`,
-    `SUMMARY:${text(`Jokesch: ${b.offerTitle}`)}`, `LOCATION:${text(b.place === "telefon" ? "Telefon" : whereText(b))}`,
+    `SUMMARY:${text(`Jokesch: ${b.offerTitle}`)}`, `LOCATION:${text(b.place === "telefon" ? "Telefon" : b.place === "video" ? "Videokonferenz" : whereText(b))}`,
     `DESCRIPTION:${text(`Ihr Fachplaner: ${b.staffName}\nTermin absagen: ${cancelUrl}`)}`, "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
 }
 
@@ -142,7 +142,7 @@ export function staffMail(b: Booking, to: string, what: "gebucht" | "abgesagt"):
     subject: `${what === "gebucht" ? "Neuer Termin" : "Termin vom Kunden abgesagt"}: ${b.name}, ${whenText(b)}`,
     ...body({
       title: what === "gebucht" ? "Neuer Termin über die Website" : "Der Kunde hat den Termin abgesagt",
-      intro: what === "gebucht" ? "Der Termin steht schon im Firmenkalender." : "Der Termin ist aus dem Firmenkalender entfernt, die Zeit ist wieder frei.",
+      intro: what === "gebucht" ? `Der Termin steht schon im Firmenkalender.${b.place === "video" ? " Bitte schick dem Kunden vorher den Link zur Videokonferenz, er wartet darauf." : ""}` : "Der Termin ist aus dem Firmenkalender entfernt, die Zeit ist wieder frei.",
       facts: [["Angebot", `${b.offerTitle} (${placeText[b.place]})`], ["Wann", whenText(b)], ["Mitarbeiter", b.staffName], ["Kunde", b.name],
         ["Telefon", b.phone], ["E-Mail", b.email], ...(b.address ? [["Adresse", b.address] as [string, string]] : []),
         ...(b.message ? [["Nachricht", b.message] as [string, string]] : [])],
