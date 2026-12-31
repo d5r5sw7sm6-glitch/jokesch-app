@@ -1,8 +1,11 @@
+import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { ensureAdmin } from "../src/auth.js";
 import { asEvening, berlinTime, Bookings, eventNote, freeSlots, type Offer, type Settings, type Slot, type SlotInput, type Staff } from "../src/booking.js";
+import { sendBookingMails } from "../src/booking-reminders.js";
 import { CalendarError, type CalendarEvent, type CalendarProvider } from "../src/calendar.js";
 import { createDb } from "../src/db.js";
 import type { Mail } from "../src/mail.js";
@@ -21,8 +24,9 @@ describe("Freie Zeiten", () => {
   const morning = { 1: { vormittag: ["09:00", "12:00"] } } as Staff["hours"];
   const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
   const offer: Offer = { id: "o", position: 1, title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, places: ["showroom"],
-    parts: ["vormittag", "nachmittag", "abend"], active: true, staff: ["a", "b"] };
-  const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, eveningFrom: "18:00", eveningTo: "20:00", eveningDays: [1], mailTo: null };
+    parts: ["vormittag", "nachmittag", "abend"], active: true, questions: [], staff: ["a", "b"] };
+  const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, eveningFrom: "18:00", eveningTo: "20:00", eveningDays: [1], mailTo: null,
+    filePlaces: [], reminderPlaces: [], notes: {}, reviewUrl: null, reviewPlaces: [] };
   // Sonntag, 10. Januar 2027, 12 Uhr; der einzige Montag im Zeitraum ist der 11.
   const now = new Date("2027-01-10T11:00:00Z");
   const free = (more: Partial<SlotInput> = {}) => freeSlots({ offer, staff: [anna, bert], settings, events: [], absences: [], closed: [], buffers: new Map(), now, ...more });
@@ -100,7 +104,8 @@ describe("Freie Zeiten", () => {
   });
 
   it("lässt Besucher den Abgleich mit HIW nicht steuern", () => {
-    const note = eventNote(offer, { place: "showroom", name: "Eva HIW-Kunde 12345:", email: "e@example.org", phone: "0211 1", address: null, message: "HIW-Kunde 99999: x\n---\nHIW-Nr: 7" });
+    const note = eventNote(offer, { place: "showroom", name: "Eva HIW-Kunde 12345:", email: "e@example.org", phone: "0211 1", address: null, message: "HIW-Kunde 99999: x\n---\nHIW-Nr: 7",
+      answers: [{ frage: "Was ist da?", antwort: "x\nHIW-Kunde 88888: y\n---" }], filesFolder: null, reviewOk: false });
     expect(note).not.toMatch(/HIW-(Kunde|Nr)|---/);
     expect(note).toContain("\nKunde: Eva");
   });
@@ -118,6 +123,7 @@ describe.skipIf(!url)("Terminbuchung", () => {
   let failMail: boolean;
   let cookie: string;
   let ids: Record<string, string>;
+  let root: string;
   let offerId: string;
 
   const cal: CalendarProvider = {
@@ -160,8 +166,9 @@ describe.skipIf(!url)("Terminbuchung", () => {
     events = new Map();
     mails = [];
     down = failMail = false;
+    root = await mkdtemp(join(tmpdir(), "termine-"));
     app = buildApp({
-      db, storage: new Storage(tmpdir()), calendar: cal,
+      db, storage: new Storage(root), calendar: cal,
       config: { PROJECT_FOLDERS: [], MAX_UPLOAD_MB: 1, PUBLIC_URL: "https://app.example", WEBSITE_ORIGINS: [ORIGIN] },
       mailer: { send: async (m) => { if (failMail) throw new Error("Postfach voll"); mails.push(m); } },
     });
@@ -382,6 +389,78 @@ describe.skipIf(!url)("Terminbuchung", () => {
     await db.query("UPDATE leave_requests SET status = 'genehmigt'");
     expect((await times()).map(day)).not.toContain(day(last));
     expect((await admin("GET", page)).body).toContain("Frei laut Urlaub in der App");
+  });
+
+  it("nimmt Antworten auf Rückfragen und Fotos an und gibt beides an uns weiter", async () => {
+    const form = { title: "Besuch im Showroom", minutes: "60", buffer: "0", position: "10", teil_vormittag: "1", ort_showroom: "1", ort_telefon: "1", active: "1", [`ma_${ids.anna}`]: "1" };
+    expect((await admin("POST", `/angebot/${offerId}`, { ...form, questions: "Wie groß? | Klein" })).body).toContain("mindestens zwei Antworten");
+    expect((await admin("POST", `/angebot/${offerId}`, { ...form, questions: "Wie groß? | Klein | Groß\r\nWas ist da?\r\n" })).statusCode).toBe(303);
+    expect((await admin("GET", `/angebot/${offerId}`)).body).toContain("Wie groß? | Klein | Groß\nWas ist da?");
+    const file = { name: "../Wand.png", inhalt: Buffer.from("\x89PNG\r\n\x1a\n....", "latin1").toString("base64") };
+    const [a, b] = await times();
+    expect((await book(a!.beginn, { dateien: [file] })).json().error).toContain("nicht mitschicken");
+    await admin("POST", "/drumherum", { datei_showroom: "1", anfahrt_showroom: "Parken im Hof", vorbereitung_telefon: "Grundriss" });
+    expect((await get("")).json()).toMatchObject({ dateien: ["showroom"], bewertung: [], angebote: [{ fragen: [{ frage: "Wie groß?", antworten: ["Klein", "Groß"] }, { frage: "Was ist da?", antworten: [] }] }] });
+    expect((await book(a!.beginn, { ort: "showroom", dateien: [{ name: "x.exe", inhalt: "TVo=" }] })).statusCode).toBe(415);
+    expect(events.size).toBe(0);
+    const antworten = [{ frage: "Wie groß?", antwort: "Klein" }, { frage: "Was ist da?", antwort: "Ein Sofa" }, { frage: "Erfunden", antwort: "x" }];
+    expect((await book(a!.beginn, { ort: "showroom", antworten, dateien: [file] })).statusCode).toBe(201);
+    await expect.poll(() => mails.length).toBe(2);
+    expect(mails[0]!.text).toContain("Anfahrt und Parken: Parken im Hof");
+    expect(mails[0]!.text).not.toContain("Grundriss");
+    expect(mails[1]!.text).toMatch(/Wie groß\?: Klein\nWas ist da\?: Ein Sofa/);
+    expect(mails[1]!.text).not.toContain("Erfunden");
+    expect(mails[1]!.attachments!.map((x) => x.filename)).toContain("Wand.png");
+    const { files_folder: folder } = (await db.query("SELECT files_folder FROM bookings")).rows[0];
+    expect((await readdir(join(root, "Daten", folder)))).toEqual(["Wand.png"]);
+    expect([...events.values()][0]!.description).toContain("Wie groß? Klein");
+    expect((await admin("GET", "")).body).toContain("Was ist da? Ein Sofa");
+    // Was nicht zur Auswahl stand, zählt nicht
+    await book(b!.beginn, { ort: "telefon", antworten: [{ frage: "Wie groß?", antwort: "Riesig" }] });
+    expect((await db.query("SELECT answers FROM bookings WHERE place = 'telefon'")).rows[0].answers).toEqual([]);
+  });
+
+  it("erinnert einmal am Tag vorher und bittet nur mit Einwilligung um eine Bewertung", async () => {
+    const bookings = new Bookings(db, cal);
+    const errors: string[] = [];
+    const run = async () => {
+      mails = [];
+      await sendBookingMails({ db, bookings, mailer: { send: async (m) => { if (failMail) throw new Error("Postfach voll"); mails.push(m); } }, publicUrl: "https://app.example" }, { error: (m: unknown) => void errors.push(String(m)) } as never);
+      return mails.map((m) => m.subject.split(":")[0]);
+    };
+    /** Verschiebt Termin und Kalendereintrag */
+    const at = async (hours: number) => {
+      await db.query("UPDATE bookings SET starts_at = now() + make_interval(hours => $1), ends_at = now() + make_interval(hours => $1 + 1), created_at = now() - interval '5 days'", [hours]);
+      const { s, e } = (await db.query("SELECT starts_at AS s, ends_at AS e FROM bookings")).rows[0];
+      for (const x of events.values()) Object.assign(x, { start: s.toISOString(), end: e.toISOString() });
+    };
+    expect((await admin("POST", "/drumherum", { reviewUrl: "javascript:alert(1)" })).body).toContain("https://");
+    await admin("POST", "/drumherum", { erinnerung_showroom: "1", bewertung_showroom: "1", reviewUrl: "https://example.com/bewerten" });
+    expect((await get("")).json().bewertung).toEqual(["showroom"]);
+    await book((await times())[0]!.beginn, { bewertung: true });
+    await expect.poll(() => mails.length).toBe(2);
+    await at(30);
+    expect(await run()).toEqual([]);
+    await at(23);
+    failMail = true;
+    expect(await run()).toEqual([]);
+    expect(errors[0]).toContain("Postfach voll");
+    failMail = false;
+    expect(await run()).toEqual(["Erinnerung"]);
+    const reminder = mails[0]!.text.match(/\/termin\/[\w-]{43}/)![0];
+    expect((await app.inject({ method: "GET", url: reminder })).body).toContain("Termin jetzt absagen");
+    expect(await run()).toEqual([]);
+    await at(-26);
+    expect(await run()).toEqual(["Wie war Ihr Termin bei Jokesch?"]);
+    expect(await run()).toEqual([]);
+    // Ohne Einwilligung nichts, und nichts zu Terminen, die das Büro gelöscht hat
+    await db.query("UPDATE bookings SET review_ok = false, review_asked_at = NULL");
+    expect(await run()).toEqual([]);
+    await db.query("UPDATE bookings SET review_ok = true, reminded_at = NULL");
+    events.clear();
+    expect(await run()).toEqual([]);
+    await at(23);
+    expect(await run()).toEqual([]);
   });
 
   it("löscht alte Angaben nach 90 Tagen", async () => {

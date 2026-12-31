@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { editsCalendar, type AppUser, type Login } from "../auth.js";
 import {
-  bookable, bookingById, BookingError, getAbsences, getOffers, getSettings, getStaff, openWishes, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
-  type Absence, type Hours, type Offer, type Part, type Place, type Slot, type Staff,
+  bookable, bookingById, BookingError, getAbsences, getOffers, getSettings, getStaff, noteFacts, openWishes, PARTS, PLACES, placeText, toMinutes, upcomingBookings, whenText,
+  type Absence, type Customer, type Hours, type Notes, type Offer, type Part, type Place, type Question, type Slot, type Staff,
 } from "../booking.js";
 import { cancelledMail, confirmationMail, declinedMail } from "../booking-mail.js";
 import { CalendarError, TIME_ZONE } from "../calendar.js";
@@ -48,6 +48,20 @@ const offerForm = z.object({
   title: text(120, "Bitte einen Titel angeben"), description: z.string().trim().max(600),
   minutes: number(5, 480, "Dauer"), buffer: number(0, 240, "Abstand"), position: number(0, 9999, "Reihenfolge"),
 });
+
+/** „Frage | Antwort | Antwort“ je Zeile; ohne Antworten schreibt der Kunde frei */
+function questionsFrom(raw: string): Question[] {
+  const list = raw.split(/\r?\n/).map((l) => l.split("|").map((x) => x.trim()).filter(Boolean)).filter((l) => l.length)
+    .map(([frage, ...antworten]) => ({ frage: frage!, antworten }));
+  if (list.length > 6) throw new BookingError(400, "Bitte höchstens 6 Rückfragen, sonst brechen Kunden ab.");
+  if (list.some((q) => q.frage.length > 200 || q.antworten.length > 8 || q.antworten.some((a) => a.length > 80))) {
+    throw new BookingError(400, "Rückfragen: höchstens 200 Zeichen je Frage, 8 Antworten und 80 Zeichen je Antwort.");
+  }
+  if (list.some((q) => q.antworten.length === 1)) throw new BookingError(400, "Rückfragen: Bitte mindestens zwei Antworten angeben oder keine.");
+  if (new Set(list.map((q) => q.frage)).size < list.length) throw new BookingError(400, "Rückfragen: Eine Frage steht doppelt da.");
+  return list;
+}
+const questionLines = (list: Question[]) => list.map((q) => [q.frage, ...q.antworten].join(" | ")).join("\n");
 
 const date = z.string().refine((s) => /^20\d\d-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)), "Bitte ein Datum angeben");
 const absenceForm = z.object({ from: date, to: date.or(z.literal("")).default(""), fromTime: clock.or(z.literal("")).default(""), toTime: clock.or(z.literal("")).default(""), note: z.string().trim().max(120) });
@@ -98,6 +112,9 @@ export function bookingAdmin(app: FastifyInstance, login: Login, o: BookingConte
     });
   }
 
+  const about = (c: Customer) => [c.address, ...c.answers.map((a) => `${a.frage} ${a.antwort}`), c.message, c.filesFolder && `Fotos und Pläne: Daten/${c.filesFolder}`]
+    .filter(Boolean).map((x) => `<br>${esc(x!)}`).join("");
+
   // ---------- Übersicht ----------
 
   async function overview(reply: FastifyReply, _id = "", error = "") {
@@ -112,7 +129,7 @@ export function bookingAdmin(app: FastifyInstance, login: Login, o: BookingConte
     const asked = (await Promise.all(wishes.map(async (w) => {
       const free = await o.bookings.freeFor(w).then((r) => r?.staff ?? [], () => null);
       return `<div class="card"><h3>${esc(w.name)}</h3><p>${esc(whenText(w))}<br>${esc(w.offerTitle)} (${placeText[w.place]})</p>
-<p class="muted"><a href="tel:${esc(w.phone.replace(/[^+\d]/g, ""))}">${esc(w.phone)}</a>, <a href="mailto:${esc(w.email)}">${esc(w.email)}</a>${w.address ? `<br>${esc(w.address)}` : ""}${w.message ? `<br>${esc(w.message)}` : ""}</p>
+<p class="muted"><a href="tel:${esc(w.phone.replace(/[^+\d]/g, ""))}">${esc(w.phone)}</a>, <a href="mailto:${esc(w.email)}">${esc(w.email)}</a>${about(w)}</p>
 ${free === null ? `<p class="err">Der Kalender antwortet gerade nicht, zusagen geht deshalb nicht.</p>` : !free.length ? `<p class="err">Zu dieser Zeit hat inzwischen niemand mehr frei.</p>`
     : `<form class="inline" method="post" action="${BASE}/anfrage/${w.id}/zusagen">${free.map((x) => `<button name="user" value="${x.userId}">Zusagen: ${esc(x.displayName)}</button> `).join("")}</form>`}
 <details><summary>Ablehnen</summary><form class="inline" method="post" action="${BASE}/anfrage/${w.id}/ablehnen"><label for="n${w.id}">Nachricht an den Kunden (leer = Standardtext)</label><textarea id="n${w.id}" name="message" rows="3" maxlength="1000"></textarea><button class="plain">Ablehnen und Kunden informieren</button></form></details></div>`;
@@ -123,7 +140,7 @@ ${problems.map((p) => `<p class="warn">${esc(p)}</p>`).join("")}
 <form class="inline" method="post" action="${BASE}/schalter"><button${s.enabled ? ' class="plain"' : ""} name="an" value="${s.enabled ? "" : "1"}">${s.enabled ? "Ausschalten" : "Einschalten"}</button></form>
 ${asked ? `<h2>Offene Anfragen für den Abend</h2>${asked}` : ""}
 <h2>Gebuchte Termine</h2>${bookings.length ? bookings.map((b) => `<div class="card"><h3>${esc(b.name)}</h3><p>${esc(whenText(b))}<br>${esc(b.offerTitle)} (${placeText[b.place]}), ${esc(b.staffName)}</p>
-<p class="muted"><a href="tel:${esc(b.phone.replace(/[^+\d]/g, ""))}">${esc(b.phone)}</a>, <a href="mailto:${esc(b.email)}">${esc(b.email)}</a>${b.address ? `<br>${esc(b.address)}` : ""}${b.message ? `<br>${esc(b.message)}` : ""}</p>
+<p class="muted"><a href="tel:${esc(b.phone.replace(/[^+\d]/g, ""))}">${esc(b.phone)}</a>, <a href="mailto:${esc(b.email)}">${esc(b.email)}</a>${about(b)}</p>
 <details><summary>Termin absagen</summary><p>Der Termin verschwindet aus dem Firmenkalender und ${esc(b.name)} bekommt eine Absage per E-Mail.</p><form class="inline" method="post" action="${BASE}/buchung/${b.id}/absagen"><button class="plain">Absagen und Kunden informieren</button></form></details></div>`).join("")
     : `<p class="muted">Noch keine kommenden Termine.</p>`}
 <p class="muted">Hier steht die gebuchte Zeit. Verschiebt ihr einen Termin im Kalender, sagt dem Kunden bitte selbst Bescheid.</p>
@@ -146,10 +163,33 @@ ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarb
 <div><label for="eveningTo">Bis</label><input id="eveningTo" name="eveningTo" type="time" required value="${s.eveningTo}"></div></div>
 <div class="days">${DAYS.map((d, i) => `<label class="box"><input type="checkbox" name="abend_${i + 1}" value="1"${s.eveningDays.includes(i + 1) ? " checked" : ""}> ${d}</label>`).join("")}</div>
 <button>Regeln speichern</button></form>
+<h2>Rund um den Termin</h2><form method="post" action="${BASE}/drumherum">
+${ticks("datei", "Fotos und Pläne mitschicken", "Kunden dürfen bei der Buchung bis zu 5 Dateien anhängen. Sie liegen im Projektordner unter „Daten/Website-Anfragen“.", s.filePlaces)}
+${ticks("erinnerung", "Erinnerung am Tag vorher", "E-Mail 24 Stunden vor dem Termin mit Uhrzeit und Link zum Absagen. Entfällt, wenn erst kurz vorher gebucht wurde.", s.reminderPlaces)}
+<h3 style="margin-top:22px">Hinweise</h3><p class="muted">Stehen in Bestätigung und Erinnerung. Leer = kein Hinweis.</p>
+${PLACES.map((p) => `<label for="anfahrt_${p}">${wayText[p]}: Anfahrt und Parken</label><textarea id="anfahrt_${p}" name="anfahrt_${p}" rows="2" maxlength="500">${esc(s.notes[p]?.anfahrt ?? "")}</textarea>
+<label for="vorbereitung_${p}">${wayText[p]}: Was der Kunde vorbereiten soll</label><textarea id="vorbereitung_${p}" name="vorbereitung_${p}" rows="2" maxlength="500">${esc(s.notes[p]?.vorbereitung ?? "")}</textarea>`).join("\n")}
+${ticks("bewertung", "Bitte um eine Bewertung", "E-Mail am Tag danach. Sie geht nur an Kunden, die dem bei der Buchung zustimmen, und nur mit Link.", s.reviewPlaces)}
+<label for="reviewUrl">Link zur Bewertung (leer = aus)</label><input id="reviewUrl" name="reviewUrl" type="url" maxlength="500" value="${esc(s.reviewUrl ?? "")}">
+<button>Speichern</button></form>
 <p class="muted" style="margin-top:18px">Feiertage in NRW und die Betriebsferien aus der App sind automatisch gesperrt.</p>${logout}`, reply.statusCode);
   }
 
+  const ticks = (key: string, title: string, hint: string, on: Place[]) => `<h3 style="margin-top:22px">${title}</h3><p class="muted">${hint}</p><div class="days">${
+    PLACES.map((p) => `<label class="box"><input type="checkbox" name="${key}_${p}" value="1"${on.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}</div>`;
+
   route("GET", "", ({ reply }) => overview(reply));
+
+  route("POST", "/drumherum", async ({ reply, form }) => {
+    const url = (form.reviewUrl ?? "").trim();
+    if (url && !z.url({ protocol: /^https$/ }).max(500).safeParse(url).success) throw new BookingError(400, "Link zur Bewertung: Bitte eine vollständige Adresse mit https:// angeben.");
+    const at = (key: string) => PLACES.filter((p) => form[`${key}_${p}`]);
+    const note = (key: string, p: Place) => (form[`${key}_${p}`] ?? "").replace(/\r\n/g, "\n").trim().slice(0, 500) || undefined;
+    const notes: Notes = Object.fromEntries(PLACES.map((p) => [p, { anfahrt: note("anfahrt", p), vorbereitung: note("vorbereitung", p) }]));
+    await db.query("UPDATE booking_settings SET file_places = $1, reminder_places = $2, review_places = $3, review_url = $4, notes = $5",
+      [at("datei"), at("erinnerung"), at("bewertung"), url || null, JSON.stringify(notes)]);
+    return reply.redirect(BASE, 303);
+  }, overview);
 
   route("POST", "/schalter", async ({ reply, form }) => {
     await db.query("UPDATE booking_settings SET enabled = $1", [form.an === "1"]);
@@ -181,7 +221,7 @@ ${users.rows.length ? `<form class="inline" method="post" action="${BASE}/mitarb
     const booked = await o.bookings.accept(id, form.user ?? "");
     if (booked) {
       const link = `${o.publicUrl}/termin/${booked.token}`;
-      const mailed = await deliver(o, req.log, confirmationMail(booked.booking, link));
+      const mailed = await deliver(o, req.log, confirmationMail(booked.booking, link, noteFacts(await getSettings(db), booked.booking.place)));
       await announce(o, req.log, booked.booking, booked.event, "gebucht");
       if (!mailed) return overview(reply, "", `Der Termin steht, aber die E-Mail an ${booked.booking.name} ging nicht raus. Bitte anrufen: ${booked.booking.phone}`);
     }
@@ -293,7 +333,7 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 
   // ---------- Angebote ----------
 
-  const blank: Offer = { id: "neu", position: 0, title: "", description: "", minutes: 30, bufferMinutes: 0, places: ["showroom"], parts: [...PARTS], active: true, staff: [] };
+  const blank: Offer = { id: "neu", position: 0, title: "", description: "", minutes: 30, bufferMinutes: 0, places: ["showroom"], parts: [...PARTS], active: true, questions: [], staff: [] };
 
   async function offerPage(reply: FastifyReply, id: string, error = "") {
     const [offers, staff] = await Promise.all([getOffers(db), getStaff(db)]);
@@ -308,6 +348,7 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 <div><label for="buffer">Freier Abstand davor und danach (Minuten)</label><input id="buffer" name="buffer" type="number" min="0" max="240" value="${x.bufferMinutes}"></div>
 <div><label for="position">Reihenfolge</label><input id="position" name="position" type="number" min="0" max="9999" value="${x.position}"></div></div>
 <h2>Wo</h2><p class="muted">Bei mehreren Orten wählt der Kunde.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${x.places.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}
+<h2>Rückfragen</h2><p class="muted">Je Zeile eine Frage, dahinter mit | getrennt die Antworten zum Anklicken. Ohne Antworten schreibt der Kunde selbst etwas. Kunden dürfen Fragen überspringen.</p><textarea name="questions" rows="4" maxlength="3000" aria-label="Rückfragen" placeholder="Wie groß ist der Raum? | Bis 20 m² | 20 bis 40 m² | Größer">${esc(questionLines(x.questions))}</textarea>
 <h2>Buchbar</h2>${PARTS.map((p) => `<label class="box"><input type="checkbox" name="teil_${p}" value="1"${x.parts.includes(p) ? " checked" : ""}> ${partText[p]}</label>`).join("")}
 <h2>Mitarbeiter</h2><p class="muted">Ist einer von ihnen frei, wird die Zeit angeboten.</p>${staff.map((s) => `<label class="box"><input type="checkbox" name="ma_${s.userId}" value="1"${x.staff.includes(s.userId) ? " checked" : ""}> ${esc(s.displayName)}${s.places.length < PLACES.length ? ` (nur ${s.places.map((p) => wayText[p]).join(", ")})` : ""}</label>`).join("") || `<p class="muted">Noch niemand buchbar.</p>`}
 <label class="box" style="margin-top:20px"><input type="checkbox" name="active" value="1"${x.active ? " checked" : ""}> Auf der Website zeigen</label>
@@ -355,13 +396,13 @@ ${id === "neu" ? "" : `<details><summary>Angebot löschen</summary><form method=
     const parts = PARTS.filter((p) => form[`teil_${p}`]);
     const places = PLACES.filter((p) => form[`ort_${p}`]);
     if (!places.length) throw new BookingError(400, "Bitte mindestens einen Ort ankreuzen.");
-    const values = [f.title, f.description, f.minutes, f.buffer, places, f.position, parts, !!form.active];
+    const values = [f.title, f.description, f.minutes, f.buffer, places, f.position, parts, !!form.active, JSON.stringify(questionsFrom(form.questions ?? ""))];
     await tx(db, async (c) => {
       const r = id === "neu"
-        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, places, position, parts, active)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, values)
+        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, places, position, parts, active, questions)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, values)
         : await c.query(`UPDATE booking_offers SET title = $1, description = $2, minutes = $3, buffer_minutes = $4, places = $5,
-            position = $6, parts = $7, active = $8 WHERE id = $9 RETURNING id`, [...values, id]);
+            position = $6, parts = $7, active = $8, questions = $9 WHERE id = $10 RETURNING id`, [...values, id]);
       const saved = r.rows[0]?.id;
       if (!saved) throw new BookingError(404, "Dieses Angebot gibt es nicht mehr.");
       await c.query("DELETE FROM booking_offer_staff WHERE offer_id = $1", [saved]);

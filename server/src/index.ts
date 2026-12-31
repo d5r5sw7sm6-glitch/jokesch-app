@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { ensureAdmin } from "./auth.js";
 import { Bookings } from "./booking.js";
+import { sendBookingMails } from "./booking-reminders.js";
 import { GoogleCalendar } from "./calendar.js";
 import { checkCalendar } from "./calendar-watch.js";
 import { HiwSqlCustomers } from "./hiw.js";
@@ -148,3 +149,9 @@ setInterval(cleanProMap, 24 * 60 * 60_000);
 const cleanBookings = () => bookings.cleanup().catch((e) => app.log.warn(`Alte Buchungen nicht gelöscht: ${(e as Error).message}`));
 void cleanBookings();
 setInterval(cleanBookings, 24 * 60 * 60_000);
+
+// Terminbuchung: Erinnerung am Tag vorher, Bitte um eine Bewertung am Tag danach
+const bookingMails = () => sendBookingMails({ db, bookings, mailer, publicUrl: config.PUBLIC_URL }, app.log)
+  .catch((e) => app.log.warn(`Erinnerungen an Termine nicht verschickt: ${(e as Error).message}`));
+void bookingMails();
+setInterval(bookingMails, 10 * 60_000);

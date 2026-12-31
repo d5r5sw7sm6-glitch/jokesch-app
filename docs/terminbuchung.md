@@ -33,6 +33,10 @@ Beim Buchen lädt der Server den Kalender noch einmal frisch, und Buchungen lauf
   Moment samt Mitarbeiter. Damit lässt sich vor dem Einschalten prüfen, ob die Belegung stimmt.
   Die Wege aller Angebote lassen sich auf der Startseite der Verwaltung zusammen ankreuzen. Den Link zur Videokonferenz
   schickt der Mitarbeiter dem Kunden vor dem Termin selbst.
+- **Rückfragen** je Angebot: je Zeile „Frage | Antwort | Antwort“, ohne Antworten schreibt der Kunde frei. Alle Rückfragen sind freiwillig.
+  Die Antworten stehen im Kalendereintrag, in der E-Mail an uns und bei der Buchung.
+- **Rund um den Termin**, je Ort einstellbar: Fotos und Pläne mitschicken (Ablage unter „Daten/Website-Anfragen“, dazu als Anhang an uns),
+  Erinnerung 24 Stunden vorher, Hinweise zu Anfahrt und Vorbereitung in Bestätigung und Erinnerung, Bitte um eine Bewertung am Tag danach.
 - **Regeln:** Tage im Voraus (21), Vorlauf (14 Stunden), Absagefrist (1 Stunde), Abstand der Zeiten (60 Minuten), Empfänger
   für Meldungen.
 - **Abends auf Anfrage:** Tage und Uhrzeiten (Mo bis Fr, 18 bis 20 Uhr), zu denen Kunden einen Termin nur anfragen können.
@@ -55,14 +59,16 @@ Ohne Anmeldung, nur für Seiten aus `WEBSITE_ORIGINS`.
 
 | Methode | Pfad | |
 |---|---|---|
-| GET | `/api/website/termine` | buchbare Angebote; leere Liste = Anfrageformular zeigen |
-| GET | `/api/website/termine/frei?angebot=<ID>` | freie Zeiten (`zeiten`) und Abendzeiten zum Anfragen (`anfragen`), ohne Namen |
-| POST | `/api/website/termine` | bucht: `angebot`, `beginn`, `name`, `email`, `telefon`, `adresse` (Pflicht vor Ort), `nachricht`; mit `anfrage: true` nur angefragt |
+| GET | `/api/website/termine` | buchbare Angebote mit `orte` und `fragen`; `dateien` und `bewertung` nennen die Orte dafür; leere Liste = Anfrageformular zeigen |
+| GET | `/api/website/termine/frei?angebot=<ID>&ort=<Ort>` | freie Zeiten (`zeiten`) und Abendzeiten zum Anfragen (`anfragen`), ohne Namen |
+| POST | `/api/website/termine` | bucht: `angebot`, `beginn`, `name`, `email`, `telefon`, `adresse` (Pflicht vor Ort), `nachricht`, `antworten`, `dateien` (Base64), `bewertung` (Einwilligung); mit `anfrage: true` nur angefragt |
 | GET, POST | `/termin/<Token>`, `/termin/<Token>/absagen` | Seite für den Kunden; erst der Knopf sagt ab |
 
 ## Schutz und Datenschutz
 
 - Je Adresse höchstens 8 Buchungen und 200 Abfragen in der Stunde, je E-Mail-Adresse drei offene Termine, unsichtbares Feld gegen Spam.
-- Gespeichert werden nur Name, E-Mail, Telefon, bei Terminen vor Ort die Adresse und die freiwillige Nachricht. 90 Tage nach dem
-  Termin löscht der Server sie. Der Eintrag im Firmenkalender und in HIW bleibt davon unberührt.
+- Gespeichert werden nur Name, E-Mail, Telefon, bei Terminen vor Ort die Adresse und was der Kunde freiwillig angibt (Nachricht, Antworten, Dateien). 90 Tage nach dem
+  Termin löscht der Server sie. Der Eintrag im Firmenkalender und in HIW bleibt davon unberührt,
+  ebenso die mitgeschickten Dateien; sie löscht das Büro selbst.
+- Um eine Bewertung bittet der Server nur Kunden, die bei der Buchung zugestimmt haben, und nur einmal. Ohne Link in der Verwaltung ist das aus.
 - Den Absage-Link speichert der Server nur als Prüfsumme.

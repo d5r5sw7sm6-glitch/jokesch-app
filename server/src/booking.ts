@@ -25,6 +25,18 @@ const CACHE_MS = 60_000;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+export interface Question {
+  frage: string;
+  /** Zum Anklicken; leer = freier Text */
+  antworten: string[];
+}
+export interface Answer {
+  frage: string;
+  antwort: string;
+}
+/** Was Kunden je Ort in Bestätigung und Erinnerung lesen */
+export type Notes = Partial<Record<Place, { anfahrt?: string; vorbereitung?: string }>>;
+
 export class BookingError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -43,6 +55,14 @@ export interface Settings {
   eveningTo: string;
   eveningDays: number[];
   mailTo: string | null;
+  /** Hier dürfen Kunden Fotos und Pläne mitschicken */
+  filePlaces: Place[];
+  /** Hier geht am Tag vorher eine Erinnerung raus */
+  reminderPlaces: Place[];
+  notes: Notes;
+  /** Bitte um eine Bewertung am Tag danach; ohne Link aus */
+  reviewUrl: string | null;
+  reviewPlaces: Place[];
 }
 
 export interface Staff {
@@ -70,6 +90,7 @@ export interface Offer {
   places: Place[];
   parts: Part[];
   active: boolean;
+  questions: Question[];
   staff: string[];
 }
 
@@ -99,6 +120,9 @@ export interface Booking {
   phone: string;
   address: string | null;
   message: string | null;
+  answers: Answer[];
+  filesFolder: string | null;
+  reviewOk: boolean;
   eventId: string;
   cancelledAt: Date | null;
 }
@@ -120,6 +144,11 @@ export interface Customer {
   phone: string;
   address: string | null;
   message: string | null;
+  answers: Answer[];
+  /** Ordner mit den mitgeschickten Dateien */
+  filesFolder: string | null;
+  /** Darf nach dem Termin um eine Bewertung gebeten werden */
+  reviewOk: boolean;
 }
 
 export interface Slot {
@@ -133,7 +162,8 @@ export interface Slot {
 export const getSettings = async (db: Db): Promise<Settings> => (await db.query(
   `SELECT enabled, horizon_days AS "horizonDays", lead_hours AS "leadHours", cancel_hours AS "cancelHours",
      step_minutes AS "stepMinutes", block_unassigned AS "blockUnassigned",
-     evening_from AS "eveningFrom", evening_to AS "eveningTo", evening_days AS "eveningDays", mail_to AS "mailTo" FROM booking_settings`)).rows[0];
+     evening_from AS "eveningFrom", evening_to AS "eveningTo", evening_days AS "eveningDays", mail_to AS "mailTo",
+     file_places AS "filePlaces", reminder_places AS "reminderPlaces", notes, review_url AS "reviewUrl", review_places AS "reviewPlaces" FROM booking_settings`)).rows[0];
 
 export const getStaff = async (db: Db): Promise<Staff[]> => (await db.query(
   `SELECT s.user_id AS "userId", u.display_name AS "displayName", s.public_name AS "publicName", u.email, u.active, s.hours, s.places,
@@ -154,24 +184,25 @@ export const getAbsences = async (db: Db): Promise<Absence[]> => (await db.query
    ORDER BY 3, 5`)).rows;
 
 export const getOffers = async (db: Db): Promise<Offer[]> => (await db.query(
-  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.places, o.parts, o.active,
+  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.places, o.parts, o.active, o.questions,
      coalesce(array_agg(s.user_id::text) FILTER (WHERE s.user_id IS NOT NULL), '{}') AS staff
    FROM booking_offers o LEFT JOIN booking_offer_staff s ON s.offer_id = o.id GROUP BY o.id ORDER BY o.position, o.title`)).rows;
 
 const bookingColumns = `b.id, b.offer_title AS "offerTitle", b.place, b.user_id AS "userId", b.staff_name AS "staffName", u.email AS "staffEmail",
-  b.starts_at AS "startsAt", b.ends_at AS "endsAt", b.name, b.email, b.phone, b.address, b.message,
+  b.starts_at AS "startsAt", b.ends_at AS "endsAt", b.name, b.email, b.phone, b.address, b.message, b.answers,
+  b.files_folder AS "filesFolder", b.review_ok AS "reviewOk",
   b.calendar_event_id AS "eventId", b.cancelled_at AS "cancelledAt"`;
-const fromBookings = `SELECT ${bookingColumns} FROM bookings b JOIN users u ON u.id = b.user_id`;
+export const fromBookings = `SELECT ${bookingColumns} FROM bookings b JOIN users u ON u.id = b.user_id`;
 
 export const upcomingBookings = async (db: Db): Promise<Booking[]> =>
   (await db.query(`${fromBookings} WHERE b.ends_at > now() AND b.cancelled_at IS NULL ORDER BY b.starts_at`)).rows;
 export const bookingById = async (db: Db, id: string): Promise<Booking | undefined> =>
   (await db.query(`${fromBookings} WHERE b.id = $1`, [id])).rows[0];
 export const bookingByToken = async (db: Db, token: string): Promise<Booking | undefined> =>
-  (await db.query(`${fromBookings} WHERE b.token_hash = $1`, [sha256(token)])).rows[0];
+  (await db.query(`${fromBookings} WHERE $1 IN (b.token_hash, b.reminder_token_hash)`, [sha256(token)])).rows[0];
 
 const fromRequests = `SELECT id, offer_id AS "offerId", offer_title AS "offerTitle", place, starts_at AS "startsAt", ends_at AS "endsAt",
-  name, email, phone, address, message FROM booking_requests WHERE status = 'offen'`;
+  name, email, phone, address, message, answers, files_folder AS "filesFolder", review_ok AS "reviewOk" FROM booking_requests WHERE status = 'offen'`;
 export const openWishes = async (db: Db): Promise<Wish[]> =>
   (await db.query(`${fromRequests} AND starts_at > now() ORDER BY starts_at, created_at`)).rows;
 const wishById = async (db: Db, id: string): Promise<Wish | undefined> => (await db.query(`${fromRequests} AND id = $1`, [id])).rows[0];
@@ -292,6 +323,18 @@ export const customerFacts = (b: Booking): [string, string][] => [
   ["Ihr Fachplaner", b.staffName],
 ];
 
+/** Hinweise zum Ort für Bestätigung und Erinnerung */
+export const noteFacts = (s: Pick<Settings, "notes">, place: Place): [string, string][] => {
+  const n = s.notes[place];
+  return [...(n?.anfahrt ? [["Anfahrt und Parken", n.anfahrt] as [string, string]] : []), ...(n?.vorbereitung ? [["Zur Vorbereitung", n.vorbereitung] as [string, string]] : [])];
+};
+
+/** Nur Fragen des Angebots und nur Antworten, die zur Auswahl standen; alles ist freiwillig */
+export const knownAnswers = (offer: Pick<Offer, "questions">, given: Answer[]): Answer[] => offer.questions.flatMap((q) => {
+  const antwort = given.find((a) => a.frage === q.frage)?.antwort;
+  return antwort && (!q.antworten.length || q.antworten.includes(antwort)) ? [{ frage: q.frage, antwort }] : [];
+});
+
 /** „Dienstag, 5. Januar 2027, 10:00 bis 11:00 Uhr“ */
 export function whenText(b: Pick<Booking, "startsAt" | "endsAt">) {
   const day = new Intl.DateTimeFormat("de-DE", { timeZone: TIME_ZONE, weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -311,7 +354,9 @@ export const eventNote = (offer: Pick<Offer, "title">, c: Customer) => [
   `${offer.title} (${placeText[c.place]})`,
   harmless(`Kunde: ${[c.name, c.address, `Tel. ${c.phone}`].filter(Boolean).join(", ")}`),
   `E-Mail: ${c.email}`,
+  ...c.answers.map((a) => harmless(`${a.frage} ${a.antwort.replace(/\s+/g, " ")}`)),
   ...(c.message ? [harmless(`Nachricht: ${c.message}`)] : []),
+  ...(c.filesFolder ? [harmless(`Fotos und Pläne: Daten/${c.filesFolder}`)] : []),
 ].join("\n");
 
 // ---------- Buchen und absagen ----------
@@ -382,7 +427,7 @@ export class Bookings {
       const slot = slots.find((s) => s.start.getTime() === start.getTime());
       if (!slot) throw new BookingError(409, "Diese Zeit ist leider gerade vergeben worden. Bitte wählen Sie eine andere.");
       await this.checkCustomer(offer, c);
-      return this.create(offer, slot, slot.staff[0]!, c);
+      return this.create(offer, slot, slot.staff[0]!, { ...c, answers: knownAnswers(offer, c.answers) });
     });
   }
 
@@ -411,10 +456,10 @@ export class Bookings {
       const token = newToken();
       const r = await this.db.query(
         `INSERT INTO bookings (token_hash, offer_id, offer_title, place, buffer_minutes, user_id, staff_name, starts_at, ends_at,
-           name, email, phone, address, message, calendar_event_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+           name, email, phone, address, message, calendar_event_id, answers, files_folder, review_ok)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id`,
         [sha256(token), offer.id, offer.title, c.place, offer.bufferMinutes, staff.userId, staff.publicName, slot.start, slot.end,
-          c.name, c.email, c.phone, c.address, c.message, event.id]);
+          c.name, c.email, c.phone, c.address, c.message, event.id, JSON.stringify(c.answers), c.filesFolder, c.reviewOk]);
       return { booking: (await bookingById(this.db, r.rows[0].id))!, token, event };
     } catch (e) {
       // Ohne Buchung darf auch kein Termin im Kalender stehen bleiben
@@ -431,10 +476,11 @@ export class Bookings {
       const slot = slots.find((s) => s.start.getTime() === start.getTime());
       if (!slot) throw new BookingError(409, "Diese Zeit ist leider gerade vergeben worden. Bitte wählen Sie eine andere.");
       await this.checkCustomer(offer, c);
+      const answers = knownAnswers(offer, c.answers);
       const r = await this.db.query(
-        `INSERT INTO booking_requests (offer_id, offer_title, place, starts_at, ends_at, name, email, phone, address, message)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-        [offer.id, offer.title, c.place, slot.start, slot.end, c.name, c.email, c.phone, c.address, c.message]);
+        `INSERT INTO booking_requests (offer_id, offer_title, place, starts_at, ends_at, name, email, phone, address, message, answers, files_folder, review_ok)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+        [offer.id, offer.title, c.place, slot.start, slot.end, c.name, c.email, c.phone, c.address, c.message, JSON.stringify(answers), c.filesFolder, c.reviewOk]);
       return { wish: (await wishById(this.db, r.rows[0].id))!, staff: slot.staff };
     });
   }
@@ -485,6 +531,19 @@ export class Bookings {
   async current(b: Booking): Promise<Booking> {
     const e = b.cancelledAt ? null : await this.calendar?.get(b.eventId).catch(() => null);
     return e && !e.allDay ? { ...b, startsAt: new Date(e.start), endsAt: new Date(e.end) } : b;
+  }
+
+  /** Wie `current`, aber undefined, wenn das Büro den Termin im Kalender gelöscht hat, und mit Fehler, wenn der Kalender nicht antwortet */
+  async stillOn(b: Booking): Promise<Booking | undefined> {
+    const e = await this.cal().get(b.eventId);
+    if (!e) return undefined;
+    return e.allDay ? b : { ...b, startsAt: new Date(e.start), endsAt: new Date(e.end) };
+  }
+
+  /** Die Dateien des Kunden ließen sich nicht ablegen */
+  async forgetFiles(folder: string) {
+    await this.db.query("UPDATE bookings SET files_folder = NULL WHERE files_folder = $1", [folder]);
+    await this.db.query("UPDATE booking_requests SET files_folder = NULL WHERE files_folder = $1", [folder]);
   }
 
   /** Sagt ab und gibt die Zeit im Kalender wieder frei; undefined = war schon abgesagt */
