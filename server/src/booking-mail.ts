@@ -1,5 +1,5 @@
 import { BRAND, LOGO } from "./brand.js";
-import { type Booking, customerFacts, placeText, type Wish, whenText, whereText } from "./booking.js";
+import { type Booking, type Customer, customerFacts, placeText, type Wish, whenText, whereText } from "./booking.js";
 import { COMPANY, OFFICE_EMAIL } from "./company.js";
 import { esc } from "./html.js";
 import type { Mail } from "./mail.js";
@@ -8,6 +8,9 @@ const FROM = "Jokesch";
 const LOGO_CID = "logo@jokesch.de";
 
 const signature = `${COMPANY.name}, ${COMPANY.street}, ${COMPANY.city}\nTelefon ${COMPANY.phone}, ${COMPANY.email}`;
+
+type Files = NonNullable<Mail["attachments"]>;
+const withFiles = (files: Files, mail: Mail): Mail => ({ ...mail, attachments: [...(mail.attachments ?? []), ...files] });
 
 interface Content {
   title: string;
@@ -65,17 +68,53 @@ export function ics(b: Booking, cancelUrl: string) {
     `DESCRIPTION:${text(`Ihr Fachplaner: ${b.staffName}\nTermin absagen: ${cancelUrl}`)}`, "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
 }
 
-export function confirmationMail(b: Booking, cancelUrl: string): Mail {
+/** Antworten, Nachricht und Dateien für uns */
+const customerNotes = (c: Customer): [string, string][] => [
+  ...c.answers.map((a): [string, string] => [a.frage, a.antwort]),
+  ...(c.message ? [["Nachricht", c.message] as [string, string]] : []),
+  ...(c.filesFolder ? [["Fotos und Pläne", `Daten/${c.filesFolder}`] as [string, string]] : []),
+];
+
+/** `notes`: Hinweise zu Anfahrt und Vorbereitung */
+export function confirmationMail(b: Booking, cancelUrl: string, notes: [string, string][] = []): Mail {
   const mail = body({
     title: "Ihr Termin ist gebucht",
     intro: `Guten Tag ${b.name}, vielen Dank für Ihre Buchung. Wir freuen uns auf das Gespräch mit Ihnen.`,
-    facts: customerFacts(b),
+    facts: [...customerFacts(b), ...notes],
     button: { text: "Termin ansehen oder absagen", url: cancelUrl },
     outro: `Passt es doch nicht? Dann sagen Sie bitte kurz über den Knopf ab, damit die Zeit wieder frei wird.`,
   });
   return {
     to: b.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Ihr Termin am ${whenText(b)}`, ...mail,
     attachments: [{ filename: "Termin.ics", content: Buffer.from(ics(b, cancelUrl)), contentType: "text/calendar; charset=utf-8" }, ...mail.attachments],
+  };
+}
+
+/** Am Tag vorher */
+export function reminderMail(b: Booking, cancelUrl: string, notes: [string, string][] = []): Mail {
+  return {
+    to: b.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Erinnerung: Ihr Termin am ${whenText(b)}`,
+    ...body({
+      title: "Ihr Termin steht an",
+      intro: `Guten Tag ${b.name}, eine kurze Erinnerung an Ihren Termin. Wir freuen uns auf Sie.`,
+      facts: [...customerFacts(b), ...notes],
+      button: { text: "Termin ansehen oder absagen", url: cancelUrl },
+      outro: `Passt es doch nicht? Dann sagen Sie bitte kurz über den Knopf ab oder rufen Sie uns an: ${COMPANY.phone}`,
+    }),
+  };
+}
+
+/** Am Tag danach, nur mit Einwilligung */
+export function reviewMail(b: Booking, url: string): Mail {
+  return {
+    to: b.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: "Wie war Ihr Termin bei Jokesch?",
+    ...body({
+      title: "Vielen Dank für das Gespräch",
+      intro: `Guten Tag ${b.name}, wie zufrieden waren Sie mit Ihrem Termin? Über eine kurze, ehrliche Bewertung freuen wir uns.`,
+      facts: customerFacts(b).slice(0, 2),
+      button: { text: "Bewertung schreiben", url },
+      outro: "Sie bekommen diese E-Mail einmalig, weil Sie bei der Buchung zugestimmt haben. Eine weitere Nachricht dazu schicken wir nicht.",
+    }),
   };
 }
 
@@ -121,23 +160,23 @@ export function declinedMail(w: Wish, message: string): Mail {
   };
 }
 
-/** An alle, die zusagen könnten */
-export function wishMail(w: Wish, to: string, url: string): Mail {
-  return {
+/** An alle, die zusagen könnten; `files` sind die Fotos und Pläne des Kunden */
+export function wishMail(w: Wish, to: string, url: string, files: Files = []): Mail {
+  return withFiles(files, {
     to, fromName: "Jokesch Website", replyTo: w.email, subject: `Anfrage für den Abend: ${w.name}, ${whenText(w)}`,
     ...body({
       title: "Anfrage für einen Abendtermin",
       intro: "Bitte zusagen oder ablehnen. Der Kunde bekommt die Antwort automatisch per E-Mail.",
       facts: [["Angebot", `${w.offerTitle} (${placeText[w.place]})`], ["Wunsch", whenText(w)], ["Kunde", w.name], ["Telefon", w.phone], ["E-Mail", w.email],
-        ...(w.address ? [["Adresse", w.address] as [string, string]] : []), ...(w.message ? [["Nachricht", w.message] as [string, string]] : [])],
+        ...(w.address ? [["Adresse", w.address] as [string, string]] : []), ...customerNotes(w)],
       button: { text: "Anfrage beantworten", url },
     }),
-  };
+  });
 }
 
 /** Für den Mitarbeiter und das Büro */
-export function staffMail(b: Booking, to: string, what: "gebucht" | "abgesagt"): Mail {
-  return {
+export function staffMail(b: Booking, to: string, what: "gebucht" | "abgesagt", files: Files = []): Mail {
+  return withFiles(files, {
     to, fromName: "Jokesch Website", replyTo: b.email,
     subject: `${what === "gebucht" ? "Neuer Termin" : "Termin vom Kunden abgesagt"}: ${b.name}, ${whenText(b)}`,
     ...body({
@@ -145,7 +184,7 @@ export function staffMail(b: Booking, to: string, what: "gebucht" | "abgesagt"):
       intro: what === "gebucht" ? `Der Termin steht schon im Firmenkalender.${b.place === "video" ? " Bitte schick dem Kunden vorher den Link zur Videokonferenz, er wartet darauf." : ""}` : "Der Termin ist aus dem Firmenkalender entfernt, die Zeit ist wieder frei.",
       facts: [["Angebot", `${b.offerTitle} (${placeText[b.place]})`], ["Wann", whenText(b)], ["Mitarbeiter", b.staffName], ["Kunde", b.name],
         ["Telefon", b.phone], ["E-Mail", b.email], ...(b.address ? [["Adresse", b.address] as [string, string]] : []),
-        ...(b.message ? [["Nachricht", b.message] as [string, string]] : [])],
+        ...customerNotes(b)],
     }),
-  };
+  });
 }

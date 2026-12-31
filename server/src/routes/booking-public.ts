@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, PLACES, placeText, type Slot, whenText, whereText,
+  type Booking, bookable, bookingByToken, Bookings, BookingError, cancellable, customerFacts, getOffers, getSettings, getStaff, noteFacts, PLACES, placeText, type Slot, whenText, whereText,
 } from "../booking.js";
 import { BRAND, FONTS, LOGO } from "../brand.js";
 import { cancelledMail, confirmationMail, requestedMail, staffMail, wishMail } from "../booking-mail.js";
@@ -12,9 +12,11 @@ import type { Db } from "../db.js";
 import { esc } from "../html.js";
 import type { Mail, Mailer } from "../mail.js";
 import type { News } from "../news.js";
+import type { Storage } from "../storage.js";
 import { berlinDay } from "../overtime.js";
 import { hourlyLimit } from "../throttle.js";
 import { html as page } from "./web-pages.js";
+import { type Attachments, FileError, filesInput, fitting, readFiles, REQUEST_BODY_LIMIT, requestFolder, saveFiles } from "./website.js";
 
 /** Seiten für Kunden sehen aus wie die Website: immer dunkel, mit Logo und Poppins */
 const CSS = `
@@ -43,18 +45,24 @@ const input = z.object({
   anfrage: z.boolean().default(false),
   /** Für Menschen unsichtbar; ausgefüllt = Spam */
   webseite: z.string().max(500).default(""),
+  antworten: z.array(z.object({ frage: line(200), antwort: z.string().trim().max(500, "Eine Antwort ist zu lang (höchstens 500 Zeichen).") })).max(20).default([]),
+  /** Fotos und Pläne */
+  dateien: filesInput,
+  /** Darf nach dem Termin einmal um eine Bewertung gebeten werden */
+  bewertung: z.boolean().default(false),
 });
 
 export interface BookingContext {
   db: Db;
   bookings: Bookings;
   mailer: Mailer | null;
+  storage: Storage;
   news: News;
   publicUrl?: string;
 }
 
 /** Meldet Buchung oder Absage an Mitarbeiter, Büro und in der App. Der Termin steht schon fest, Fehler hier ändern nichts mehr. */
-export async function announce(o: BookingContext, log: FastifyBaseLogger, b: Booking, event: CalendarEvent | null, what: "gebucht" | "abgesagt", mails = true) {
+export async function announce(o: BookingContext, log: FastifyBaseLogger, b: Booking, event: CalendarEvent | null, what: "gebucht" | "abgesagt", mails = true, files: Attachments = []) {
   try {
     if (event) {
       if (what === "gebucht") await rememberEvent(o.db, event);
@@ -65,7 +73,7 @@ export async function announce(o: BookingContext, log: FastifyBaseLogger, b: Boo
     if (!mails) return;
     const { mailTo } = await getSettings(o.db);
     for (const to of new Set([b.staffEmail, mailTo].filter((x): x is string => !!x).map((x) => x.toLowerCase()))) {
-      await deliver(o, log, staffMail(b, to, what));
+      await deliver(o, log, staffMail(b, to, what, files));
     }
   } catch (e) {
     log.error(`Termin ${what}, aber nicht gemeldet: ${(e as Error).message}`);
@@ -88,6 +96,7 @@ export async function deliver(o: BookingContext, log: FastifyBaseLogger, mail: M
 export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: string[] }) {
   // Was im Kalender klemmt, steht im Protokoll; Besucher erfahren nur, dass es gerade nicht geht
   app.setErrorHandler((err, req, reply) => {
+    if (err instanceof FileError) return reply.code(err.status).send({ error: err.message });
     if (!(err instanceof CalendarError)) throw err;
     req.log.error(err);
     return reply.code(503).send({ error: "Die Online-Buchung ist gerade nicht möglich. Bitte rufen Sie uns an." });
@@ -123,8 +132,10 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
       .filter((x) => x.places.length);
     return {
       tage: settings.horizonDays,
+      dateien: settings.filePlaces,
+      bewertung: settings.reviewUrl ? settings.reviewPlaces : [],
       angebote: !settings.enabled ? [] : open.map((x) => ({
-        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, orte: x.places,
+        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, orte: x.places, fragen: x.questions,
       })),
     };
   });
@@ -137,28 +148,45 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     return { zeiten: list(slots), anfragen: list(evening) };
   });
 
-  app.post("/website/termine", { bodyLimit: 20 * 1024, onRequest: guard(mayBook) }, async (req, reply) => {
+  app.post("/website/termine", { bodyLimit: REQUEST_BODY_LIMIT, onRequest: guard(mayBook) }, async (req, reply) => {
     const d = input.parse(req.body);
     if (d.webseite) return reply.code(201).send({ ok: true });
     // Ohne Adresse des Servers gäbe es keinen Link zum Absagen
     if (!o.publicUrl) throw new BookingError(503, "Die Online-Buchung ist gerade nicht möglich. Bitte rufen Sie uns an.");
     const place = d.ort ?? (await getOffers(o.db)).find((x) => x.id === d.angebot)?.places[0] ?? "showroom";
-    const customer = { place, name: d.name, email: d.email, phone: d.telefon, address: d.adresse || null, message: d.nachricht || null };
+    const settings = await getSettings(o.db);
+    if (d.dateien.length && !settings.filePlaces.includes(place)) throw new BookingError(400, "Dateien lassen sich hier leider nicht mitschicken.");
+    const files = readFiles(d.dateien);
+    const filesFolder = files.length ? requestFolder(`Termin ${d.name}`) : null;
+    const customer = {
+      place, name: d.name, email: d.email, phone: d.telefon, address: d.adresse || null, message: d.nachricht || null, answers: d.antworten, filesFolder,
+      reviewOk: d.bewertung && !!settings.reviewUrl && settings.reviewPlaces.includes(place),
+    };
+    // Erst nach der Buchung ablegen, sonst blieben bei einer vergebenen Zeit Dateien liegen. In der E-Mail an uns hängen sie ohnehin.
+    const keepFiles = async () => {
+      if (!filesFolder) return;
+      await saveFiles(o.storage, filesFolder, files).catch(async (e) => {
+        req.log.error(`Dateien zum Termin nicht abgelegt: ${(e as Error).message}`);
+        await o.bookings.forgetFiles(filesFolder);
+      });
+    };
     if (d.anfrage) {
       const { wish, staff } = await o.bookings.request(d.angebot, new Date(d.beginn), customer);
+      await keepFiles();
       const mailed = await deliver(o, req.log, requestedMail(wish));
       void (async () => {
-        const { mailTo } = await getSettings(o.db);
+        const { mailTo } = settings;
         const to = new Set([...staff.map((s) => s.email), mailTo].filter((x): x is string => !!x).map((x) => x.toLowerCase()));
         // Ohne hinterlegte Adresse ginge die Anfrage unter
-        for (const x of to.size ? to : [OFFICE_EMAIL]) await deliver(o, req.log, wishMail(wish, x, `${o.publicUrl}/terminbuchung`));
+        for (const x of to.size ? to : [OFFICE_EMAIL]) await deliver(o, req.log, wishMail(wish, x, `${o.publicUrl}/terminbuchung`, fitting(files)));
       })().catch((e) => req.log.error(`Anfrage nicht gemeldet: ${(e as Error).message}`));
       return reply.code(201).send({ ok: true, anfrage: true, titel: wish.offerTitle, wann: whenText(wish), ort: placeText[wish.place], wo: whereText(wish), mail: mailed });
     }
     const { booking, token, event } = await o.bookings.book(d.angebot, new Date(d.beginn), customer);
+    await keepFiles();
     const link = `${o.publicUrl}/termin/${token}`;
-    const mailed = await deliver(o, req.log, confirmationMail(booking, link));
-    void announce(o, req.log, booking, event, "gebucht");
+    const mailed = await deliver(o, req.log, confirmationMail(booking, link, noteFacts(settings, booking.place)));
+    void announce(o, req.log, booking, event, "gebucht", true, fitting(files));
     return reply.code(201).send({
       ok: true, titel: booking.offerTitle, wann: whenText(booking), ort: placeText[booking.place], wo: whereText(booking), fachplaner: booking.staffName,
       // Kam die E-Mail nicht an, zeigt die Website den Link zum Absagen selbst
@@ -178,7 +206,8 @@ export function bookingPages(app: FastifyInstance, o: BookingContext) {
 
   async function show(reply: FastifyReply, token: string, saved: Booking, error = "", code = 200) {
     const b = await o.bookings.current(saved);
-    const { cancelHours } = await getSettings(o.db);
+    const settings = await getSettings(o.db);
+    const { cancelHours } = settings;
     const past = b.endsAt.getTime() <= Date.now();
     const action = b.cancelledAt ? `<p role="status"><b>Dieser Termin ist abgesagt.</b></p>`
       : past ? `<p>Dieser Termin liegt in der Vergangenheit.</p>`
@@ -186,7 +215,7 @@ export function bookingPages(app: FastifyInstance, o: BookingContext) {
 <p class="muted" style="margin-top:12px">Möchten Sie den Termin behalten, müssen Sie hier nichts tun.</p>`
           : `<p>So kurz vorher geht die Absage nur noch telefonisch.</p>`;
     return html(reply, code, "Ihr Termin bei Jokesch", `<h1>Ihr Termin bei Jokesch</h1>${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
-<div class="card"><dl>${customerFacts(b).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v).replace(/\n/g, "<br>")}</dd></div>`).join("")}</dl></div>${action}${contact}`);
+<div class="card"><dl>${[...customerFacts(b), ...(b.cancelledAt || past ? [] : noteFacts(settings, b.place))].map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v).replace(/\n/g, "<br>")}</dd></div>`).join("")}</dl></div>${action}${contact}`);
   }
 
   const file = (path: string, type: string, content: Buffer) =>

@@ -107,7 +107,7 @@ export function buildApp(opts: {
   publicShareRoutes(app, opts.db, opts.storage, guard);
   approvalPages(app, opts.db, login, news, opts.config.PUBLIC_URL);
   const booking = {
-    db: opts.db, bookings: opts.bookings ?? new Bookings(opts.db, opts.calendar ?? null), mailer: opts.mailer ?? null, news, publicUrl: opts.config.PUBLIC_URL,
+    db: opts.db, bookings: opts.bookings ?? new Bookings(opts.db, opts.calendar ?? null), mailer: opts.mailer ?? null, storage: opts.storage, news, publicUrl: opts.config.PUBLIC_URL,
   };
   bookingPages(app, booking);
   bookingAdmin(app, login, booking);

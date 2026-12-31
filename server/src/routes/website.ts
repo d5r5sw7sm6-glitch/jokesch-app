@@ -20,7 +20,7 @@ const MAX_FILES_TOTAL = 40 * MB;
 const MAX_FILES = 5;
 /** Dateien kommen als Base64, das braucht ein Drittel mehr Platz. */
 const BODY_LIMIT = Math.ceil((MAX_PLAN + 5 * MB) * 1.4);
-const REQUEST_BODY_LIMIT = Math.ceil((MAX_FILES_TOTAL + 5 * MB) * 1.4);
+export const REQUEST_BODY_LIMIT = Math.ceil((MAX_FILES_TOTAL + 5 * MB) * 1.4);
 const PER_ADDRESS = 5;
 const PER_HOUR = 40;
 const MAX_PARALLEL = 3;
@@ -44,6 +44,9 @@ const input = z.object({
   webseite: z.string().max(500).default(""),
 });
 
+/** Base64-Dateien aus einem Formular, höchstens `MAX_FILES` */
+export const filesInput = z.array(z.object({ name: line(255), inhalt: z.string().min(1) })).max(MAX_FILES, `Bitte höchstens ${MAX_FILES} Dateien senden`).default([]);
+
 const text = (max: number) => z.string().trim().max(max);
 const requestInput = z.object({
   /** Überschrift des Formulars, z. B. „Audioplaner“ */
@@ -58,7 +61,7 @@ const requestInput = z.object({
   })).min(1).max(20),
   /** Vom Browser erstellte Übersicht aller Antworten */
   pdf: z.string().optional(),
-  dateien: z.array(z.object({ name: line(255), inhalt: z.string().min(1) })).max(MAX_FILES, `Bitte höchstens ${MAX_FILES} Dateien senden`).default([]),
+  dateien: filesInput,
   /** Für Menschen unsichtbar; ausgefüllt = Spam */
   webseite: z.string().max(500).default(""),
 }).refine((d) => d.email || d.telefon, "Bitte E-Mail oder Telefon angeben");
@@ -83,7 +86,39 @@ function fileName(name: string, ext: string): string {
 const stamp = () => new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE, dateStyle: "short", timeStyle: "short" })
   .format(new Date()).replace(":", ".");
 
-type Attachments = NonNullable<Mail["attachments"]>;
+export type Attachments = NonNullable<Mail["attachments"]>;
+export class FileError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Prüft Art und Größe; was nicht geht, meldet ein FileError */
+export function readFiles(list: z.infer<typeof filesInput>): Attachments {
+  let total = 0;
+  return list.map(({ name, inhalt }) => {
+    const content = Buffer.from(inhalt, "base64");
+    const kind = kindOf(content);
+    if (!kind) throw new FileError(415, `„${name}“ geht hier leider nicht. Bitte PDF, JPG, PNG, WebP oder ZIP senden`);
+    if (content.length > MAX_FILE) throw new FileError(413, `„${name}“ ist größer als 25 MB`);
+    if ((total += content.length) > MAX_FILES_TOTAL) throw new FileError(413, "Die Dateien sind zusammen größer als 40 MB");
+    return { filename: fileName(name, kind.ext), content, contentType: kind.contentType };
+  });
+}
+
+/** Neuer Ordner unter „Website-Anfragen“ */
+export const requestFolder = (name: string) => `${WEBSITE_FOLDER}/${safeName(`${stamp()} ${name}`)}`;
+
+export async function saveFiles(storage: Storage, folder: string, files: Attachments) {
+  for (const f of files) await storage.save(DATA_FOLDER, `${folder}/${f.filename}`, Readable.from([f.content]), REQUEST_BODY_LIMIT);
+}
+
+/** Was zusammen noch in eine E-Mail passt */
+export function fitting(files: Attachments): Attachments {
+  let size = 0;
+  return files.filter((f) => size + f.content.length <= MAX_ATTACHMENT && (size += f.content.length));
+}
+
 /** Überschrift mit Zeilen darunter */
 interface Block { title?: string; rows: [string, string][] }
 
@@ -131,11 +166,9 @@ export function websiteRoutes(app: FastifyInstance, o: {
    * soll den Absender nicht zum zweiten Versuch auffordern.
    */
   async function deliver(req: FastifyRequest, a: { folderName: string; subject: string; title: string; replyTo: string; blocks: Block[]; files: Attachments }) {
-    const folder = `${WEBSITE_FOLDER}/${safeName(`${stamp()} ${a.folderName}`)}`;
     const facts = `${blocksAsText(a.blocks)}\n`.replace(/\r?\n/g, "\r\n");
-    for (const f of [...a.files, { filename: "Angaben.txt", content: Buffer.from(facts) }]) {
-      await o.storage.save(DATA_FOLDER, `${folder}/${f.filename}`, Readable.from([f.content]), REQUEST_BODY_LIMIT);
-    }
+    const folder = requestFolder(a.folderName);
+    await saveFiles(o.storage, folder, [...a.files, { filename: "Angaben.txt", content: Buffer.from(facts), contentType: "text/plain" }]);
     if (!o.mailer) return req.log.error(`Anfrage gespeichert, aber kein Postfach eingerichtet: ${folder}`);
     await o.mailer.send(websiteMail({ ...a, to: o.mailTo!, folder: `${DATA_FOLDER}/${folder}` }))
       .catch((e) => req.log.error(`Anfrage gespeichert, E-Mail nicht verschickt: ${(e as Error).message}`));
@@ -185,14 +218,11 @@ export function websiteRoutes(app: FastifyInstance, o: {
     const files: Attachments = [];
     const pdf = d.pdf ? Buffer.from(d.pdf, "base64") : undefined;
     if (pdf && kindOf(pdf)?.ext === ".pdf") files.push({ filename: fileName(d.formular, ".pdf"), content: pdf, contentType: "application/pdf" });
-    let total = 0;
-    for (const { name, inhalt } of d.dateien) {
-      const content = Buffer.from(inhalt, "base64");
-      const kind = kindOf(content);
-      if (!kind) return reply.code(415).send({ error: `„${name}“ geht hier leider nicht. Bitte PDF, JPG, PNG, WebP oder ZIP senden` });
-      if (content.length > MAX_FILE) return reply.code(413).send({ error: `„${name}“ ist größer als 25 MB` });
-      if ((total += content.length) > MAX_FILES_TOTAL) return reply.code(413).send({ error: "Die Dateien sind zusammen größer als 40 MB" });
-      files.push({ filename: fileName(name, kind.ext), content, contentType: kind.contentType });
+    try {
+      files.push(...readFiles(d.dateien));
+    } catch (e) {
+      if (e instanceof FileError) return reply.code(e.status).send({ error: e.message });
+      throw e;
     }
 
     const contact: [string, string][] = [["Name", d.name], ["Firma", d.firma], ["E-Mail", d.email], ["Telefon", d.telefon]];
@@ -219,8 +249,7 @@ const blocksAsText = (blocks: Block[]) => blocks
   .join("\n\n");
 
 function websiteMail(a: { to: string; subject: string; title: string; replyTo: string; blocks: Block[]; folder: string; files: Attachments }): Mail {
-  let size = 0;
-  const attachments = a.files.filter((f) => size + f.content.length <= MAX_ATTACHMENT && (size += f.content.length));
+  const attachments = fitting(a.files);
   const place = `Gespeichert unter: ${a.folder}`;
   const left = a.files.filter((f) => !attachments.includes(f)).map((f) => f.filename);
   const missing = left.length ? `Das ist zu groß für eine E-Mail und liegt nur im Ordner: ${left.join(", ")}` : "";
