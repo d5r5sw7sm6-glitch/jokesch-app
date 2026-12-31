@@ -23,7 +23,10 @@
   ablegen. Nach der Auswertung löschen, bei Fehlschlägen nur das letzte behalten.
   Benötigte Screenshots vorher exportieren.
 - **TestFlight:** Pakete und Archive in `ios/build/testflight-*` nie automatisch
-  löschen. Sie werden für Absturzberichte gebraucht.
+  löschen. Sie werden für Absturzberichte gebraucht. `ios/testflight.sh` nur im
+  Hauptordner ausführen, nie in einem Worktree: `git worktree remove` löscht
+  ignorierte Dateien wie `ios/build/` ohne Warnung. Liegen dort doch Archive,
+  vorher in `ios/build/` des Hauptordners verschieben.
 - **Vor jedem Build:** Freien Platz mit `df -h ~` prüfen. Unter 30 GB nicht bauen,
   sondern melden, was am meisten belegt.
 - **Am Ende jeder Aufgabe:** Selbst erzeugte Zwischendateien löschen und kurz nennen,
