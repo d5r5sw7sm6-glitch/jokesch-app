@@ -103,7 +103,7 @@ export class Storage {
    * Über das Netzlaufwerk entstehen Namen, die `safeName` verändern würde (doppelte Leerzeichen, zerlegte
    * Umlaute vom Mac, sehr lange Namen); vorhandene Einträge behalten deshalb ihren Namen, neue Teile werden bereinigt.
    */
-  private async resolve(base: string, rel: string | undefined): Promise<string> {
+  async resolve(base: string, rel: string | undefined): Promise<string> {
     const parts = (rel ?? "").split(/[/\\]+/).filter((p) => p !== "" && p !== ".");
     if (parts.some((p) => p === ".." || p.includes("\0"))) throw new StorageError("Ungültiger Pfad");
     const out: string[] = [];

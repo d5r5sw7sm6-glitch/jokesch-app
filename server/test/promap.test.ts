@@ -96,7 +96,17 @@ describe.skipIf(!url)("ProMap", () => {
     expect((await call("admin2", "POST", `/users/${ids.boss}/password`, { password: "neues-passwort" })).statusCode).toBe(403);
     expect((await call("boss", "PATCH", `/users/${ids.boss}`, { displayName: "Boss" })).json().canEditProMap).toBe(true);
     expect((await give("boss", "max", true)).json().canEditProMap).toBe(true);
+    // Wer das Passwort gesetzt hat, ist hier nicht bekannt: Mit dem neuen Recht ist eine neue Anmeldung nötig
+    expect((await put("max", meta, "{}")).statusCode).toBe(401);
+    tokens.max = await createSession(db, ids.max!);
     expect((await put("max", meta, "{}")).statusCode).toBe(200);
+
+    // Ein Admin ohne das Recht bekommt es nicht über ein Konto, dessen Passwort er gesetzt hat
+    await give("boss", "max", false);
+    await call("admin2", "POST", `/users/${ids.max}/password`, { password: "von-admin2" });
+    expect((await give("boss", "max", true)).statusCode).toBe(409);
+    await call("boss", "POST", `/users/${ids.max}/password`, { password: "von-boss-1" });
+    expect((await give("boss", "max", true)).statusCode).toBe(200);
   });
 
   it("überschreibt keine inzwischen geänderte Datei", async () => {

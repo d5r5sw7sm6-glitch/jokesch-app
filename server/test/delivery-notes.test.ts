@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -237,6 +237,48 @@ describe.skipIf(!url)("Lieferscheine", () => {
     expect((await send({})).statusCode).toBe(400);
     expect((await send({ customerEmail: "keine-adresse" })).statusCode).toBe(400);
     expect((await send({ office: true }, "tom")).statusCode).toBe(404);
+  });
+
+  const file = (user: string, method: string, area: string, p: string, query = "") => app.inject({
+    method: method as "PUT", url: `/api${area}/files?path=${encodeURIComponent(p)}${query}`,
+    headers: { authorization: `Bearer ${tokens[user]}`, ...(method === "PUT" && { "content-type": "application/octet-stream" }) },
+    payload: method === "PUT" ? Buffer.from("%PDF-1.7 anders") : undefined,
+  });
+
+  it("schützt abgeschlossene Lieferscheine vor Ersetzen und Löschen", async () => {
+    const customer = (await call("chef", "POST", "/customers", { name: "Haus K" })).json();
+    const project = (await call("chef", "POST", "/projects", { customerId: customer.id, name: "Heimkino" })).json();
+    await call("chef", "PUT", `/projects/${project.id}/members`, { allMembers: true, memberIds: [] });
+    for (const [area, query] of [["/daten", ""], [`/projects/${project.id}`, `?projectId=${project.id}`]] as const) {
+      const id = await finished("max", query);
+      const p = (await call("max", "GET", `/delivery-notes/${id}`)).json().filePath as string;
+      for (const name of [p, p.toUpperCase(), `./${p}`, p.normalize("NFD")]) {
+        expect([name, (await file("tom", "PUT", area, name, "&replace=1")).statusCode]).toEqual([name, 409]);
+      }
+      expect((await file("chef", "DELETE", area, p)).statusCode).toBe(409);
+      expect((await file("chef", "DELETE", area, "Lieferscheine")).statusCode).toBe(409);
+      expect((await call("max", "GET", `/delivery-notes/${id}/pdf`)).rawPayload).toEqual(pdf);
+      // daneben ablegen, ersetzen und löschen geht weiter
+      expect((await file("tom", "PUT", area, p)).json().path).toMatch(/ \(2\)\.pdf$/);
+      expect((await file("tom", "PUT", area, p.replace(".pdf", " (2).pdf"), "&replace=1")).statusCode).toBe(201);
+      expect((await file("chef", "DELETE", area, p.replace(".pdf", " (2).pdf"))).statusCode).toBe(200);
+    }
+  });
+
+  it("zeigt und verschickt kein nachträglich verändertes PDF", async () => {
+    const id = await finished("max");
+    const { filePath } = (await call("max", "GET", `/delivery-notes/${id}`)).json();
+    const full = path.join(root, "Daten", filePath);
+    await writeFile(full, "%PDF-1.7 über das Netzlaufwerk geändert");
+    expect((await call("max", "GET", `/delivery-notes/${id}/pdf`)).statusCode).toBe(409);
+    expect((await call("max", "POST", `/delivery-notes/${id}/send`, { office: true })).statusCode).toBe(409);
+    expect(mails).toEqual([]);
+    // Vor der Prüfsumme abgeschlossene Lieferscheine bleiben lesbar
+    await db.query("UPDATE delivery_notes SET file_sha256 = NULL WHERE id = $1", [id]);
+    expect((await call("max", "GET", `/delivery-notes/${id}/pdf`)).statusCode).toBe(200);
+    await db.query("UPDATE delivery_notes SET file_sha256 = encode(sha256($2), 'hex') WHERE id = $1", [id, pdf]);
+    await writeFile(full, pdf);
+    expect((await call("max", "GET", `/delivery-notes/${id}/pdf`)).rawPayload).toEqual(pdf);
   });
 
   it("verschickt keinen Entwurf", async () => {

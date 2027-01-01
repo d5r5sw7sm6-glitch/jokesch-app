@@ -55,6 +55,10 @@ alle an, ohne sie wieder aus. In der API-Tabelle gilt ein Werkstattleiter übera
 | Überstunden | siehe [docs/ueberstunden.md](docs/ueberstunden.md) |
 
 Konten von Admins, Werkstattleitern und Buchhaltung ändert nur ein Admin, sonst könnte sich ein Werkstattleiter selbst alles freischalten.
+Die Rolle Projektleiter vergibt ein Werkstattleiter nur, wenn er selbst Projekte verwalten und alle Termine ändern darf.
+
+Neue Rechte setzen voraus, dass das Passwort vom Mitarbeiter selbst stammt oder von jemandem, der diese Rechte auch hat. Sonst
+zuerst ein neues Passwort setzen. Bei Passwörtern von vor dieser Regel ist das nicht bekannt, dann endet mit neuen Rechten die Anmeldung.
 
 ### Buchhaltung
 
