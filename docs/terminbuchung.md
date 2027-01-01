@@ -66,7 +66,7 @@ Ohne Anmeldung, nur für Seiten aus `WEBSITE_ORIGINS`.
 
 ## Schutz und Datenschutz
 
-- Je Adresse höchstens 8 Buchungen und 200 Abfragen in der Stunde, je E-Mail-Adresse drei offene Termine, unsichtbares Feld gegen Spam.
+- Je Anschluss höchstens 8 Buchungsversuche und 200 Abfragen in der Stunde und 5 Buchungen am Tag, insgesamt 20 Buchungen und Anfragen in 24 Stunden, je E-Mail-Adresse drei offene Termine, unsichtbares Feld gegen Spam.
 - Gespeichert werden nur Name, E-Mail, Telefon, bei Terminen vor Ort die Adresse und was der Kunde freiwillig angibt (Nachricht, Antworten, Dateien). 90 Tage nach dem
   Termin löscht der Server sie. Der Eintrag im Firmenkalender und in HIW bleibt davon unberührt,
   ebenso die mitgeschickten Dateien; sie löscht das Büro selbst.

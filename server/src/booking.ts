@@ -20,6 +20,8 @@ export type Hours = Record<string, Partial<Record<Part, [string, string]>>>;
 export const KEEP_DAYS = 90;
 /** Mehr offene Termine kann eine E-Mail-Adresse nicht belegen */
 const MAX_OPEN = 3;
+/** Buchungen und Anfragen in 24 Stunden, alle Besucher zusammen: Mehr wäre kein normaler Andrang und würde den Kalender füllen */
+export const MAX_PER_DAY = 20;
 /** So lange gilt die geladene Terminliste beim Ansehen; beim Buchen wird immer frisch geladen */
 const CACHE_MS = 60_000;
 const MINUTE = 60_000;
@@ -344,9 +346,12 @@ export function whenText(b: Pick<Booking, "startsAt" | "endsAt">) {
 
 /**
  * Der Abgleich mit HIW liest „HIW-Kunde 12345:“ und Zeilen mit „---“ aus der Notiz. Was ein Besucher der Website
- * eintippt, darf dort nichts auslösen (z. B. einen fremden Kunden verknüpfen).
+ * eintippt, darf dort nichts auslösen (z. B. einen fremden Kunden verknüpfen). Ersetzen statt löschen: Aus dem Rest
+ * darf kein neues Kennzeichen entstehen.
  */
-const harmless = (s: string) => s.replace(/HIW[^\p{L}\p{N}]*(?=Kunde|Nr)/giu, "").replace(/-{3,}/g, "–");
+const harmless = (s: string) => s.replace(/HIW/gi, "H I W").replace(/-{3,}/g, "–").replace(/</g, "‹").replace(/>/g, "›");
+/** Mehrzeiliger Text: Keine Zeile darf so beginnen, als käme sie vom Büro (z. B. „Auftrag 123“) */
+const quoted = (s: string) => harmless(s).split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).join("\n| ");
 
 /** Notiz im Kalender. Die Zeile „Kunde: …“ hat die Form, die der Lieferschein der App versteht; sie darf nicht am Anfang stehen. */
 export const eventNote = (offer: Pick<Offer, "title">, c: Customer) => [
@@ -355,7 +360,7 @@ export const eventNote = (offer: Pick<Offer, "title">, c: Customer) => [
   harmless(`Kunde: ${[c.name, c.address, `Tel. ${c.phone}`].filter(Boolean).join(", ")}`),
   `E-Mail: ${c.email}`,
   ...c.answers.map((a) => harmless(`${a.frage} ${a.antwort.replace(/\s+/g, " ")}`)),
-  ...(c.message ? [harmless(`Nachricht: ${c.message}`)] : []),
+  ...(c.message ? [quoted(`Nachricht: ${c.message}`)] : []),
   ...(c.filesFolder ? [harmless(`Fotos und Pläne: Daten/${c.filesFolder}`)] : []),
 ].join("\n");
 
@@ -437,6 +442,10 @@ export class Bookings {
     const open = await this.db.query(`SELECT (SELECT count(*) FROM bookings WHERE lower(email) = lower($1) AND cancelled_at IS NULL AND ends_at > now())::int
       + (SELECT count(*) FROM booking_requests WHERE lower(email) = lower($1) AND status = 'offen' AND ends_at > now())::int AS n`, [c.email]);
     if (open.rows[0].n >= MAX_OPEN) throw new BookingError(409, `Mit dieser E-Mail-Adresse sind schon ${MAX_OPEN} Termine gebucht oder angefragt. Bitte rufen Sie uns an.`);
+    // Zugesagte Anfragen stehen schon als Buchung da
+    const today = await this.db.query(`SELECT (SELECT count(*) FROM bookings WHERE created_at > now() - interval '24 hours')::int
+      + (SELECT count(*) FROM booking_requests WHERE created_at > now() - interval '24 hours' AND status <> 'zugesagt')::int AS n`);
+    if (today.rows[0].n >= MAX_PER_DAY) throw new BookingError(429, "Online sind heute keine weiteren Buchungen möglich. Bitte rufen Sie uns an.");
   }
 
   /** Legt den Termin im Kalender an und speichert die Buchung */
@@ -444,10 +453,10 @@ export class Bookings {
     const calendar = this.cal();
     const event = await calendar.create({
       // HIW zeigt höchstens 40 Zeichen, deshalb steht der Kunde vorn
-      title: stripPrefix(`${c.name}: ${offer.title}`) || offer.title,
+      title: stripPrefix(`${harmless(c.name)}: ${offer.title}`) || offer.title,
       start: slot.start.toISOString(),
       end: slot.end.toISOString(),
-      location: c.place === "telefon" ? null : c.place === "video" ? "Videokonferenz" : whereText(c),
+      location: c.place === "telefon" ? null : c.place === "video" ? "Videokonferenz" : harmless(whereText(c)),
       description: eventNote(offer, c),
       hiwKategorie: { nr: staff.hiwKategorie!, name: staff.hiwKategorieName!, color: staff.hiwKategorieFarbe },
     }, { id: staff.userId, name: staff.displayName });

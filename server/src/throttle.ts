@@ -128,3 +128,22 @@ export function hourlyLimit(perAddress: number, total: number) {
     return true;
   };
 }
+
+/** Höchstens so viele gelungene Vorgänge je Adresse in 24 Stunden; null = zu viele. Ging es schief, zählt `undo` ihn nicht mit. */
+export function dailyLimit(perAddress: number) {
+  const recent = new Map<string, { at: number }[]>();
+  return (ip: string): { undo: () => void } | null => {
+    const now = Date.now();
+    for (const [key, list] of recent) {
+      const left = list.filter((x) => now - x.at < 24 * 60 * 60_000);
+      if (left.length) recent.set(key, left);
+      else recent.delete(key);
+    }
+    const key = addressKey(ip, 4);
+    const own = recent.get(key) ?? [];
+    if (own.length >= perAddress) return null;
+    const entry = { at: now };
+    recent.set(key, [...own, entry]);
+    return { undo: () => { recent.set(key, (recent.get(key) ?? []).filter((x) => x !== entry)); } };
+  };
+}

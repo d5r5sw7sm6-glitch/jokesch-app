@@ -1,5 +1,5 @@
 import { BRAND, LOGO } from "./brand.js";
-import { type Booking, type Customer, customerFacts, placeText, type Wish, whenText, whereText } from "./booking.js";
+import { type Booking, type Customer, placeText, type Wish, whenText, whereText } from "./booking.js";
 import { COMPANY, OFFICE_EMAIL } from "./company.js";
 import { esc } from "./html.js";
 import type { Mail } from "./mail.js";
@@ -46,6 +46,20 @@ ${esc(COMPANY.name)}, ${esc(COMPANY.street)}, ${esc(COMPANY.city)}<br>
   return { text, html, attachments: [{ filename: "jokesch.png", content: LOGO.png, contentType: "image/png", cid: LOGO_CID }] };
 }
 
+/**
+ * E-Mails an Kunden gehen an eine Adresse, die niemand geprüft hat. Name und Anschrift aus dem Formular stehen deshalb
+ * nicht darin, sonst ließe sich über unser Postfach fremder Text verschicken. Die Anschrift zeigt die Seite hinter dem Knopf.
+ */
+const mailWhere = (b: Pick<Booking, "place" | "address" | "phone">) =>
+  `${placeText[b.place]}\n${b.place === "vorort" ? "An der Adresse, die Sie angegeben haben" : whereText(b)}`;
+
+const mailFacts = (b: Booking): [string, string][] => [
+  ["Termin", b.offerTitle],
+  ["Wann", whenText(b)],
+  ["Wo", mailWhere(b)],
+  ["Ihr Fachplaner", b.staffName],
+];
+
 /** Für den Kalender des Kunden: Text laut RFC 5545 schützen und nach 75 Bytes umbrechen */
 export function ics(b: Booking, cancelUrl: string) {
   const time = (d: Date) => d.toISOString().replace(/[-:]|\.\d+/g, "");
@@ -64,7 +78,7 @@ export function ics(b: Booking, cancelUrl: string) {
   };
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Jokesch//Terminbuchung//DE", "METHOD:PUBLISH", "BEGIN:VEVENT",
     `UID:${b.id}@jokesch.de`, `DTSTAMP:${time(new Date())}`, `DTSTART:${time(b.startsAt)}`, `DTEND:${time(b.endsAt)}`,
-    `SUMMARY:${text(`Jokesch: ${b.offerTitle}`)}`, `LOCATION:${text(b.place === "telefon" ? "Telefon" : b.place === "video" ? "Videokonferenz" : whereText(b))}`,
+    `SUMMARY:${text(`Jokesch: ${b.offerTitle}`)}`, `LOCATION:${text(b.place === "telefon" ? "Telefon" : b.place === "video" ? "Videokonferenz" : b.place === "vorort" ? placeText.vorort : whereText(b))}`,
     `DESCRIPTION:${text(`Ihr Fachplaner: ${b.staffName}\nTermin absagen: ${cancelUrl}`)}`, "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
 }
 
@@ -79,8 +93,8 @@ const customerNotes = (c: Customer): [string, string][] => [
 export function confirmationMail(b: Booking, cancelUrl: string, notes: [string, string][] = []): Mail {
   const mail = body({
     title: "Ihr Termin ist gebucht",
-    intro: `Guten Tag ${b.name}, vielen Dank für Ihre Buchung. Wir freuen uns auf das Gespräch mit Ihnen.`,
-    facts: [...customerFacts(b), ...notes],
+    intro: `Guten Tag, vielen Dank für Ihre Buchung. Wir freuen uns auf das Gespräch mit Ihnen.`,
+    facts: [...mailFacts(b), ...notes],
     button: { text: "Termin ansehen oder absagen", url: cancelUrl },
     outro: `Passt es doch nicht? Dann sagen Sie bitte kurz über den Knopf ab, damit die Zeit wieder frei wird.`,
   });
@@ -96,8 +110,8 @@ export function reminderMail(b: Booking, cancelUrl: string, notes: [string, stri
     to: b.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Erinnerung: Ihr Termin am ${whenText(b)}`,
     ...body({
       title: "Ihr Termin steht an",
-      intro: `Guten Tag ${b.name}, eine kurze Erinnerung an Ihren Termin. Wir freuen uns auf Sie.`,
-      facts: [...customerFacts(b), ...notes],
+      intro: `Guten Tag, eine kurze Erinnerung an Ihren Termin. Wir freuen uns auf Sie.`,
+      facts: [...mailFacts(b), ...notes],
       button: { text: "Termin ansehen oder absagen", url: cancelUrl },
       outro: `Passt es doch nicht? Dann sagen Sie bitte kurz über den Knopf ab oder rufen Sie uns an: ${COMPANY.phone}`,
     }),
@@ -110,8 +124,8 @@ export function reviewMail(b: Booking, url: string): Mail {
     to: b.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: "Wie war Ihr Termin bei Jokesch?",
     ...body({
       title: "Vielen Dank für das Gespräch",
-      intro: `Guten Tag ${b.name}, wie zufrieden waren Sie mit Ihrem Termin? Über eine kurze, ehrliche Bewertung freuen wir uns.`,
-      facts: customerFacts(b).slice(0, 2),
+      intro: `Guten Tag, wie zufrieden waren Sie mit Ihrem Termin? Über eine kurze, ehrliche Bewertung freuen wir uns.`,
+      facts: mailFacts(b).slice(0, 2),
       button: { text: "Bewertung schreiben", url },
       outro: "Sie bekommen diese E-Mail einmalig, weil Sie bei der Buchung zugestimmt haben. Eine weitere Nachricht dazu schicken wir nicht.",
     }),
@@ -123,9 +137,9 @@ export function cancelledMail(b: Booking, by: "kunde" | "firma"): Mail {
     to: b.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Abgesagt: Ihr Termin am ${whenText(b)}`,
     ...body({
       title: "Ihr Termin ist abgesagt",
-      intro: by === "kunde" ? `Guten Tag ${b.name}, wir haben Ihre Absage erhalten.`
-        : `Guten Tag ${b.name}, leider müssen wir diesen Termin absagen. Bitte entschuldigen Sie die Umstände.`,
-      facts: customerFacts(b).slice(0, 2),
+      intro: by === "kunde" ? `Guten Tag, wir haben Ihre Absage erhalten.`
+        : `Guten Tag, leider müssen wir diesen Termin absagen. Bitte entschuldigen Sie die Umstände.`,
+      facts: mailFacts(b).slice(0, 2),
       outro: `${by === "kunde" ? "Einen neuen Termin können Sie jederzeit auf unserer Website buchen." : `Für einen neuen Termin rufen Sie uns gern an: ${COMPANY.phone}`}`,
     }),
   };
@@ -134,7 +148,7 @@ export function cancelledMail(b: Booking, by: "kunde" | "firma"): Mail {
 const wishFacts = (w: Wish): [string, string][] => [
   ["Termin", w.offerTitle],
   ["Ihr Wunsch", whenText(w)],
-  ["Wo", `${placeText[w.place]}\n${whereText(w)}`],
+  ["Wo", mailWhere(w)],
 ];
 
 export function requestedMail(w: Wish): Mail {
@@ -142,7 +156,7 @@ export function requestedMail(w: Wish): Mail {
     to: w.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Ihre Anfrage für ${whenText(w)}`,
     ...body({
       title: "Ihre Anfrage ist da",
-      intro: `Guten Tag ${w.name}, vielen Dank für Ihre Anfrage. Der Termin steht noch nicht fest. Wir prüfen ihn und melden uns per E-Mail.`,
+      intro: `Guten Tag, vielen Dank für Ihre Anfrage. Der Termin steht noch nicht fest. Wir prüfen ihn und melden uns per E-Mail.`,
       facts: wishFacts(w),
     }),
   };
@@ -153,7 +167,7 @@ export function declinedMail(w: Wish, message: string): Mail {
     to: w.email, fromName: FROM, replyTo: OFFICE_EMAIL, subject: `Ihre Anfrage für ${whenText(w)}`,
     ...body({
       title: "Zu dieser Zeit klappt es leider nicht",
-      intro: message || `Guten Tag ${w.name}, leider können wir Ihren Wunschtermin nicht möglich machen.`,
+      intro: message || `Guten Tag, leider können wir Ihren Wunschtermin nicht möglich machen.`,
       facts: wishFacts(w).slice(0, 2),
       outro: `Freie Zeiten am Tag finden Sie auf unserer Website. Oder rufen Sie uns an, dann finden wir gemeinsam einen Abend: ${COMPANY.phone}`,
     }),
