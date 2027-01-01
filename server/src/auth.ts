@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { Db } from "./db.js";
+import { tx, type Db } from "./db.js";
 import { hashPassword, MIN_PASSWORD_LENGTH, newToken, sha256, verifyPassword } from "./password.js";
 import { blockedText, type AddressGuard } from "./address-guard.js";
 import type { LoginThrottle } from "./throttle.js";
@@ -51,7 +51,7 @@ export const userColumns = `id, username, display_name AS "displayName", email, 
 /** Abgemeldet wird nur, wer die App so viele Tage am Stück nicht benutzt; jede Nutzung verlängert die Sitzung. */
 const SESSION_DAYS = 90;
 
-export async function createSession(db: Db, userId: string): Promise<string> {
+export async function createSession(db: Pick<Db, "query">, userId: string): Promise<string> {
   const token = newToken();
   await db.query(
     `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))`,
@@ -59,6 +59,15 @@ export async function createSession(db: Db, userId: string): Promise<string> {
   );
   return token;
 }
+
+/**
+ * Sitzung nach geprüftem Passwort. Die gesperrte Zeile sorgt dafür, dass ein gleichzeitig geändertes Passwort oder
+ * gesperrtes Konto gilt: Dann gibt es keine Sitzung (undefined).
+ */
+const sessionFor = (db: Db, userId: string, checkedHash: string) => tx(db, async (c) => {
+  const r = await c.query("SELECT 1 FROM users WHERE id = $1 AND active AND password_hash = $2 FOR SHARE", [userId, checkedHash]);
+  return r.rowCount ? createSession(c, userId) : undefined;
+});
 
 /** Legt beim Start den ersten Admin an, falls es ihn noch nicht gibt. */
 export async function ensureAdmin(db: Db, username?: string, password?: string) {
@@ -115,7 +124,7 @@ export function createLogin(db: Db, throttle: LoginThrottle, guard: AddressGuard
       await attempt.wrong(row ? row.username : "unbekannter Benutzername");
       return wrong;
     }
-    const { password_hash: _, ...user } = row as AppUser & { password_hash: string };
+    const { password_hash: checkedHash, ...user } = row as AppUser & { password_hash: string };
     if (!user.active) {
       slot.success();
       await attempt.success();
@@ -140,9 +149,14 @@ export function createLogin(db: Db, throttle: LoginThrottle, guard: AddressGuard
       }
       throttle.codeAccepted(user.id);
     }
+    const token = await sessionFor(db, user.id, checkedHash);
+    if (!token) {
+      await attempt.wrong(user.username);
+      return wrong;
+    }
     slot.success();
     await attempt.success();
-    return { ok: true, token: await createSession(db, user.id), user };
+    return { ok: true, token, user };
   };
 }
 
@@ -205,6 +219,19 @@ export const editsCalendar = (u: AppUser) => u.role === "admin" || u.role === "p
 export const managesUsers = (u: AppUser) => u.role === "admin" || (isLead(u) && u.canManageUsers);
 /** Mappen in ProMap anlegen, ändern und löschen: bewusst nicht automatisch für Admins */
 export const editsProMap = (u: AppUser) => u.canEditProMap;
+
+/** Alles, was ein Konto über die Grundrechte hinaus wirklich darf; zum Vergleichen zweier Konten */
+const powerChecks: Record<string, (u: AppUser) => boolean> = {
+  seesAllProjects, managesMembers, managesProjects, editsCalendar, managesUsers, editsProMap,
+  viewsOvertime: (u) => u.role === "admin" || u.canViewOvertime,
+  approvesOvertime: (u) => u.role === "admin" || u.canApproveOvertime,
+  booksTimeOff: (u) => u.role === "admin" || u.canBookTimeOff,
+  approvesLeave: (u) => u.role === "admin" || u.canApproveLeave,
+  managesLeave: (u) => u.role === "admin" || u.canManageLeave,
+  isAdmin: (u) => u.role === "admin",
+};
+export const powersOf = (u: AppUser): string[] => Object.keys(powerChecks).filter((k) => powerChecks[k]!(u));
+export const hasPowers = (u: AppUser, powers: string[]) => powers.every((k) => powerChecks[k]!(u));
 
 export function requireRight(allowed: (u: AppUser) => boolean) {
   return async (req: FastifyRequest, reply: FastifyReply) => {

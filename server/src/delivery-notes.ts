@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { managesMembers, type AppUser } from "./auth.js";
 import { tx, type Db } from "./db.js";
 import { ARCHIVED, visibleWhere } from "./routes/projects.js";
@@ -135,16 +137,27 @@ export async function finishNote(db: Db, storage: Storage, user: AppUser, id: st
     const name = `${NOTES_FOLDER}/${safeName(`${row.number} ${row.customer_name}`).slice(0, 100).trim()}.pdf`;
     const file = await storage.save(await folderOf(c, b.projectId), name, Readable.from([b.pdf]), MAX_PDF_BYTES);
     await c.query(
-      `UPDATE delivery_notes SET status = 'fertig', project_id = $2, file_path = $3, signed_by = $4, finished_at = now(), updated_at = now()
-       WHERE id = $1`, [id, b.projectId, file.path, b.signedBy]);
+      `UPDATE delivery_notes SET status = 'fertig', project_id = $2, file_path = $3, signed_by = $4, file_sha256 = $5, finished_at = now(), updated_at = now()
+       WHERE id = $1`, [id, b.projectId, file.path, b.signedBy, checksum(b.pdf)]);
   });
   return loadNote(db, user, id);
 }
 
+const checksum = (pdf: Buffer) => createHash("sha256").update(pdf).digest("hex");
+
 /** Gespeichertes PDF eines fertigen Lieferscheins */
 export async function openPdf(db: Db, storage: Storage, note: NoteRow) {
   if (!note.filePath) throw new DeliveryNoteError("Der Lieferschein ist noch nicht abgeschlossen.", 409);
-  return storage.open(await folderOf(db, note.projectId), note.filePath);
+  const file = await storage.open(await folderOf(db, note.projectId), note.filePath);
+  const expected = (await db.query("SELECT file_sha256 FROM delivery_notes WHERE id = $1", [note.id])).rows[0]?.file_sha256 as string | null;
+  if (!expected) return file;
+  // Der Ordner ist auch ein Netzlaufwerk: Gezeigt und verschickt wird nur, was unterschrieben wurde
+  const pdf = file.size > MAX_PDF_BYTES ? null : await buffer(file.stream);
+  file.stream.destroy();
+  if (!pdf || checksum(pdf) !== expected) {
+    throw new DeliveryNoteError("Die PDF-Datei wurde nach dem Abschließen verändert. Bitte im Ordner die ursprüngliche Fassung wiederherstellen.", 409);
+  }
+  return { ...file, size: pdf.length, stream: Readable.from([pdf]) };
 }
 
 export async function addMails(db: Db, id: string, mails: SentMail[]) {

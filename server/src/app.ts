@@ -32,7 +32,7 @@ import { bookingApi, bookingPages } from "./routes/booking-public.js";
 import { promapRoutes } from "./routes/promap.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { securityRoutes } from "./routes/security.js";
-import { userRoutes } from "./routes/users.js";
+import { UserError, userRoutes } from "./routes/users.js";
 import { websiteRoutes } from "./routes/website.js";
 import { DATA_FOLDER, StorageError, type Storage } from "./storage.js";
 import { LoginThrottle, TRUSTED_PROXIES } from "./throttle.js";
@@ -78,6 +78,7 @@ export function buildApp(opts: {
     if (err instanceof LeaveError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof OvertimeError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof DeliveryNoteError) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof UserError) return reply.code(err.status).send({ error: err.message });
     if (err instanceof StorageError) return reply.code(err.status).send({ error: err.message });
     if ((err as { code?: string }).code === "22P02") return reply.code(404).send({ error: "Nicht gefunden" });
     req.log.error(err);
@@ -136,7 +137,7 @@ export function buildApp(opts: {
         news,
       });
       // Bereich „Daten“: Ordner und Dateien ohne Projekt, für alle angemeldeten Mitarbeiter
-      fileRoutes(secured, "/daten", opts.storage, maxUploadBytes, async () => {
+      fileRoutes(secured, opts.db, "/daten", opts.storage, maxUploadBytes, async () => {
         await opts.storage.createFolder("", DATA_FOLDER);
         return DATA_FOLDER;
       });
