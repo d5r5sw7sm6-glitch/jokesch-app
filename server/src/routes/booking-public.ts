@@ -14,7 +14,7 @@ import type { Mail, Mailer } from "../mail.js";
 import type { News } from "../news.js";
 import type { Storage } from "../storage.js";
 import { berlinDay } from "../overtime.js";
-import { hourlyLimit } from "../throttle.js";
+import { dailyLimit, hourlyLimit } from "../throttle.js";
 import { html as page } from "./web-pages.js";
 import { type Attachments, FileError, filesInput, fitting, readFiles, REQUEST_BODY_LIMIT, requestFolder, saveFiles } from "./website.js";
 
@@ -29,7 +29,7 @@ const html = (reply: FastifyReply, code: number, title: string, body: string) =>
   `<img src="/termin/logo.png" width="${LOGO.width}" height="${LOGO.height}" alt="media@home Jokesch">${body.replace(/<\/h1>/, "<i>.</i></h1>")}`, CSS);
 
 const line = (max: number) => z.string().trim().max(max).transform((s) => s.replace(/[\u0000-\u001f]+/g, " "));
-/** Die Bestätigung geht an eine fremde Adresse: Ein Name mit Internetadresse wäre Werbung über unser Postfach. */
+/** Ein Name mit Internetadresse ist Werbung */
 const name = line(80).pipe(z.string().min(2, "Bitte geben Sie Ihren Namen an.").refine((s) => !/:\/\/|www\.|\S\.\S+\//i.test(s), "Bitte geben Sie nur Ihren Namen an."));
 const input = z.object({
   angebot: z.uuid("Bitte wählen Sie ein Angebot."),
@@ -103,6 +103,7 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
   });
   const mayLook = hourlyLimit(200, 5000);
   const mayBook = hourlyLimit(8, 60);
+  const perDay = dailyLimit(5);
 
   function allowOrigin(req: FastifyRequest, reply: FastifyReply): boolean {
     reply.header("vary", "Origin").header("cache-control", "no-store");
@@ -170,8 +171,11 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
         await o.bookings.forgetFiles(filesFolder);
       });
     };
+    const counted = perDay(req.ip);
+    if (!counted) throw new BookingError(429, "Von Ihrem Anschluss kamen heute schon mehrere Buchungen. Bitte rufen Sie uns an.");
+    const notCounted = (e: unknown) => { counted.undo(); throw e; };
     if (d.anfrage) {
-      const { wish, staff } = await o.bookings.request(d.angebot, new Date(d.beginn), customer);
+      const { wish, staff } = await o.bookings.request(d.angebot, new Date(d.beginn), customer).catch(notCounted);
       await keepFiles();
       const mailed = await deliver(o, req.log, requestedMail(wish));
       void (async () => {
@@ -182,7 +186,7 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
       })().catch((e) => req.log.error(`Anfrage nicht gemeldet: ${(e as Error).message}`));
       return reply.code(201).send({ ok: true, anfrage: true, titel: wish.offerTitle, wann: whenText(wish), ort: placeText[wish.place], wo: whereText(wish), mail: mailed });
     }
-    const { booking, token, event } = await o.bookings.book(d.angebot, new Date(d.beginn), customer);
+    const { booking, token, event } = await o.bookings.book(d.angebot, new Date(d.beginn), customer).catch(notCounted);
     await keepFiles();
     const link = `${o.publicUrl}/termin/${token}`;
     const mailed = await deliver(o, req.log, confirmationMail(booking, link, noteFacts(settings, booking.place)));
