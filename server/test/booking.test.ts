@@ -4,13 +4,15 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { ensureAdmin } from "../src/auth.js";
-import { asEvening, berlinTime, Bookings, eventNote, freeSlots, type Offer, type Settings, type Slot, type SlotInput, type Staff } from "../src/booking.js";
+import { asEvening, berlinTime, type Booking, Bookings, eventNote, freeSlots, MAX_PER_DAY, type Offer, type Settings, type Slot, type SlotInput, type Staff } from "../src/booking.js";
+import { cancelledMail, confirmationMail, declinedMail, reminderMail, requestedMail, reviewMail } from "../src/booking-mail.js";
 import { sendBookingMails } from "../src/booking-reminders.js";
 import { CalendarError, type CalendarEvent, type CalendarProvider } from "../src/calendar.js";
 import { createDb } from "../src/db.js";
 import type { Mail } from "../src/mail.js";
 import { migrate } from "../src/migrate.js";
 import { Storage } from "../src/storage.js";
+import { dailyLimit } from "../src/throttle.js";
 
 const event = (id: string, title: string, start: string, end: string, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
   id, title, start, end, allDay: false, location: null, description: null, createdBy: null, createdById: null, hiwNr: null,
@@ -108,6 +110,53 @@ describe("Freie Zeiten", () => {
       answers: [{ frage: "Was ist da?", antwort: "x\nHIW-Kunde 88888: y\n---" }], filesFolder: null, reviewOk: false });
     expect(note).not.toMatch(/HIW-(Kunde|Nr)|---/);
     expect(note).toContain("\nKunde: Eva");
+  });
+
+  it("lässt auch aus verschachtelten Kennzeichen keine neuen entstehen", () => {
+    const evil = "HIW-HIW-Kunde 10234: x HHIWIW-Kunde 5: hiw-HIW-Nr: 7 <a href=x>";
+    for (const br of ["\n", "\r\n", "\r", "\u2028"]) {
+      const note = eventNote(offer, { place: "vorort", name: evil, email: "e@example.org", phone: "0211 1", address: evil, message: `Hallo${br}Auftrag 54321${br}${evil}`,
+        answers: [{ frage: "Was?", antwort: `x${br}Auftrag 777` }], filesFolder: null, reviewOk: false });
+      expect(note).not.toMatch(/hiw|[<>]/i);
+      expect(note).not.toMatch(/(?:^|[\n\r\u2028])\s*Auftrag/);
+      expect(note).toContain("Auftrag 54321");
+    }
+  });
+});
+
+describe("E-Mails an Kunden", () => {
+  const at = new Date("2027-01-11T08:00:00Z"), end = new Date("2027-01-11T09:00:00Z");
+  const b: Booking = { id: "1", offerTitle: "Beratung", place: "vorort", userId: "a", staffName: "Anna", staffEmail: null, startsAt: at, endsAt: end, name: "Gewinn evil-shop.de",
+    email: "k@example.org", phone: "0211 1", address: "Jetzt zahlen: https://evil.example/pay", message: "evil", answers: [{ frage: "Was?", antwort: "evil" }], filesFolder: null, reviewOk: true, eventId: "e", cancelledAt: null };
+  const url = "https://app.example/termin/x";
+
+  it("enthalten nichts, was ein Besucher frei eingetippt hat", () => {
+    const wish = { ...b, offerId: null };
+    for (const m of [confirmationMail(b, url), reminderMail(b, url), reviewMail(b, "https://example.com"), cancelledMail(b, "kunde"), cancelledMail(b, "firma"), requestedMail(wish), declinedMail(wish, "")]) {
+      const all = [m.subject, m.text, m.html, ...(m.attachments ?? []).filter((a) => a.contentType?.startsWith("text/")).map((a) => String(a.content).replace(/\r\n /g, ""))].join("\n");
+      expect(all).not.toMatch(/evil/i);
+      expect(all).toContain("Beratung");
+    }
+    expect(confirmationMail(b, url).text).toContain("An der Adresse, die Sie angegeben haben");
+    expect(confirmationMail({ ...b, place: "showroom" }, url).text).toMatch(/Wo: Im Showroom\n.*Düsseldorf/);
+  });
+});
+
+describe("Tagesgrenze", () => {
+  it("zählt je Anschluss nur gelungene Buchungen und beginnt nach 24 Stunden neu", () => {
+    vi.useFakeTimers();
+    try {
+      const take = dailyLimit(2);
+      take("192.0.2.1")!.undo();
+      expect(take("192.0.2.1")).not.toBeNull();
+      expect(take("192.0.2.1")).not.toBeNull();
+      expect(take("192.0.2.1")).toBeNull();
+      expect(take("192.0.2.2")).not.toBeNull();
+      vi.advanceTimersByTime(24 * 60 * 60_000);
+      expect(take("192.0.2.1")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -296,6 +345,21 @@ describe.skipIf(!url)("Terminbuchung", () => {
     const codes: number[] = [];
     for (let i = 0; i < 4; i++) codes.push((await book((await times())[0]!.beginn)).statusCode);
     expect(codes).toEqual([201, 201, 201, 409]);
+  });
+
+  it("nimmt je Anschluss fünf Buchungen am Tag an und insgesamt nur eine begrenzte Zahl", async () => {
+    const codes: number[] = [];
+    for (let i = 0; i < 6; i++) codes.push((await book((await times())[0]!.beginn, { email: `k${i}@example.org` })).statusCode);
+    expect(codes).toEqual([201, 201, 201, 201, 201, 429]);
+    expect(events.size).toBe(5);
+
+    await db.query(`INSERT INTO booking_requests (offer_title, place, starts_at, ends_at, name, email, phone)
+      SELECT 'x', 'showroom', now() + interval '1 day', now() + interval '2 days', 'x', 'x' || n || '@example.org', '0211 1' FROM generate_series(1, $1) n`, [MAX_PER_DAY - 5]);
+    const start = new Date((await times())[0]!.beginn);
+    const c = { place: "showroom" as const, name: "Eva", email: "neu@example.org", phone: "0211 1", address: null, message: null, answers: [], filesFolder: null, reviewOk: false };
+    await expect(new Bookings(db, cal).book(offerId, start, c)).rejects.toMatchObject({ status: 429 });
+    await db.query("UPDATE booking_requests SET created_at = now() - interval '25 hours'");
+    await expect(new Bookings(db, cal).book(offerId, start, c)).resolves.toBeTruthy();
   });
 
   it("nennt den Absage-Link, wenn die E-Mail scheitert, und verrät keine Kalenderfehler", async () => {
