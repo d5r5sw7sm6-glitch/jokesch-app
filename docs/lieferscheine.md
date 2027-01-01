@@ -26,6 +26,9 @@ und der ganze Schritt scrollt statt nur der Liste.
   Person anmeldet. Übertragen wird beim Start, bei der Rückkehr in die App und sobald das Netz wieder da ist.
 - **Nummer:** `LS-Jahr-laufende Nummer`, vergibt der Server beim Abgleich. Wird ein Entwurf danach gelöscht, bleibt eine Lücke.
 - **Gesperrt:** Sobald das PDF auf dem Server liegt, lässt sich der Lieferschein nicht mehr ändern.
+  Die PDF-Datei lässt sich über die App weder ersetzen noch löschen (auch nicht mit ihrem Ordner). Wurde sie über das Netzlaufwerk
+  verändert, zeigt und verschickt der Server sie nicht mehr, bis die ursprüngliche Fassung wieder im Ordner liegt. Lieferscheine,
+  die vor dieser Prüfung abgeschlossen wurden, haben keine Prüfsumme und werden nicht verglichen.
 - **Ablage:** `<Projektordner>/Lieferscheine/`, ohne Projekt `Daten/Lieferscheine/`.
 - **Wer sieht was:** eigene Lieferscheine jeder; alle abgeschlossenen Admins und Werkstattleiter mit dem Recht für Projekte.
   Das PDF im Ordner sehen alle, die den Ordner sehen.
