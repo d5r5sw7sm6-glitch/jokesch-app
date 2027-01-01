@@ -272,7 +272,7 @@ export function projectRoutes(app: FastifyInstance, db: Db, opts: ProjectRouteOp
     return p.folder;
   }
 
-  fileRoutes(app, "/projects/:id", storage, opts.maxUploadBytes, projectFolder);
+  fileRoutes(app, db, "/projects/:id", storage, opts.maxUploadBytes, projectFolder);
 
   // ---------- Kunden-Freigaben ----------
 

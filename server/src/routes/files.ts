@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { managesProjects, requireRight } from "../auth.js";
+import type { Db } from "../db.js";
+import { holdsFinishedNote } from "../finished-notes.js";
 import { onlyRawBody } from "../upload.js";
 import { disposition, isImage, type Storage } from "../storage.js";
 
@@ -10,14 +12,18 @@ type FileReq = { Querystring: { path?: string; replace?: string } };
 /**
  * Dateien und Ordner unter `prefix` (ein Projekt oder der Bereich „Daten“).
  * `folderOf` liefert den Ordner auf der Freigabe oder antwortet selbst (kein Zugriff) und gibt nichts zurück.
+ * Abgeschlossene Lieferscheine lassen sich hier weder ersetzen noch löschen.
  */
 export function fileRoutes(
   app: FastifyInstance,
+  db: Db,
   prefix: string,
   storage: Storage,
   maxUploadBytes: number,
   folderOf: (req: FastifyRequest, reply: FastifyReply) => Promise<string | undefined>,
 ) {
+  const locked = async (folder: string, path?: string) => holdsFinishedNote(db, folder, await storage.resolve(folder, path));
+
   /** Inhalt eines Ordners, z. B. ?path=Fotos */
   app.get<FileReq>(`${prefix}/files`, async (req, reply) => {
     const folder = await folderOf(req as FastifyRequest, reply);
@@ -55,6 +61,9 @@ export function fileRoutes(
       return reply.code(415).send({ error: "Bitte als application/octet-stream senden" });
     }
     const replace = req.query.replace === "1" || req.query.replace === "true";
+    if (replace && (await locked(folder, req.query.path))) {
+      return reply.code(409).send({ error: "Ein abgeschlossener Lieferschein lässt sich nicht ersetzen. Bitte unter einem anderen Namen speichern." });
+    }
     const entry = await storage.save(folder, req.query.path ?? "", req.body as Readable, maxUploadBytes, replace);
     return reply.code(201).send(entry);
   });
@@ -72,6 +81,9 @@ export function fileRoutes(
   app.delete<FileReq>(`${prefix}/files`, { preHandler: requireRight(managesProjects) }, async (req, reply) => {
     const folder = await folderOf(req as FastifyRequest, reply);
     if (!folder) return;
+    if (await locked(folder, req.query.path)) {
+      return reply.code(409).send({ error: "Abgeschlossene Lieferscheine lassen sich nicht löschen, auch nicht mit ihrem Ordner." });
+    }
     await storage.remove(folder, req.query.path ?? "");
     return { ok: true };
   });
