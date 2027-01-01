@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { ensureAdmin } from "../src/auth.js";
 import { createDb } from "../src/db.js";
+import { hashPassword } from "../src/password.js";
 import { migrate } from "../src/migrate.js";
 import { Storage } from "../src/storage.js";
 
@@ -225,6 +226,58 @@ describe.skipIf(!url)("API", () => {
       expect((await call("chef", "POST", `/users/${max}/password`, { password: "vom-admin-1" })).statusCode).toBe(200);
     });
 
+    it("vergibt die Rolle Projektleiter nur mit deren Rechten und übernimmt kein solches Konto", async () => {
+      const [pl, max] = [await userId("pl"), await userId("max")];
+      const create = (username: string) => call("wl", "POST", "/users", { username, displayName: "N", role: "projektleiter", password: "12345678" });
+      for (const missing of [{ canManageProjects: false, canEditCalendar: true }, { canManageProjects: true, canEditCalendar: false }]) {
+        await call("chef", "PATCH", `/users/${wl}`, missing);
+        expect((await create("neu")).statusCode).toBe(403);
+        expect((await call("wl", "PATCH", `/users/${max}`, { role: "projektleiter" })).statusCode).toBe(403);
+        expect((await call("wl", "POST", `/users/${pl}/password`, { password: "uebernommen" })).statusCode).toBe(403);
+      }
+      // nichts davon ist hängen geblieben, und Alltägliches geht weiter
+      expect((await call("chef", "GET", "/users")).json().find((u: { username: string }) => u.username === "neu")).toBeUndefined();
+      expect((await call("max", "GET", "/me")).json().role).toBe("mitarbeiter");
+      expect((await call("wl", "PATCH", `/users/${pl}`, { role: "projektleiter", displayName: "Paula" })).statusCode).toBe(200);
+      expect((await call("wl", "POST", `/users/${max}/password`, { password: "neu-gesetzt" })).statusCode).toBe(200);
+      await call("chef", "PATCH", `/users/${wl}`, { canManageProjects: true, canEditCalendar: true });
+      expect((await create("neu")).statusCode).toBe(201);
+    });
+
+    it("bekommt keine Rechte über ein Konto, dessen Passwort er gesetzt hat", async () => {
+      const max = await userId("max");
+      await call("wl", "POST", `/users/${max}/password`, { password: "vom-leiter-1" });
+      const grant = (body: object) => call("chef", "PATCH", `/users/${max}`, body);
+      const refused = await grant({ role: "admin" });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error).toContain("neues Passwort");
+      expect((await grant({ canApproveLeave: true })).statusCode).toBe(409);
+      expect((await call("chef", "GET", "/users")).json().find((u: { id: string }) => u.id === max)).toMatchObject({ role: "mitarbeiter", canApproveLeave: false });
+      // was er selbst darf, und alles ohne neue Rechte, geht
+      expect((await grant({ canViewOvertime: true })).statusCode).toBe(200);
+      expect((await grant({ displayName: "Max", canViewOvertime: false })).statusCode).toBe(200);
+      // nach einem eigenen Passwort ist der Weg frei, ohne neue Anmeldung
+      tokens.max = (await login("max", "vom-leiter-1")).json().token;
+      expect((await call("max", "POST", "/me/password", { current: "vom-leiter-1", new: "mein-eigenes" })).statusCode).toBe(200);
+      expect((await grant({ canApproveLeave: true })).statusCode).toBe(200);
+      expect((await call("max", "GET", "/me")).statusCode).toBe(200);
+      // ebenso, wenn der Admin das Passwort setzt
+      const eva = await userId("eva");
+      await call("wl", "POST", `/users/${eva}/password`, { password: "vom-leiter-2" });
+      await call("chef", "POST", `/users/${eva}/password`, { password: "vom-admin-2" });
+      expect((await call("chef", "PATCH", `/users/${eva}`, { role: "admin" })).statusCode).toBe(200);
+    });
+
+    it("beendet bei neuen Rechten die Anmeldungen, wenn unbekannt ist, wer das Passwort gesetzt hat", async () => {
+      const max = await userId("max");
+      await db.query("UPDATE users SET password_set_by = NULL WHERE id = $1", [max]);
+      await call("chef", "PATCH", `/users/${max}`, { displayName: "Max" });
+      expect((await call("max", "GET", "/me")).statusCode).toBe(200);
+      expect((await call("chef", "PATCH", `/users/${max}`, { canViewOvertime: true })).statusCode).toBe(200);
+      expect((await call("max", "GET", "/me")).statusCode).toBe(401);
+      expect((await login("max", "max-passwort")).statusCode).toBe(200);
+    });
+
     it("bekommt die Funktionen mit der Rolle und verliert sie mit ihr", async () => {
       const max = await userId("max");
       const patch = async (body: object) => (await call("chef", "PATCH", `/users/${max}`, body)).json();
@@ -291,6 +344,51 @@ describe.skipIf(!url)("API", () => {
     expect((await call("chef", "POST", `/users/${max}/password`, { password: "admin-gesetzt" })).statusCode).toBe(200);
     expect((await call("max", "GET", "/me")).statusCode).toBe(401);
     expect((await login("max", "admin-gesetzt")).statusCode).toBe(200);
+  });
+
+  /** Hält die Zeile des Kontos fest, bis `start` darauf wartet, und führt dann `change` in derselben Transaktion aus */
+  const whileLocked = async <T>(id: string, start: () => Promise<T>, change: (c: { query: (sql: string, v: unknown[]) => Promise<unknown> }) => Promise<unknown>) => {
+    const c = await db.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [id]);
+      const running = start();
+      for (let i = 0; ; i++) {
+        const waiting = await db.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        if (waiting.rowCount) break;
+        if (i > 200) throw new Error("Die Anfrage wartet nicht auf die gesperrte Zeile");
+        await new Promise((ok) => setTimeout(ok, 20));
+      }
+      await change(c);
+      await c.query("COMMIT");
+      return await running;
+    } catch (e) {
+      await c.query("ROLLBACK");
+      throw e;
+    } finally {
+      c.release();
+    }
+  };
+
+  it("lässt eine laufende Anmeldung nach geändertem Passwort oder gesperrtem Konto nicht mehr durch", async () => {
+    const max = await userId("max");
+    const sessions = async () => (await db.query("SELECT 1 FROM sessions WHERE user_id = $1", [max])).rowCount;
+    const before = await sessions();
+    const other = await hashPassword("ganz-anderes");
+    const r = await whileLocked(max, () => login("max", "max-passwort").then((x) => x), (c) => c.query("UPDATE users SET password_hash = $2 WHERE id = $1", [max, other]));
+    expect(r.statusCode).toBe(401);
+    const blocked = await whileLocked(max, () => login("max", "ganz-anderes").then((x) => x), (c) => c.query("UPDATE users SET active = false WHERE id = $1", [max]));
+    expect(blocked.statusCode).toBe(401);
+    expect(await sessions()).toBe(before);
+  });
+
+  it("überschreibt ein gerade neu gesetztes Passwort nicht mit dem eigenen", async () => {
+    const max = await userId("max");
+    const other = await hashPassword("vom-admin-1");
+    const r = await whileLocked(max, () => call("max", "POST", "/me/password", { current: "max-passwort", new: "mein-eigenes" }).then((x) => x),
+      (c) => c.query("UPDATE users SET password_hash = $2 WHERE id = $1", [max, other]));
+    expect(r.statusCode).toBe(409);
+    expect((await login("max", "vom-admin-1")).statusCode).toBe(200);
   });
 
   it("legt ein Projekt mit Ordnern und Mitgliedern an", async () => {
