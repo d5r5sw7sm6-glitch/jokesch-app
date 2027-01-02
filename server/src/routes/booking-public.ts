@@ -131,12 +131,15 @@ export function bookingApi(app: FastifyInstance, o: BookingContext & { origins: 
     const open = offers.filter((x) => x.active)
       .map((x) => ({ ...x, places: x.places.filter((p) => ready.some((s) => x.staff.includes(s.userId) && s.places.includes(p))) }))
       .filter((x) => x.places.length);
+    // Jede Gruppe am Stück, auch wenn die Reihenfolge der Angebote sie mischt
+    const groups = [...new Set(open.map((x) => x.group))];
+    open.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group));
     return {
       tage: settings.horizonDays,
       dateien: settings.filePlaces,
       bewertung: settings.reviewUrl ? settings.reviewPlaces : [],
       angebote: !settings.enabled ? [] : open.map((x) => ({
-        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, orte: x.places, fragen: x.questions,
+        id: x.id, titel: x.title, text: x.description, minuten: x.minutes, orte: x.places, fragen: x.questions, gruppe: x.group,
       })),
     };
   });

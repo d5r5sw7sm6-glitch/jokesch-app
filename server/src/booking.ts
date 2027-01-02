@@ -84,6 +84,8 @@ export interface Staff {
 export interface Offer {
   id: string;
   position: number;
+  /** Überschrift auf der Website; leer = keine */
+  group: string;
   title: string;
   description: string;
   minutes: number;
@@ -186,7 +188,7 @@ export const getAbsences = async (db: Db): Promise<Absence[]> => (await db.query
    ORDER BY 3, 5`)).rows;
 
 export const getOffers = async (db: Db): Promise<Offer[]> => (await db.query(
-  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.places, o.parts, o.active, o.questions,
+  `SELECT o.id, o.position, o.title, o.description, o.minutes, o.buffer_minutes AS "bufferMinutes", o.places, o.parts, o.active, o.questions, o.group_title AS "group",
      coalesce(array_agg(s.user_id::text) FILTER (WHERE s.user_id IS NOT NULL), '{}') AS staff
    FROM booking_offers o LEFT JOIN booking_offer_staff s ON s.offer_id = o.id GROUP BY o.id ORDER BY o.position, o.title`)).rows;
 
