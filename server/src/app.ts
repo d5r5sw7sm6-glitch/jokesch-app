@@ -25,10 +25,12 @@ import { approvalPages } from "./routes/approval-public.js";
 import { leaveRoutes } from "./routes/leave.js";
 import { newsRoutes } from "./routes/news.js";
 import { overtimeRoutes } from "./routes/overtime.js";
+import { PrivateCalendars } from "./private-calendar.js";
 import { ProMapStore } from "./promap.js";
 import { projectRoutes } from "./routes/projects.js";
 import { bookingAdmin } from "./routes/booking-admin.js";
 import { bookingApi, bookingPages } from "./routes/booking-public.js";
+import { privateCalendarRoutes } from "./routes/private-calendar.js";
 import { promapRoutes } from "./routes/promap.js";
 import { publicShareRoutes } from "./routes/shares-public.js";
 import { securityRoutes } from "./routes/security.js";
@@ -56,6 +58,8 @@ export function buildApp(opts: {
   news?: News;
   /** Freie Tage im Firmenkalender; fehlt = mit `calendar` */
   leaveCalendar?: LeaveCalendar;
+  /** Private Zeiten im Firmenkalender; fehlt = mit `calendar` */
+  privateCalendars?: PrivateCalendars;
   logger?: boolean;
 }) {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: TRUSTED_PROXIES });
@@ -144,7 +148,10 @@ export function buildApp(opts: {
       promapRoutes(secured, new ProMapStore(opts.db, opts.storage.root));
       chatRoutes(secured, opts.db, { maxUploadBytes, news });
       newsRoutes(secured, opts.db, news);
-      secured.register(async (c) => calendarRoutes(c, opts.calendar ?? null, categories, opts.db, news));
+      secured.register(async (c) => {
+        calendarRoutes(c, opts.calendar ?? null, categories, opts.db, news);
+        privateCalendarRoutes(c, opts.privateCalendars ?? new PrivateCalendars(opts.db, opts.calendar ?? null));
+      });
       overtimeRoutes(secured, opts.db, { mailer: opts.mailer ?? null, publicUrl: opts.config.PUBLIC_URL, news });
       leaveRoutes(secured, opts.db, {
         news, calendar: opts.calendar ?? null, leaveCalendar: opts.leaveCalendar ?? new LeaveCalendar(opts.db, opts.calendar ?? null),

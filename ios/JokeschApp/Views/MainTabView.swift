@@ -125,6 +125,7 @@ struct MainTabView: View {
             tabs
         }
         .task {
+            if let user = auth.user, user.role == .admin { PrivateCalendar.shared.start(userId: user.id, demo: auth.isDemo) }
             // Markierung am Chat-Tab aktuell halten (Demo: einmal genügt)
             _ = try? await api.chats()
             await api.refreshOvertimePending()
@@ -155,7 +156,9 @@ struct MainTabView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // Beim Zurückkehren in die App den gespeicherten Stand auffrischen (höchstens alle 10 Minuten)
+            if phase == .background { PrivateCalendar.shared.scheduleRefresh() }
             if phase == .active {
+                Task { await PrivateCalendar.shared.sync() }
                 Task { await api.prefetchForOffline() }
                 Task { await api.refreshNews() }
                 Task { await DeliveryNoteStore.shared.sync(api) }
@@ -332,6 +335,12 @@ struct MoreView: View {
                         }
                     }
                     .listRowBackground(Color.jkSurface)
+                    if user.role == .admin {
+                        Section {
+                            NavigationLink { PrivateCalendarView() } label: { Label("Privater Kalender", systemImage: "eye.slash").dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                        }
+                        .listRowBackground(Color.jkSurface)
+                    }
                     if !auth.isDemo {
                         Section {
                             Button { changePassword = true } label: { Label("Passwort ändern", systemImage: "key") }

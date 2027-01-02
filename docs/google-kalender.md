@@ -20,6 +20,20 @@ den der HIW-Kalender-Sync** auf dem HIW-Server abgleicht. Dadurch gilt:
 - Rechte: Alle sehen alle Termine und dürfen neue anlegen. Mitarbeiter ändern und löschen nur
   eigene App-Termine; Admins, Projektleiter und Werkstattleiter (Funktion „Alle Termine ändern“) alle, auch HIW-Termine.
 
+## Private Termine als geblockte Zeit
+
+Admins können unter „Mehr“, „Privater Kalender“ Kalender ihres iPhones auswählen (iCloud, Google, Exchange: alles, was dort
+eingerichtet ist). Je Kalender blocken alle Termine oder nur einzeln angetippte, z. B. in einem Familienkalender.
+
+- **Nur Zeiten:** Die App schickt Beginn, Ende und „ganztägig“. Titel, Ort und Notizen bleiben auf dem iPhone, der Server weist
+  zusätzliche Felder ab. Im Firmenkalender steht „[Farbe] Termin privat“, über den Abgleich auch in HIW.
+- **Aktualität:** beim Öffnen der App, bei Änderungen, solange sie läuft, und im Hintergrund, wenn iOS es zulässt
+  (`BGAppRefreshTask`). Nach dem Wegwischen der App erst wieder beim nächsten Öffnen. Reichweite 90 Tage.
+- **Maßgeblich ist der private Kalender:** Im Firmenkalender lassen sich die Einträge nicht ändern; was in HIW oder Google gelöscht
+  oder verschoben wird, stellt der Server stündlich wieder her. Mitteilungen gibt es dafür keine.
+- **Ein Gerät je Benutzer:** Wählt man auf einem zweiten Gerät Kalender aus, übernimmt dieses.
+- Server: `private-calendar.ts`, Tabellen `private_calendars` und `private_blocks`. App: `ios/JokeschApp/PrivateCalendar/`.
+
 ## Einrichtung auf Unraid
 
 1. Den Schlüssel des Dienstkontos (JSON-Datei) in den Ordner `SECRETS_DIR` legen
@@ -45,6 +59,7 @@ Ohne diese Werte läuft die App normal weiter; der Kalender meldet dann „noch 
 | POST | `/api/calendar/events` | Termin anlegen: `title`, `start`, `end`, `allDay`, `location`, `description` |
 | PATCH | `/api/calendar/events/:id` | Termin ändern (Beginn und Ende nur zusammen) |
 | DELETE | `/api/calendar/events/:id` | Termin löschen |
+| GET, PUT, DELETE | `/api/calendar/private` | Private Zeiten: Stand, alle kommenden ersetzen (`device`, `deviceName`, `takeOver`, `blocks`), ausschalten; nur Admins |
 
 Ganztägige Termine: `start`/`end` als `yyyy-MM-dd`, das Ende ist wie bei Google exklusiv
 (Tag nach dem letzten Tag). Jeder Termin kommt mit `editable` zurück.

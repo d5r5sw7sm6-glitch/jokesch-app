@@ -259,6 +259,48 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(mine.isSelected)
     }
 
+    /// Aus dem gemeinsamen Kalender blockt nur, was angetippt ist, und im Firmenkalender steht kein Inhalt
+    func testPrivaterKalender() {
+        launch()
+        openTab("Mehr")
+        tapScrolling("Privater Kalender")
+        expect("Family")
+        func choose(_ calendar: String, _ mode: String) {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", calendar)).firstMatch.tap()
+            let option = app.buttons[mode].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 10), "Auswahl \(mode) fehlt")
+            option.tap()
+        }
+        choose("Family", "Einzelne Termine")
+        expect("Termine auswählen")
+        shot("privat-01-kalender")
+        element("Termine auswählen").tap()
+        expect("Elternabend")
+        expect("ganze Serie")
+        element("Elternabend").tap()
+        shot("privat-02-termine")
+        app.navigationBars.buttons.firstMatch.tap()
+        expect("Geblockte Zeiten")
+        choose("Privat,", "Alle Termine")
+        expect("Ganztägige Termine auch blocken")
+        shot("privat-03-status")
+
+        openTab("Kalender")
+        app.segmentedControls.buttons["Liste"].tap()
+        app.buttons["Aktualisieren"].firstMatch.tap()
+        // die ganze Liste durchsehen, die Zeilen weiter unten gibt es erst beim Scrollen
+        var found = false
+        for page in 0..<4 {
+            if !found, element("Termin privat").waitForExistence(timeout: 3) {
+                found = true
+                shot("privat-04-firmenkalender")
+            }
+            for text in ["Elternabend", "Zahnarzt", "Reitstunde"] { XCTAssertFalse(element(text).exists, "\(text) steht im Firmenkalender") }
+            if page < 3 { app.swipeUp() }
+        }
+        XCTAssertTrue(found, "„Termin privat“ fehlt im Firmenkalender")
+    }
+
     /// Die Rolle Buchhaltung bringt ihre drei Rechte gleich mit
     func testRolleBuchhaltung() {
         launch()

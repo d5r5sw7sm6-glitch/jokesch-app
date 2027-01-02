@@ -144,6 +144,18 @@ final class APIClient {
         return try JSONDecoder().decode(LoginResult.self, from: data)
     }
 
+    /// Private Zeiten übertragen; auch im Hintergrund, wenn die App noch nicht wieder angemeldet gestartet ist
+    nonisolated static func sendPrivateBlocks(_ input: PrivateBlocksInput, token: String) async throws {
+        var req = URLRequest(url: AppConfig.serverURL.appending(path: "api/calendar/private"))
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 20
+        req.httpBody = try JSONEncoder().encode(input)
+        let (data, response) = try await AppConfig.session.data(for: req)
+        try check(data, response)
+    }
+
     nonisolated static func logout(token: String) async {
         var req = URLRequest(url: AppConfig.serverURL.appending(path: "api/auth/logout"))
         req.httpMethod = "POST"
@@ -341,6 +353,14 @@ final class APIClient {
     func deleteEvent(_ id: String) async throws {
         if let demo { demo.events.removeAll { $0.id == id }; return }
         let _: OK = try await send("DELETE", "calendar/events/\(id)")
+    }
+    func privateCalendarStatus() async throws -> PrivateCalendarStatus {
+        if let demo { return PrivateCalendarStatus(device: PrivateCalendar.shared.settings?.device, count: demo.privateBlockCount) }
+        return try await send("GET", "calendar/private")
+    }
+    func stopPrivateCalendar() async throws {
+        if let demo { demo.setPrivateBlocks([]); return }
+        let _: PrivateCalendarStatus = try await send("DELETE", "calendar/private")
     }
     /// Farben (Unterkategorien) des HIW-Kalenders; bleiben für die Sitzung im Speicher
     func hiwCategories() async throws -> [HiwCategory] {

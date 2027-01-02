@@ -129,16 +129,19 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     if (Date.parse(change.event.end) > Date.now()) news.calendar([change], req.user.id);
   }
 
-  /** Urlaub und freie Tage stehen im Kalender, ändern lassen sie sich nur unter „Urlaub“ */
-  async function fromLeave(ids: string[]) {
-    const r = await db.query("SELECT calendar_event_id AS id FROM leave_requests WHERE calendar_event_id = ANY($1)", [ids]);
-    return new Set(r.rows.map((x) => x.id as string));
+  /** Freie Tage und private Zeiten trägt die App selbst ein; ändern lassen sie sich nur dort, wo sie herkommen. Je Termin der Grund */
+  async function locked(ids: string[]) {
+    const r = await db.query<{ id: string; leave: boolean }>(
+      `SELECT calendar_event_id AS id, true AS leave FROM leave_requests WHERE calendar_event_id = ANY($1)
+       UNION ALL SELECT calendar_event_id, false FROM private_blocks WHERE calendar_event_id = ANY($1)`, [ids]);
+    return new Map(r.rows.map((x) => [x.id, x.leave ? LEAVE_ONLY : PRIVATE_ONLY]));
   }
   const present = async (req: FastifyRequest, events: CalendarEvent[]) => {
-    const [leave, paint] = await Promise.all([fromLeave(events.map((e) => e.id)), colorizer(categories)]);
-    return events.map((e) => ({ ...paint(e), editable: mayEdit(req, e) && !leave.has(e.id) }));
+    const [fixed, paint] = await Promise.all([locked(events.map((e) => e.id)), colorizer(categories)]);
+    return events.map((e) => ({ ...paint(e), editable: mayEdit(req, e) && !fixed.has(e.id) }));
   };
   const LEAVE_ONLY = "Diese freien Tage lassen sich nur unter „Mehr“, „Urlaub“ ändern.";
+  const PRIVATE_ONLY = "Private Termine lassen sich nur im privaten Kalender ändern.";
 
   /** Termine im Zeitraum (Standard: ab gestern bis 60 Tage voraus, höchstens 400 Tage am Stück) */
   app.get("/calendar/events", async (req, reply) => {
@@ -203,7 +206,8 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const existing = await cal().get(id);
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht ändern" });
-    if ((await fromLeave([id])).size) return reply.code(409).send({ error: LEAVE_ONLY });
+    const reason = (await locked([id])).get(id);
+    if (reason) return reply.code(409).send({ error: reason });
     const before = { ...existing };
     const { hiwKategorie, ...rest } = b;
     let change = {};
@@ -225,7 +229,8 @@ export function calendarRoutes(app: FastifyInstance, calendar: CalendarProvider 
     const existing = await cal().get(id);
     if (!existing) return reply.code(404).send({ error: "Termin nicht gefunden" });
     if (!mayEdit(req, existing)) return reply.code(403).send({ error: "Diesen Termin darfst du nicht löschen" });
-    if ((await fromLeave([id])).size) return reply.code(409).send({ error: LEAVE_ONLY });
+    const reason = (await locked([id])).get(id);
+    if (reason) return reply.code(409).send({ error: reason });
     await cal().remove(id);
     await announce(req, { type: "abgesagt", event: existing });
     return { ok: true };
