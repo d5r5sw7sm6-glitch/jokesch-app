@@ -25,7 +25,7 @@ describe("Freie Zeiten", () => {
   });
   const morning = { 1: { vormittag: ["09:00", "12:00"] } } as Staff["hours"];
   const anna = person("a", "Anna", 1, morning), bert = person("b", "Bert", 2, morning);
-  const offer: Offer = { id: "o", position: 1, title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, places: ["showroom"],
+  const offer: Offer = { id: "o", position: 1, group: "", title: "Beratung", description: "", minutes: 60, bufferMinutes: 0, places: ["showroom"],
     parts: ["vormittag", "nachmittag", "abend"], active: true, questions: [], staff: ["a", "b"] };
   const settings: Settings = { enabled: true, horizonDays: 7, leadHours: 14, cancelHours: 1, stepMinutes: 60, blockUnassigned: true, eveningFrom: "18:00", eveningTo: "20:00", eveningDays: [1], mailTo: null,
     filePlaces: [], reminderPlaces: [], notes: {}, reviewUrl: null, reviewPlaces: [] };
@@ -453,6 +453,17 @@ describe.skipIf(!url)("Terminbuchung", () => {
     await db.query("UPDATE leave_requests SET status = 'genehmigt'");
     expect((await times()).map(day)).not.toContain(day(last));
     expect((await admin("GET", page)).body).toContain("Frei laut Urlaub in der App");
+  });
+
+  it("liefert Angebote nach Gruppen zusammen aus", async () => {
+    const rows = (await db.query("SELECT id, title, minutes FROM booking_offers ORDER BY position, title LIMIT 3")).rows;
+    for (const [i, x] of rows.entries()) {
+      const form = { title: x.title, minutes: "30", buffer: "0", position: String(i), group: ["Kino", "Haus", "Kino"][i]!, teil_vormittag: "1", ort_showroom: "1", active: "1", [`ma_${ids.anna}`]: "1" };
+      expect((await admin("POST", `/angebot/${x.id}`, form)).statusCode).toBe(303);
+    }
+    expect((await admin("GET", `/angebot/${rows[1].id}`)).body).toContain('value="Haus"');
+    const list = (await get("")).json().angebote.map((x: { titel: string; gruppe: string }) => [x.titel, x.gruppe]).filter((x: string[]) => x[1]);
+    expect(list).toEqual([[rows[0].title, "Kino"], [rows[2].title, "Kino"], [rows[1].title, "Haus"]]);
   });
 
   it("nimmt Antworten auf Rückfragen und Fotos an und gibt beides an uns weiter", async () => {

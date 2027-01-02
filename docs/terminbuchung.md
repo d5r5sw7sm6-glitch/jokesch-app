@@ -29,10 +29,11 @@ Beim Buchen lädt der Server den Kalender noch einmal frisch, und Buchungen lauf
 - **Ein- und Ausschalten.** Ausgeschaltet zeigt die Website ihr Anfrageformular.
 - **Mitarbeiter:** Name für Kunden (steht dort als „Ihr Fachplaner“, also Vor- und Nachname), je Wochentag vormittags, nachmittags und abends mit Uhrzeit, dazu die Angebote und
   die Orte, an denen er Termine übernimmt. Wer nur im Haus arbeitet, bekommt so keine Termine beim Kunden, auch wenn das Angebot sie zulässt.
-- **Angebote:** Text, Dauer, Wege (Showroom, vor Ort, Telefon, Videokonferenz; danach wählt der Kunde zuerst), Abstand davor und danach (z. B. Anfahrt), Tageszeiten. Unten stehen die freien Zeiten im
+- **Angebote:** Text, Dauer, Wege (Showroom, vor Ort, Telefon, Videokonferenz; der Kunde wählt zuerst das Angebot, dann den Weg), Abstand davor und danach (z. B. Anfahrt), Tageszeiten. Unten stehen die freien Zeiten im
   Moment samt Mitarbeiter. Damit lässt sich vor dem Einschalten prüfen, ob die Belegung stimmt.
   Die Wege aller Angebote lassen sich auf der Startseite der Verwaltung zusammen ankreuzen. Den Link zur Videokonferenz
   schickt der Mitarbeiter dem Kunden vor dem Termin selbst.
+- **Gruppe** je Angebot: Überschrift in der Liste auf der Website. Angebote derselben Gruppe stehen dort zusammen.
 - **Rückfragen** je Angebot: je Zeile „Frage | Antwort | Antwort“, ohne Antworten schreibt der Kunde frei. Alle Rückfragen sind freiwillig.
   Die Antworten stehen im Kalendereintrag, in der E-Mail an uns und bei der Buchung.
 - **Rund um den Termin**, je Ort einstellbar: Fotos und Pläne mitschicken (Ablage unter „Daten/Website-Anfragen“, dazu als Anhang an uns),
@@ -59,7 +60,7 @@ Ohne Anmeldung, nur für Seiten aus `WEBSITE_ORIGINS`.
 
 | Methode | Pfad | |
 |---|---|---|
-| GET | `/api/website/termine` | buchbare Angebote mit `orte` und `fragen`; `dateien` und `bewertung` nennen die Orte dafür; leere Liste = Anfrageformular zeigen |
+| GET | `/api/website/termine` | buchbare Angebote mit `orte`, `fragen` und `gruppe`; `dateien` und `bewertung` nennen die Orte dafür; leere Liste = Anfrageformular zeigen |
 | GET | `/api/website/termine/frei?angebot=<ID>&ort=<Ort>` | freie Zeiten (`zeiten`) und Abendzeiten zum Anfragen (`anfragen`), ohne Namen |
 | POST | `/api/website/termine` | bucht: `angebot`, `beginn`, `name`, `email`, `telefon`, `adresse` (Pflicht vor Ort), `nachricht`, `antworten`, `dateien` (Base64), `bewertung` (Einwilligung); mit `anfrage: true` nur angefragt |
 | GET, POST | `/termin/<Token>`, `/termin/<Token>/absagen` | Seite für den Kunden; erst der Knopf sagt ab |

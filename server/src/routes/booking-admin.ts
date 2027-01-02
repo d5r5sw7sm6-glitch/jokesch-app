@@ -45,7 +45,7 @@ const settingsForm = z.object({
   mail: z.string().trim().refine((s) => !s || z.email().safeParse(s).success, "Die E-Mail-Adresse stimmt nicht"),
 });
 const offerForm = z.object({
-  title: text(120, "Bitte einen Titel angeben"), description: z.string().trim().max(600),
+  title: text(120, "Bitte einen Titel angeben"), group: z.string().trim().max(80), description: z.string().trim().max(600),
   minutes: number(5, 480, "Dauer"), buffer: number(0, 240, "Abstand"), position: number(0, 9999, "Reihenfolge"),
 });
 
@@ -333,7 +333,7 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 
   // ---------- Angebote ----------
 
-  const blank: Offer = { id: "neu", position: 0, title: "", description: "", minutes: 30, bufferMinutes: 0, places: ["showroom"], parts: [...PARTS], active: true, questions: [], staff: [] };
+  const blank: Offer = { id: "neu", position: 0, group: "", title: "", description: "", minutes: 30, bufferMinutes: 0, places: ["showroom"], parts: [...PARTS], active: true, questions: [], staff: [] };
 
   async function offerPage(reply: FastifyReply, id: string, error = "") {
     const [offers, staff] = await Promise.all([getOffers(db), getStaff(db)]);
@@ -346,7 +346,8 @@ ${absenceList(absences.filter((a) => a.userId === id), id)}
 <label for="description">Beschreibung</label><textarea id="description" name="description" rows="3" maxlength="600">${esc(x.description)}</textarea>
 <div class="two"><div><label for="minutes">Dauer in Minuten</label><input id="minutes" name="minutes" type="number" min="5" max="480" value="${x.minutes}"></div>
 <div><label for="buffer">Freier Abstand davor und danach (Minuten)</label><input id="buffer" name="buffer" type="number" min="0" max="240" value="${x.bufferMinutes}"></div>
-<div><label for="position">Reihenfolge</label><input id="position" name="position" type="number" min="0" max="9999" value="${x.position}"></div></div>
+<div><label for="group">Gruppe auf der Website (leer = ohne Überschrift)</label><input id="group" name="group" maxlength="80" list="groups" value="${esc(x.group)}"><datalist id="groups">${[...new Set(offers.map((f) => f.group).filter(Boolean))].map((g) => `<option value="${esc(g)}">`).join("")}</datalist></div>
+<div><label for="position">Reihenfolge, Gruppen stehen nach ihrem ersten Angebot</label><input id="position" name="position" type="number" min="0" max="9999" value="${x.position}"></div></div>
 <h2>Wo</h2><p class="muted">Bei mehreren Orten wählt der Kunde.</p>${PLACES.map((p) => `<label class="box"><input type="checkbox" name="ort_${p}" value="1"${x.places.includes(p) ? " checked" : ""}> ${wayText[p]}</label>`).join("")}
 <h2>Rückfragen</h2><p class="muted">Je Zeile eine Frage, dahinter mit | getrennt die Antworten zum Anklicken. Ohne Antworten schreibt der Kunde selbst etwas. Kunden dürfen Fragen überspringen.</p><textarea name="questions" rows="4" maxlength="3000" aria-label="Rückfragen" placeholder="Wie groß ist der Raum? | Bis 20 m² | 20 bis 40 m² | Größer">${esc(questionLines(x.questions))}</textarea>
 <h2>Buchbar</h2>${PARTS.map((p) => `<label class="box"><input type="checkbox" name="teil_${p}" value="1"${x.parts.includes(p) ? " checked" : ""}> ${partText[p]}</label>`).join("")}
@@ -392,17 +393,17 @@ ${id === "neu" ? "" : `<details><summary>Angebot löschen</summary><form method=
   route("GET", "/angebot/:id", ({ reply, id }) => offerPage(reply, id));
 
   route("POST", "/angebot/:id", async ({ reply, id, form }) => {
-    const f = offerForm.parse({ description: "", ...form });
+    const f = offerForm.parse({ description: "", group: "", ...form });
     const parts = PARTS.filter((p) => form[`teil_${p}`]);
     const places = PLACES.filter((p) => form[`ort_${p}`]);
     if (!places.length) throw new BookingError(400, "Bitte mindestens einen Ort ankreuzen.");
-    const values = [f.title, f.description, f.minutes, f.buffer, places, f.position, parts, !!form.active, JSON.stringify(questionsFrom(form.questions ?? ""))];
+    const values = [f.title, f.description, f.minutes, f.buffer, places, f.position, parts, !!form.active, JSON.stringify(questionsFrom(form.questions ?? "")), f.group];
     await tx(db, async (c) => {
       const r = id === "neu"
-        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, places, position, parts, active, questions)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, values)
+        ? await c.query(`INSERT INTO booking_offers (title, description, minutes, buffer_minutes, places, position, parts, active, questions, group_title)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, values)
         : await c.query(`UPDATE booking_offers SET title = $1, description = $2, minutes = $3, buffer_minutes = $4, places = $5,
-            position = $6, parts = $7, active = $8, questions = $9 WHERE id = $10 RETURNING id`, [...values, id]);
+            position = $6, parts = $7, active = $8, questions = $9, group_title = $10 WHERE id = $11 RETURNING id`, [...values, id]);
       const saved = r.rows[0]?.id;
       if (!saved) throw new BookingError(404, "Dieses Angebot gibt es nicht mehr.");
       await c.query("DELETE FROM booking_offer_staff WHERE offer_id = $1", [saved]);
