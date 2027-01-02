@@ -33,6 +33,7 @@ fi
 "${XCODEGEN:-xcodegen}"
 xcodebuild archive -project JokeschApp.xcodeproj -scheme JokeschApp \
   -destination "generic/platform=iOS" -archivePath "$ordner/Jokesch.xcarchive" \
+  -derivedDataPath "$HOME/Developer/_jokesch-build/dd" \
   "${anmeldung[@]}" CURRENT_PROJECT_VERSION="$build"
 
 cp ExportOptions.plist "$ordner/ExportOptions.plist"
